@@ -76,7 +76,8 @@
     "bench:smoke": "bun scripts/ci/bench-smoke-changed.ts",
     "bench:quick": "bun test bench/ && bun run typecheck",
     "bench:docs": "bun scripts/bench-docs.ts",
-    "bench:docs:check": "bun scripts/bench-docs.ts --check"
+    "bench:docs:check": "bun scripts/bench-docs.ts --check",
+    "bench:refresh": "bun bench/all.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

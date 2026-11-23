@@ -63,6 +63,28 @@ export function summarizeReport(family: string, reportPath: string, exitCode: nu
   };
 }
 
+export interface MatrixProvenance {
+  mode: "full" | "family-refresh";
+  refreshedFamilies: string[];
+  baseGeneratedAt: string | null;
+}
+
+/**
+ * Merge a subset of freshly measured family rows into a previously complete
+ * matrix. The untouched rows are carried over verbatim; every family must still
+ * be present exactly once, so a partial refresh cannot silently drop a family.
+ */
+export function mergeFamilyRows(allFamilies: readonly string[], base: FamilyRow[], refreshed: FamilyRow[]): FamilyRow[] {
+  const merged = new Map<string, FamilyRow>();
+  for (const row of [...base, ...refreshed]) {
+    if (!allFamilies.includes(row.family)) throw new Error(`Unknown family in matrix: ${row.family}`);
+    merged.set(row.family, row);
+  }
+  const missing = allFamilies.filter((family) => !merged.has(family));
+  if (missing.length) throw new Error(`Refresh matrix is missing families: ${missing.join(", ")}`);
+  return allFamilies.map((family) => merged.get(family)!);
+}
+
 export function formatMatrix(rows: FamilyRow[]): string {
   const pad = (value: string, width: number) => value.padEnd(width).slice(0, width);
   const header = [pad("family", 12), pad("self-check", 10), pad("cases", 6), pad("refs", 5), pad("adv", 5), pad("unscored", 9), pad("pass", 5), pad("fail", 5), pad("not-run", 8), pad("layers", 9)].join(" ");
@@ -75,8 +97,33 @@ export function formatMatrix(rows: FamilyRow[]): string {
 
 async function main(): Promise<void> {
   const bun = Bun.which("bun") ?? process.execPath;
+  const requested: string[] = [];
+  for (let index = 0; index < process.argv.length; index += 1) {
+    if (process.argv[index] === "--family") {
+      const name = process.argv[index + 1];
+      if (!name) throw new Error("--family requires a family name");
+      requested.push(name);
+      index += 1;
+    }
+  }
+  for (const name of requested) {
+    if (!FAMILIES.some((item) => item.family === name)) throw new Error(`Unknown family: ${name}`);
+  }
+  if (requested.length > 0 && requested.length < FAMILIES.length) {
+    console.log(`Family-refresh mode: ${requested.join(", ")}; other rows are carried from the recorded full gate.`);
+  }
+  const matrixPath = path.join(process.cwd(), "bench", "matrix.json");
+  let baseMatrix: { schemaVersion?: string; generatedAt?: string; families?: FamilyRow[] } | null = null;
+  if (requested.length > 0 && requested.length < FAMILIES.length) {
+    baseMatrix = JSON.parse(await readFile(matrixPath, "utf8")) as { schemaVersion?: string; generatedAt?: string; families?: FamilyRow[] };
+    if (baseMatrix.schemaVersion !== "bench-matrix.v1" || !Array.isArray(baseMatrix.families) || baseMatrix.families.length !== FAMILIES.length) {
+      throw new Error("Family refresh needs a complete bench-matrix.v1 file; run the full gate once.");
+    }
+  }
+  const selected = new Set(requested);
   const rows: FamilyRow[] = [];
   for (const item of FAMILIES) {
+    if (selected.size > 0 && !selected.has(item.family)) continue;
     const started = performance.now();
     const proc = Bun.spawn([bun, "run", item.script, "--self-check"], { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -90,13 +137,17 @@ async function main(): Promise<void> {
       if (tail) console.error(tail);
     }
   }
-  console.log(`\n${formatMatrix(rows)}`);
-  const failures = rows.filter((row) => !row.selfCheck);
+  const merged = baseMatrix ? mergeFamilyRows(FAMILIES.map((item) => item.family), baseMatrix.families!, rows) : rows;
+  console.log(`\n${formatMatrix(merged)}`);
+  const failures = merged.filter((row) => !row.selfCheck);
   const overall = failures.length === 0 ? "PASS" : "FAIL";
-  const matrixPath = path.join(process.cwd(), "bench", "matrix.json");
+  const provenance: MatrixProvenance = requested.length > 0 && requested.length < FAMILIES.length
+    ? { mode: "family-refresh", refreshedFamilies: rows.map((row) => row.family), baseGeneratedAt: baseMatrix?.generatedAt ?? null }
+    : { mode: "full", refreshedFamilies: [], baseGeneratedAt: null };
   await mkdir(path.dirname(matrixPath), { recursive: true });
-  await writeFile(matrixPath, `${JSON.stringify({ schemaVersion: "bench-matrix.v1", generatedAt: new Date().toISOString(), overall, families: rows, failures: failures.map((row) => row.family) }, null, 2)}\n`);
+  await writeFile(matrixPath, `${JSON.stringify({ schemaVersion: "bench-matrix.v1", generatedAt: new Date().toISOString(), overall, families: merged, failures: failures.map((row) => row.family), provenance }, null, 2)}\n`);
   console.log(`\noverall: ${overall}${failures.length ? ` (${failures.map((row) => row.family).join(", ")})` : ""}`);
+  console.log(`provenance: ${provenance.mode}${provenance.mode === "family-refresh" ? ` (${provenance.refreshedFamilies.join(", ")}; base ${provenance.baseGeneratedAt})` : ""}`);
   console.log(`matrix: ${path.relative(process.cwd(), matrixPath)}`);
   if (failures.length > 0) process.exitCode = 1;
 }

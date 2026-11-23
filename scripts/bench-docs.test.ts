@@ -34,6 +34,7 @@ describe("bench docs generation", () => {
     const matrix = validateMatrix(fixture);
     expect(matrix.families).toHaveLength(13);
     expect(renderMatrixTable(matrix)).toContain("f0 ");
+    expect(renderTotals({ ...matrix, provenance: { mode: "family-refresh", refreshedFamilies: ["f0"], baseGeneratedAt: "2026-11-01T00:00:00.000Z" } })).toContain("carried from the recorded full gate");
     const totals = renderTotals(matrix);
     expect(totals).toContain("26 cases");
     expect(totals).toContain("13 PASS / 13 FAIL");

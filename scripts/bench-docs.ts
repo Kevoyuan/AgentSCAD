@@ -27,6 +27,7 @@ export interface BenchMatrix {
   generatedAt: string;
   overall: string;
   families: MatrixFamily[];
+  provenance?: { mode: "full" | "family-refresh"; refreshedFamilies: string[]; baseGeneratedAt: string | null };
 }
 
 export const README_START = "<!-- BENCH-GATE-MATRIX:START -->";
@@ -62,11 +63,14 @@ export function validateMatrix(value: unknown): BenchMatrix {
       },
     };
   });
+  const provenance = raw.provenance as BenchMatrix["provenance"] | undefined;
   return {
     schemaVersion: 1,
     generatedAt: typeof raw.generatedAt === "string" ? raw.generatedAt : "",
     overall: typeof raw.overall === "string" ? raw.overall : "",
     families,
+    ...(provenance && provenance.mode === "family-refresh" && Array.isArray(provenance.refreshedFamilies)
+      ? { provenance } : {}),
   };
 }
 
@@ -96,7 +100,10 @@ export function renderMatrixTable(matrix: BenchMatrix): string {
 export function renderTotals(matrix: BenchMatrix, extras: { generatedAt?: string } = {}): string {
   const t = totals(matrix);
   const stamp = extras.generatedAt ? ` Generated ${extras.generatedAt}.` : "";
-  return `overall: ${matrix.overall || "UNKNOWN"}; **${t.cases} cases** — ${t.references} reference, ${t.adversarial} adversarial, ${t.unscored} unscored; ${t.passed} PASS / ${t.failed} FAIL-or-ERROR / ${t.notRun} NOT_RUN; **${t.layersPassed}/${t.layersObserved}** observed layer entries.${stamp} This paragraph and the matrix above are generated from \`bench/matrix.json\` by \`bun run bench:docs\`; do not hand-edit them.`;
+  const provenance = matrix.provenance?.mode === "family-refresh"
+    ? ` Rows for unchanged families are carried from the recorded full gate${matrix.provenance.baseGeneratedAt ? ` (${matrix.provenance.baseGeneratedAt})` : ""}; refreshed in this matrix: ${matrix.provenance.refreshedFamilies.join(", ")}.`
+    : "";
+  return `overall: ${matrix.overall || "UNKNOWN"}; **${t.cases} cases** — ${t.references} reference, ${t.adversarial} adversarial, ${t.unscored} unscored; ${t.passed} PASS / ${t.failed} FAIL-or-ERROR / ${t.notRun} NOT_RUN; **${t.layersPassed}/${t.layersObserved}** observed layer entries.${stamp}${provenance} This paragraph and the matrix above are generated from \`bench/matrix.json\` by \`bun run bench:docs\`; do not hand-edit them.`;
 }
 
 function spliceBlock(document: string, start: string, end: string, body: string, file: string): string {

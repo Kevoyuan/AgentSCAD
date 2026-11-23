@@ -180,6 +180,21 @@ where each family, and v8 split by task, is its own job, so the weekly wall cloc
 the slowest job rather than the sum. The aggregate `bench/matrix.json` is still
 published by a manual `workflow_dispatch` run of the serial full gate.
 
+When only one family's bench sources change, the published matrix can be refreshed
+without re-rendering all thirteen families:
+
+```bash
+bun run bench:refresh --family v8   # rerun v8 self-check and merge its row
+bun run bench:docs                  # update the generated README/checklist blocks
+bun run bench:docs:check            # fail if the docs do not match the matrix
+```
+
+`bench:refresh` requires an existing complete `bench/matrix.json`, carries every
+untouched family row over verbatim, and records `provenance: family-refresh` with the
+refreshed families and the base full-gate timestamp. It is documented as a mixed-run
+matrix, not as a substitute for the release full gate: the first matrix of a release
+and any cross-family change still come from `bun run bench:all`.
+
 A **zero-cost rejudge** replays retained product-trial sources through the current
 judge without any model call and prints the bench layer model over that sample:
 
