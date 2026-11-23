@@ -57,6 +57,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Refresh the thirteen-family gate with the V8 crankcase block/bearing row: 109 cases, 339/518 observed layers, overall PASS
 - Refresh the thirteen-family gate with the V8 counterweight row: 110 cases, 349/529 observed layers, overall PASS (a first attempt failed only the product family on wall-clock budgets under an oversubscribed host; the isolated rerun and a green second attempt superseded it)
 - Refresh the thirteen-family gate with the cam contact-gap row: 115 cases, 378/565 observed layers, overall PASS
+- Generate the published gate matrix and totals from `bench/matrix.json` into the README and merge checklist, with `bench:docs` / `bench:docs:check` and a unit test; the gate rows are no longer hand-copied
 - Add a below-band bore-clearance decoy to the closed-bore V8 rung and document the declared demonstrator bands and their brackets; correct the stale head-band and ray-count notes (task self-check: 1 reference pass / 5 adversarial rejected)
 - Optimize the benchmark workflow: local bench:test/bench:quick/bench:smoke commands, changed-family smoke by default, and a weekly parallel family matrix in CI (v8 split by task) with serial matrix publication on manual dispatch
 - Re-run the thirteen-family gate on the optimized harness tree: same rows, overall PASS, about 185 family-minutes under load (the shared geometry module and BVH reuse change no benchmark verdict)
