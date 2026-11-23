@@ -32,6 +32,8 @@ export interface BenchMatrix {
 
 export const README_START = "<!-- BENCH-GATE-MATRIX:START -->";
 export const README_END = "<!-- BENCH-GATE-MATRIX:END -->";
+export const README_TOTALS_START = "<!-- BENCH-GATE-TOTALS:START -->";
+export const README_TOTALS_END = "<!-- BENCH-GATE-TOTALS:END -->";
 export const CHECKLIST_START = "<!-- BENCH-GATE-SUMMARY:START -->";
 export const CHECKLIST_END = "<!-- BENCH-GATE-SUMMARY:END -->";
 
@@ -119,23 +121,24 @@ export async function syncBenchDocs(root: string, checkOnly: boolean): Promise<s
   const totalsLine = renderTotals(matrix, { generatedAt: matrix.generatedAt });
   const targets: Array<{ file: string; start: string; end: string; body: string }> = [
     { file: "bench/README.md", start: README_START, end: README_END, body: "```\n" + table + "\n```" },
+    { file: "bench/README.md", start: README_TOTALS_START, end: README_TOTALS_END, body: totalsLine },
     { file: "docs/PHASE_MERGE_CHECKLIST.md", start: CHECKLIST_START, end: CHECKLIST_END, body: table + "\n\n" + totalsLine },
   ];
-  const drifted: string[] = [];
+  const drifted = new Set<string>();
   for (const target of targets) {
     const filePath = path.join(root, target.file);
     const original = await readFile(filePath, "utf8");
     const updated = spliceBlock(original, target.start, target.end, target.body, target.file);
     if (updated !== original) {
-      drifted.push(target.file);
+      drifted.add(target.file);
       if (!checkOnly) await writeFile(filePath, updated);
     }
   }
   if (checkOnly) {
-    if (drifted.length) throw new Error(`Bench docs are stale: ${drifted.join(", ")}. Run bun run bench:docs.`);
+    if (drifted.size) throw new Error(`Bench docs are stale: ${[...drifted].join(", ")}. Run bun run bench:docs.`);
     return [];
   }
-  return drifted;
+  return [...drifted];
 }
 
 if (import.meta.main) {

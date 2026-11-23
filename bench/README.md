@@ -244,25 +244,20 @@ cam          ?          5     1     4     0         1     4     0        10/15
 ```
 <!-- BENCH-GATE-MATRIX:END -->
 
-`overall: PASS`; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PASS /
-87 FAIL-or-ERROR / 5 NOT_RUN; **422/618** observed layer entries. The six assembly
-`unscored` rows are recorded model replays, not new model samples. The gear and thread
-`NOT_RUN` rows are adversarial cases rejected by their self-checks; they are not
-promoted. `layers` is the sum of observed layers across cases, not a pass rate.
+<!-- BENCH-GATE-TOTALS:START -->
+overall: PASS; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PASS / 87 FAIL-or-ERROR / 5 NOT_RUN; **422/618** observed layer entries. Generated 2026-11-22T18:43:45.645Z. This paragraph and the matrix above are generated from `bench/matrix.json` by `bun run bench:docs`; do not hand-edit them.
+<!-- BENCH-GATE-TOTALS:END -->
+
+The six assembly `unscored` rows are recorded model replays, not new model samples. The
+gear and thread `NOT_RUN` rows are adversarial cases rejected by their self-checks; they
+are not promoted. `layers` is the sum of observed layers across cases, not a pass rate.
 
 This is a public self-check gate, not independent hidden evaluation, model ability,
-physical function or user acceptance. The product row includes the tool-access
-task (21 cases / 81-of-135 layers); family detail is in
-[`bench/product/README.md`](./product/README.md). The cam row includes the contact-gap rung
-(5 cases / 10-of-15 layers); family detail is in
-[`bench/cam/README.md`](./cam/README.md). The thread row includes the coaxiality rung
-(8 cases / 25-of-35 layers); family detail is in
-[`bench/thread/README.md`](./thread/README.md). The v8 row includes contract v6 (the
-independent-throw closed-bore rung: 20 cases / 93-of-119 layers); family detail is in
-[`bench/v8/README.md`](./v8/README.md). The product row
-includes task 2 and task 3 (16 cases / 63-of-112 layers); family detail is in
-[`bench/product/README.md`](./product/README.md). A complete V8 machine, full A001
-contract pass, an independent hidden set and a fresh funded product trial remain open.
+physical function or user acceptance. Per-family case and layer counts are in the
+generated matrix above and in each family README
+([product](./product/README.md), [cam](./cam/README.md), [thread](./thread/README.md),
+[v8](./v8/README.md)). A complete V8 machine, full A001 contract pass, an independent
+hidden set and a fresh funded product trial remain open.
 
 ### The layer table over recorded history
 

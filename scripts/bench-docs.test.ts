@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { CHECKLIST_END, CHECKLIST_START, README_END, README_START, renderMatrixTable, renderTotals, syncBenchDocs, validateMatrix } from "./bench-docs";
+import { CHECKLIST_END, CHECKLIST_START, README_END, README_START, README_TOTALS_END, README_TOTALS_START, renderMatrixTable, renderTotals, syncBenchDocs, validateMatrix } from "./bench-docs";
 
 const families = Array.from({ length: 13 }, (_, index) => ({
   family: `family${index}`.replace("family", "f"),
@@ -24,7 +24,7 @@ async function tempRoot(): Promise<string> {
   await fs.mkdir(path.join(root, "bench"), { recursive: true });
   await fs.mkdir(path.join(root, "docs"), { recursive: true });
   await writeFile(path.join(root, "bench/matrix.json"), JSON.stringify(fixture), "utf8");
-  await writeFile(path.join(root, "bench/README.md"), `${README_START}\nstale\n${README_END}\n`, "utf8");
+  await writeFile(path.join(root, "bench/README.md"), `${README_START}\nstale\n${README_END}\n${README_TOTALS_START}\nstale totals\n${README_TOTALS_END}\n`, "utf8");
   await writeFile(path.join(root, "docs/PHASE_MERGE_CHECKLIST.md"), `${CHECKLIST_START}\nstale\n${CHECKLIST_END}\n`, "utf8");
   return root;
 }
