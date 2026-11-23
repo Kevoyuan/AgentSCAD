@@ -4240,3 +4240,30 @@ This changes process and CI only: no task, threshold, evidence semantics or publ
 matrix row changes. Local checks on this change: bench tests 98 pass, typecheck pass,
 CI YAML parses and lists `core`, `openscad-integration`, `bench-nightly`,
 `bench-family`, `bench-full-serial`; the smoke script dry run prints its plan.
+
+## 2026-11-23 · Declared threshold brackets for the closed-bore rung (English log)
+
+The engineering review flagged that the closed-bore task bands were chosen around the
+reference geometry and lacked a below-band adversary for the bore. This change makes the
+declared demonstrator bands explicit and adds the missing isolatable bracket:
+
+- New `bench/v8/submissions/v8-bored-8/adversarial-undersized-bore.scad`: bore r9.85
+  leaves a 0.10 mm radial gap against the 9.75 mm slider, below the declared 0.15 mm
+  minimum while still inside the 0.1 mm radius tolerance. Self-check: **FAIL 5/6, only
+  `bore-clearance` FAILS** (measured gap 0.10 mm). The existing oversized-bore decoy
+  brackets the upper side.
+- `bench/v8/tasks/v8-bored-8.json` notes now state the bands are declared demonstrator
+  intent, not calibration; correct the stale "minimum 3.0–6.0 mm" and "160 rays" lines to
+  the actual 1.5 mm minimum / 320-ray sampling; and record that the head upper bound
+  (6.0 mm) is reported as a measurement, not a scored side. Only the minimum sampled head
+  gap is scored because a retracted piston legitimately shows larger samples and the
+  sampled minimum is bounded below by the nearest remaining frame material; a clean
+  above-band head decoy would require moving that material too.
+- `bench/v8/README.md` Task 3 documents the derivation and bracket table.
+- Verified: `bun bench/v8/run.ts --task v8-bored-8 --self-check` → **SELF-CHECK OK:
+  1 reference pass, 5 adversarial rejected**; reference PASS 6/6; undersized-bore isolates
+  `bore-clearance`; cap-too-close still isolates `head-clearance`. Bench unit tests 98
+  pass, typecheck passes.
+- The published matrix row is unchanged until the next full gate; this run adds one
+  adversarial case to the v8 family (21 cases instead of 20) and the next gate records
+  the exact totals.

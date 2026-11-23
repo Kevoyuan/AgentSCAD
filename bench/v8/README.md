@@ -105,13 +105,31 @@ Measurements:
   **2.000 mm** minimum (retracted pistons legitimately show larger gaps).
 - 765 pairwise collision checks per case at five angles; reference separated on all.
 
-Adversaries (all rejected; self-check `1 reference pass / 4 adversarial`):
+The bands above are **declared demonstrator intent, not calibration**. They are
+bracketed where the sampled measurement can be isolated:
+
+- `bore-clearance` 0.15–0.6 mm: below-band `adversarial-undersized-bore` (r9.85 leaves a
+  0.10 mm radial gap against the 9.75 mm slider, so radius error and gap are both inside
+  the radius tolerance but the gap is below the minimum); above-band
+  `adversarial-oversized-bore` (r10.6 leaves about 0.85 mm, outside both the radius
+  tolerance and the maximum).
+- `head-clearance`: only the **minimum** is scored. A retracted piston legitimately has a
+  larger sampled gap, and the scored value is the minimum over sliders and angles;
+  `adversarial-cap-too-close` gives a 0.5 mm minimum. A clean above-band head decoy would
+  also have to move the remaining frame material that bounds that minimum, so the declared
+  6.0 mm upper bound is reported as a measurement (intent) and is not a pass/fail side.
+- `bearing-fit` 0.2–0.6 mm with ≤0.3 mm axis offset is bracketed by the base task's
+  bearing-clearance and tight-bore adversaries (below the sampled minimum / above the
+  maximum axis offset); the closed-bore rung's own reference sits at 0.379–0.419 mm.
+
+Adversaries (all rejected; self-check `1 reference pass / 5 adversarial`):
 
 | Submission | Result |
 |---|---|
 | `reference` | **PASS 6/6** layers; all nine requirements PASS |
 | `adversarial-no-bores` | NOT_RUN 5/6; the block has no closed bores, so **only `bore-clearance` is NOT_RUN** |
 | `adversarial-oversized-bore` | FAIL 5/6; bore r10.6 puts the measured radius out of tolerance, **only `bore-clearance` FAILS** |
+| `adversarial-undersized-bore` | FAIL 5/6; bore r9.85 leaves a 0.10 mm radial gap, below the 0.15 mm minimum, **only `bore-clearance` FAILS** |
 | `adversarial-cap-too-close` | FAIL 5/6; a 2.5 mm cap gives a 0.5 mm minimum gap, **only `head-clearance` FAILS** |
 | `adversarial-disconnected-crank` | FAIL 5/6; missing inter-throw journals fail **only `part-connectivity`** |
 
