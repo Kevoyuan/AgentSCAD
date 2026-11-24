@@ -59,6 +59,16 @@ The [SOMA model-feedback workflow](https://github.com/Kai-Jungsthoefel/SOMA/tree
 1. Have a reviewer open a measured obstruction, select the failing pose, and attach a short note to a repair request. Carry the frozen requirement, instance IDs, pose matrices, mesh hashes, checker version and original numerical finding from the server record. Keep the note attributable to the reviewer. Preview the request before the existing paid-call opt-in.
 2. Compare the current manual report-to-repair workflow with the proposed handoff on matched cases in counterbalanced order. Record time to identify the correct pair and pose, wrong selections and stale-version submissions. Start with a local repair stub so both workflows receive the same candidate. Include an unchanged obstructed candidate, a corrected candidate and a source edit between selection and submission. Proceed to a user-facing trial only if the handoff preserves the exact witness, rejects the stale submission, and remeasurement distinguishes the two candidates.
 
+The trial implementation uses confirmed, saved removal evidence. Snapshots with a
+blocked pose can retain the original ZIP up to 4 MiB for exact 3D replay. Native
+OpenSCAD re-renders can preserve the observed collision while changing STL bytes
+and triangle indices. The handoff sends the saved witness to the first repair
+proposal and independently rechecks the same sampled obstruction before any
+model call. A candidate needs a measured PASS for that removal operation before
+it is offered for review. The native hinge test supplies the same obstructed and
+corrected proposals to both workflows. Reviewer timing and selection errors
+remain to be measured in a human trial.
+
 Defer automatic exploded-view sequencing. If reviewers struggle to identify the removal order, trial it as a path suggestion against the existing A08 retained-key fixture. The keyed order and its swapped-order negative control must still receive their verdicts from the measured path checker. Physical removability remains a separate A13 experiment.
 
 ## Evidence and status maintenance

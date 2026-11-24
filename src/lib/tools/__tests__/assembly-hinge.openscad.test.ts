@@ -14,6 +14,11 @@ import { readBinaryStl } from "../../geometry/stl-mesh";
 import { evaluateAssembly, type Requirement } from "../../../../scripts/eval/assembly-evidence";
 import { renderAssemblyParts } from "../assembly-part-renderer";
 import { repairMeasuredFailures } from "../../assembly/repair-loop";
+import { runProductionAssemblyRepair } from "../../assembly/assembly-repair-job";
+import { buildAssemblyBundle } from "../../assembly/assembly-bundle";
+import { summarizeAssemblyEvidence } from "../../assembly/assembly-evidence-report";
+import { createEvidenceSnapshot } from "../../assembly/evidence-snapshot-record";
+import { selectCollisionWitness } from "../../assembly/collision-repair-selection";
 
 const pose = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const identity = pose;
@@ -33,6 +38,66 @@ function bounds(stl: Buffer) {
 }
 
 describe("original axial hinge with native OpenSCAD", () => {
+  test("a saved collision survives handoff and remeasurement distinguishes obstructed and corrected proposals", async () => {
+    const fixture = await readFile("benchmarks/assembly/axial_hinge.scad", "utf8");
+    const spec = JSON.parse(await readFile("scripts/eval/assembly-fixtures/axial-hinge-operations-v2.spec.json", "utf8"));
+    const originalRequest = "做一个两件式铰链，直径间隙 0.35 到 0.45 mm，能转 ±45°，可拆，3D 打印";
+    const derived = deriveRequirementContract({ request: originalRequest });
+    const contract = normalizeConfirmedContract(derived, derived);
+    const contractSha256 = requirementContractHash(contract);
+    const corrected = `/* AGENTSCAD_ASSEMBLY_V1\n${JSON.stringify(spec)}\nEND_AGENTSCAD_ASSEMBLY */\n${fixture}`;
+    const obstructed = corrected.replace(
+      "translate([0, 0, -0.1]) cylinder(h = 12.1, d = 6);",
+      "translate([0, 0, -0.1]) cylinder(h = 12.1, d = 6);\n    translate([0, 0, 11.6]) cylinder(h = 0.8, d = 7.6);",
+    );
+    expect(obstructed).not.toBe(corrected);
+    const bundle = await buildAssemblyBundle({
+      scadSource: obstructed, spec,
+      contractSnapshot: { contract, request: originalRequest },
+      contractGate: { evidenceCurrent: true },
+    });
+    const report = summarizeAssemblyEvidence(bundle);
+    const snapshot = createEvidenceSnapshot(report, {
+      contract, contractSha256, confirmedContractSha256: contractSha256,
+      revision: contract.revision, confirmedAt: new Date().toISOString(), evidenceCurrent: true, stale: false,
+      confirmed: true, edited: false, derived, derivedSha256: requirementContractHash(derived), reason: null,
+    });
+    const operation = report.disassembly.operations.find(item => item.operationId === "remove-moving")!;
+    const blocked = operation.path?.blockedAt;
+    expect(blocked?.poseIndex).toBeGreaterThan(0);
+    const witness = selectCollisionWitness(snapshot, operation.operationId, blocked.poseIndex)!;
+    expect(witness.frame).toEqual(blocked.replayFrame);
+    expect(selectCollisionWitness(snapshot, operation.operationId, blocked.poseIndex + 1)).toBeNull();
+    const note = "Reduce the cap so the moving leaf can pass along the declared axis.";
+    for (const [candidate, useHandoff] of [
+      [obstructed + "\n// Geometry unchanged", false],
+      [obstructed + "\n// Geometry unchanged", true],
+      [corrected, true],
+      [corrected, false],
+    ] as const) {
+      const result = await runProductionAssemblyRepair({
+        originalRequest, scadSource: obstructed, spec, contract, maxAttempts: 1,
+        signal: new AbortController().signal,
+        collisionFeedback: useHandoff ? { witness, note } : undefined,
+        modelProposal: async ({ prompt }) => {
+          if (useHandoff) {
+            expect(prompt).toContain(JSON.stringify(witness));
+            expect(prompt).toContain(note);
+          } else {
+            expect(prompt).not.toContain(note);
+          }
+          return { scad: candidate };
+        },
+      });
+      expect(result.attempts[1]?.phase).toBe("measured");
+      const measured = result.final.manifest.declaredDisassembly?.results.find(
+        item => item.operationId === operation.operationId,
+      );
+      expect(measured?.status).toBe(candidate === corrected ? "PASS" : "FAIL");
+      expect(result.findings.some(finding => finding.kind === "path")).toBe(candidate !== corrected);
+    }
+  }, 120000);
+
   test("offline trial separates declared connection, complete intent and false retention evidence",async()=>{
     const fixture=await readFile("benchmarks/assembly/axial_hinge.scad","utf8");
     const spec=await hingeSpec();

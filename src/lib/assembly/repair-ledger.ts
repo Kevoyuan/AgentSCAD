@@ -16,6 +16,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "../canonical-json";
 import { db } from "../db";
 import type { RepairLoopAttempt, RepairLoopStop } from "./repair-loop";
+import type { CollisionRepairWitness } from "./collision-repair-selection";
 
 export const ASSEMBLY_REPAIR_LEDGER_FIELD = "__assembly_repair_event";
 export const ASSEMBLY_REPAIR_CHECKER_VERSION = "assembly-measured-repair/v1";
@@ -67,6 +68,7 @@ type StoredBase = {
   specificationSha256:string;
   contractSha256:string;
   requirementFingerprint:string;
+  collisionFeedback?: { snapshotId: string; witness: CollisionRepairWitness; note: string; reviewer: string };
   attempt:RepairLoopAttempt|null;
   terminal:{
     stoppedBecause:RepairLoopStop|"error";
@@ -86,6 +88,7 @@ export function createRepairEvent(input: RepairLedgerBinding & {
   attempt?:RepairLoopAttempt|null;
   terminal?:StoredBase["terminal"];
   recordedAt?:string;
+  collisionFeedback?: StoredBase["collisionFeedback"];
 }):StoredAssemblyRepairEvent {
   if (!SHA.test(input.sourceSha256)||!SHA.test(input.specificationSha256)||
     !SHA.test(input.contractSha256)||!SHA.test(input.requirementFingerprint)||
@@ -100,6 +103,7 @@ export function createRepairEvent(input: RepairLedgerBinding & {
     sourceSha256:input.sourceSha256,specificationSha256:input.specificationSha256,
     contractSha256:input.contractSha256,requirementFingerprint:input.requirementFingerprint,
     attempt:input.attempt??null,terminal:input.terminal??null,
+    ...(input.collisionFeedback ? { collisionFeedback: input.collisionFeedback } : {}),
   };
   if ((base.state==="ATTEMPT") !== (base.attempt!==null)||
     (["FINISHED","ABORTED","ERROR"].includes(base.state)) !== (base.terminal!==null)) {

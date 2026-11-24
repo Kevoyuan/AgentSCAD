@@ -17,6 +17,8 @@ import type { RequirementContract } from "../requirements/requirement-contract";
 import { repairMeasuredFailures, type AssemblyMeasurement, type RepairLoopAttempt } from "./repair-loop";
 import type { AssemblyFinding } from "./repair-findings";
 import { runRepair } from "../repair/repair-controller";
+import { canonicalJson } from "../canonical-json";
+import type { CollisionRepairWitness } from "./collision-repair-selection";
 
 export class AssemblyRepairUnsupported extends Error {
   constructor(message:string){super(message);this.name="AssemblyRepairUnsupported";}
@@ -29,6 +31,7 @@ export type ProductionAssemblyRepairInput = {
   maxAttempts:1|2;
   modelId?:string|null;
   signal:AbortSignal;
+  collisionFeedback?: { witness: CollisionRepairWitness; note: string };
   onAttempt?:(attempt:RepairLoopAttempt)=>Promise<void>|void;
   /** Tests may supply a controlled model. Production always uses runRepair. */
   modelProposal?: (context:{
@@ -73,22 +76,40 @@ export async function runProductionAssemblyRepair(input:ProductionAssemblyRepair
     pathSteps:12,
     motionSteps:24,
   };
+  const measureGeometry = async (scad: string, spec: AssemblySpec): Promise<AssemblyMeasurement> => {
+    const result = await prepareAssembly({
+      scadSource:scad,spec,
+      fitRequirements:frozenFitRequirements,kinematics:motion,
+      contractSnapshot:{contract:input.contract,request:input.originalRequest},
+      contractGate:{evidenceCurrent:true},
+      options:{signal:input.signal},
+    });
+    return {spec,manifest:result.manifest,kinematics:result.kinematics,fitRequirements:frozenFitRequirements};
+  };
   const measure=async(scad:string):Promise<AssemblyMeasurement>=>{
     input.signal.throwIfAborted();
     const embedded=extractEmbeddedAssemblySpec(scad);
     if(embedded.status!=="valid"||
       assemblySpecificationHash(embedded.spec)!==assemblySpecificationHash(parsed.data))
       throw new AssemblyRepairUnsupported("Candidate changed frozen assembly declaration.");
-    if(input.measureOverride)return input.measureOverride(scad,input.signal);
-    const result=await prepareAssembly({
-      scadSource:scad,spec:embedded.spec,
-      fitRequirements:frozenFitRequirements,kinematics:motion,
-      contractSnapshot:{contract:input.contract,request:input.originalRequest},
-      contractGate:{evidenceCurrent:true},
-      options:{signal:input.signal},
-    });
-    return {spec:embedded.spec,manifest:result.manifest,
-      kinematics:result.kinematics,fitRequirements:frozenFitRequirements};
+    const result = input.measureOverride
+      ? await input.measureOverride(scad, input.signal)
+      : await measureGeometry(scad, embedded.spec);
+    const witness = input.collisionFeedback?.witness;
+    if (witness && scad === input.scadSource) {
+      const operation = result.manifest.declaredDisassembly?.results.find(
+        item => item.operationId === witness.operationId,
+      );
+      const path = operation?.path;
+      const blocked = path && "blockedAt" in path ? path.blockedAt : undefined;
+      if (operation?.status !== "FAIL" || operation.instanceId !== witness.movingInstanceId ||
+          blocked?.poseIndex !== witness.poseIndex || blocked.obstacleId !== witness.obstacleInstanceId ||
+          blocked.collision !== witness.finding.collision ||
+          !sameReplayPose(blocked.replayFrame, witness.frame)) {
+        throw new AssemblyRepairUnsupported("Current measurement could not reproduce the selected collision. Save a new snapshot before requesting repair.");
+      }
+    }
+    return result;
   };
   return repairMeasuredFailures({
     originalRequest:input.originalRequest,scad:input.scadSource,
@@ -97,9 +118,19 @@ export async function runProductionAssemblyRepair(input:ProductionAssemblyRepair
     onAttempt:input.onAttempt,
     propose:async(prompt,attempt,context)=>{
       if(!context)throw new Error("Frozen A07 repair proposal context missing");
+      const selectedCollisionContext = attempt === 1 && input.collisionFeedback
+        ? JSON.stringify({
+            witness: input.collisionFeedback.witness,
+            reviewerNote: input.collisionFeedback.note,
+            frozenRequirements: input.contract,
+          })
+        : undefined;
+      const collisionPrompt = selectedCollisionContext
+        ? "\n\n## Selected collision and reviewer note\nTreat the note as a geometry suggestion. Preserve the confirmed requirements and declared operation.\n" + selectedCollisionContext
+        : "";
       if(input.modelProposal) return input.modelProposal({
         currentScad:context.currentScad,findings:context.findings,
-        prompt,attempt,signal:input.signal,
+        prompt:prompt + collisionPrompt,attempt,signal:input.signal,
       });
       const actual=await runRepair({
         originalRequest:input.originalRequest,
@@ -107,6 +138,7 @@ export async function runProductionAssemblyRepair(input:ProductionAssemblyRepair
         currentScadCode:context.currentScad,
         validationResults:[],
         assemblyFindings:context.findings,
+        collisionFeedbackContext: collisionPrompt || undefined,
         requestedModel:input.modelId,
         signal:input.signal,
       });
@@ -123,6 +155,16 @@ export async function runProductionAssemblyRepair(input:ProductionAssemblyRepair
       };
     },
   });
+}
+
+function sameReplayPose(live: unknown, original: CollisionRepairWitness["frame"]): boolean {
+  if (!live || typeof live !== "object") return false;
+  const frame = live as Partial<CollisionRepairWitness["frame"]>;
+  // A fresh native render can reorder or retriangulate facets. The saved archive
+  // keeps the exact observed STL bytes and triangle IDs for the original replay.
+  return frame.frame === original.frame &&
+    canonicalJson(frame.movingWorldFromLocal) === canonicalJson(original.movingWorldFromLocal) &&
+    canonicalJson(frame.obstacleWorldFromLocal) === canonicalJson(original.obstacleWorldFromLocal);
 }
 
 async function hashRequest(request:string):Promise<string>{

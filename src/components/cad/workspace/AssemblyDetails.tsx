@@ -8,6 +8,8 @@ import type { AssemblyEvidenceMode } from '@/lib/assembly/evidence-mode'
 import { CollisionReplayAction } from './CollisionReplayAction'
 import { SourcePoseCheck } from './SourcePoseCheck'
 import { AssemblyRepairPanel } from './AssemblyRepairPanel'
+import { selectCollisionWitness, type CollisionRepairSelection } from '@/lib/assembly/collision-repair-selection'
+import type { StoredAssemblyEvidence } from '@/lib/assembly/evidence-snapshot-record'
 
 type AssemblyResponse = { spec: unknown | null; stale: boolean; sourceSha256?: string | null; currentSourceSha256?: string | null; specSha256?: string | null; provenance?: 'generated' | 'user' | null; embeddedStatus?: 'valid' | 'invalid' | 'absent'; evidence?: Record<string, { status?: string }> }
 type AssemblyRevisionView = { id: string; revision: number | null; savedAt: string; specSha256: string; sourceSha256?: string | null; stale: boolean; spec: unknown }
@@ -123,7 +125,7 @@ type EvidenceSnapshotView = {
   integrity: 'PASS' | 'ERROR'
   bindingCurrent: boolean
   reasons: string[]
-  snapshot: { schemaVersion: 1; checkedAt: string; checkerVersion: string; snapshotSha256: string; report: AssemblyEvidenceReport } | null
+  snapshot: StoredAssemblyEvidence | null
 }
 
 export async function fetchAssemblyEvidenceHistory(jobId: string, request: Request = fetch, cursor?: string) {
@@ -222,6 +224,8 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
   const [historyError, setHistoryError] = React.useState('')
   const [historyMessage, setHistoryMessage] = React.useState('')
   const [savedHistory, setSavedHistory] = React.useState<{ jobId: string; sourceSha256: string; specSha256: string; snapshots: EvidenceSnapshotView[]; nextCursor: string | null } | null>(null)
+  const [repairSelection, setRepairSelection] = React.useState<CollisionRepairSelection | null>(null)
+  const repairSectionId = React.useId()
   const [downloadError, setDownloadError] = React.useState('')
   if (data.spec === null) return data.embeddedStatus === 'invalid' ? <p role="alert" className="py-2 text-xs text-[var(--shell-fail)]">{t('The generated assembly description could not be read. It is not verified.')}</p> : null
   const parsed = validateAssemblySpec(data.spec)
@@ -349,6 +353,10 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
     setHistoryError('')
     setHistoryMessage('')
   }
+  const selectedSnapshot = history?.find(item => item.bindingCurrent && item.id === repairSelection?.snapshotId)?.snapshot
+  const selectedWitness = repairSelection && selectedSnapshot
+    ? selectCollisionWitness(selectedSnapshot, repairSelection.operationId, repairSelection.poseIndex)
+    : null
   return (
     <section className="border-t border-[color:var(--shell-hairline)] py-[10px] text-xs" aria-label={t('Assembly')}>
       <h3 className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--shell-text-label)]">{t('Assembly')}</h3>
@@ -541,6 +549,24 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
                 <p>{t('Evidence mode')}: {item.snapshot.report.evidenceMode === 'continuous-translation' ? t('Continuous translation') : t('Sampled poses')}</p>
                 <p>{t('Raw measurement')}: {item.snapshot.report.disassembly.measuredStatus} · {t('Requirement contract')}: {item.snapshot.report.contract.evidenceCurrent ? t('Confirmed') : t('Unconfirmed or stale')}</p>
                 <button type="button" className="mt-1 rounded border border-[color:var(--shell-hairline)] px-2 py-1" onClick={() => saveBlob(new Blob([JSON.stringify(item, null, 2)], { type: 'application/json' }), 'agentscad-evidence-' + item.snapshot!.snapshotSha256.slice(0, 12) + '.json')}>{t('Download evidence JSON')}</button>
+                {item.bindingCurrent && canDownload && jobId && data.embeddedStatus === 'valid' && !hasPurchasedInstances &&
+                  item.snapshot.report.disassembly.operations.map(operation => {
+                    const snapshot = item.snapshot!
+                    const witness = selectCollisionWitness(snapshot, operation.operationId, operation.path?.blockedAt?.poseIndex)
+                    if (!witness) return null
+                    return <div key={operation.operationId} className="mt-2 space-y-1">
+                      <p>{witness.operationId} · {witness.movingInstanceId} ↔ {witness.obstacleInstanceId} · {t('First blocked pose')} {witness.poseIndex}</p>
+                      {snapshot.replayArchiveAvailable && <CollisionReplayAction jobId={jobId} snapshotId={item.id}
+                        sourceSha256={snapshot.report.sourceSha256} specSha256={snapshot.report.specificationSha256}
+                        evidenceArchiveSha256={witness.archiveSha256}
+                        target={{movingInstanceId: witness.movingInstanceId, obstacleInstanceId: witness.obstacleInstanceId,
+                          collision: witness.finding.collision, poseIndex: witness.poseIndex, frame: witness.frame,
+                          witnessCentroidPointMm: witness.finding.witnessCentroidPointMm}} />}
+                      <a href={'#' + repairSectionId} onClick={() => setRepairSelection({
+                        snapshotId: item.id, snapshotSha256: witness.snapshotSha256, operationId: witness.operationId, poseIndex: witness.poseIndex,
+                      })} className="inline-block underline">{t('Use this pose in repair')}</a>
+                    </div>
+                  })}
               </>}
             </li>)}</ol>}
           {savedHistory?.nextCursor && <button type="button" disabled={historyLoading} onClick={() => void loadOlderHistory()} className="mt-2 rounded border border-[color:var(--shell-hairline)] px-2 py-1">{t('Load older evidence')}</button>}
@@ -562,8 +588,15 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
           specSha256={data.specSha256} spec={spec} />}
       {canDownload && jobId && data.sourceSha256 && data.specSha256 &&
         data.embeddedStatus === 'valid' && !hasPurchasedInstances &&
-        <AssemblyRepairPanel key={'repair:' + jobId + ':' + data.sourceSha256 + ':' + data.specSha256}
-          jobId={jobId} sourceSha256={data.sourceSha256} specSha256={data.specSha256} />}
+        <div id={repairSectionId}>
+          <AssemblyRepairPanel key={JSON.stringify([jobId, data.sourceSha256, data.specSha256, repairSelection])}
+            jobId={jobId} sourceSha256={data.sourceSha256} specSha256={data.specSha256}
+            collisionSelection={repairSelection ? {
+              reference: repairSelection, witness: selectedWitness,
+              requirementFingerprint: selectedSnapshot?.requirementFingerprint,
+              onClear: () => setRepairSelection(null),
+            } : undefined} />
+        </div>}
     </section>
   )
 }
