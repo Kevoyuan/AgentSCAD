@@ -52,6 +52,15 @@ Every task is one bounded PR or a small series with negative tests. Each needs *
 4. **Review gate:** each PR needs targeted positive and adversarial tests, TypeScript, lint, Bun unit tests, build, native/WASM checks when applicable, and a clear residual-unknowns table. Merge only after required CI passes.
 5. **Deployment policy:** all work is GitHub branches/PR/CI. `vercel.json` keeps `git.deploymentEnabled: false`; never enable or deploy without an explicit separate user request.
 
+## Proposed workflow trial for A05 and A07
+
+The [SOMA model-feedback workflow](https://github.com/Kai-Jungsthoefel/SOMA/tree/cf8e629ef0dc1c2c54ee3fb62d50a208aa938c27) suggests a small interaction to test with AgentSCAD's existing collision replay. Implement the trial using AgentSCAD code and an original hinge fixture.
+
+1. Have a reviewer open a measured obstruction, select the failing pose, and attach a short note to a repair request. Carry the frozen requirement, instance IDs, pose matrices, mesh hashes, checker version and original numerical finding from the server record. Keep the note attributable to the reviewer. Preview the request before the existing paid-call opt-in.
+2. Compare the current manual report-to-repair workflow with the proposed handoff on matched cases in counterbalanced order. Record time to identify the correct pair and pose, wrong selections and stale-version submissions. Start with a local repair stub so both workflows receive the same candidate. Include an unchanged obstructed candidate, a corrected candidate and a source edit between selection and submission. Proceed to a user-facing trial only if the handoff preserves the exact witness, rejects the stale submission, and remeasurement distinguishes the two candidates.
+
+Defer automatic exploded-view sequencing. If reviewers struggle to identify the removal order, trial it as a path suggestion against the existing A08 retained-key fixture. The keyed order and its swapped-order negative control must still receive their verdicts from the measured path checker. Physical removability remains a separate A13 experiment.
+
 ## Evidence and status maintenance
 
 - Update the row status **only when the stated exit criterion is verified**. `In progress` and `Not started` are workflow statuses; scientific verdicts remain PASS/FAIL/NOT_RUN/ERROR/SKIP.
