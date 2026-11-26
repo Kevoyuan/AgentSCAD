@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   normalizeVisualRepairReport,
   resolvePostRepairOutcome,
+  runVisualAnalysis,
   visualRepairReportToValidationResult,
 } from "./visual-repair-controller";
 import { hasImageInput } from "@/lib/tools/model-router";
@@ -48,6 +49,17 @@ describe("visual repair evidence", () => {
     expect(result).toMatchObject({ status: "WARN", passed: true, is_critical: false });
   });
 
+  test("visual validation reports the contact-sheet scope without changing its verdict", () => {
+    const result = visualRepairReportToValidationResult({
+      visual_issues: [],
+      overall_visual_match: 0.9,
+      repair_summary: "Visible features match",
+      review_packet: {} as never,
+    });
+    expect(result.status).toBe("PASS");
+    expect(result.message).toContain("labelled 2x2 contact sheet");
+  });
+
   test("delivers PASS/WARN outcomes and routes FAIL/ERROR outcomes to review", () => {
     expect(resolvePostRepairOutcome([], "PASS")).toMatchObject({ nextState: "DELIVERED", repaired: true });
     expect(resolvePostRepairOutcome([], "WARN")).toMatchObject({ nextState: "DELIVERED", repaired: true });
@@ -69,6 +81,16 @@ describe("visual repair evidence", () => {
       { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
     ] }])).toBe(true);
     expect(hasImageInput([{ role: "user", content: "text only" }])).toBe(false);
+  });
+
+  test("visual analysis fails closed unless exactly one bounded image source is supplied", async () => {
+    const base = { originalRequest: "cup", partFamily: null };
+    await expect(runVisualAnalysis(base)).rejects.toThrow("exactly one preview image or review packet");
+    await expect(runVisualAnalysis({
+      ...base,
+      previewImagePath: "/tmp/preview.png",
+      reviewPacket: { png: Buffer.from("sheet"), evidence: {} as never },
+    })).rejects.toThrow("exactly one preview image or review packet");
   });
 });
 

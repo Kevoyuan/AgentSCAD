@@ -153,7 +153,7 @@ OpenSCAD is the core CAD execution engine. Local development can use the native 
 1. **INTAKE** — analyze the deterministic intent index first; index-unknown requests get one bounded model intake whose untrusted JSON is validated. Any supported ambiguity is persisted and moves to `HUMAN_REVIEW`; the UI records the user's selected meaning before continuing.
 2. **GENERATE** — the selected/configured LLM generates structured CAD intent and complete OpenSCAD for both known families and arbitrary freeform requests. Family detection is optional prompt/retrieval context, never a generation gate. Legacy templates for four known families are disabled by default and available only through the explicit `AGENTSCAD_TEMPLATE_FALLBACK=true` demo switch.
 3. **RENDER** — native OpenSCAD or the isolated WASM child process renders SCAD to STL; the serverless preview path projects the STL to PNG.
-4. **VALIDATE** — deterministic rules inspect compile/render evidence, dimensions, connectivity, holes, wall thickness, and mesh facts. Visual review is a separate user-triggered VLM path.
+4. **VALIDATE** — deterministic rules inspect compile/render evidence, dimensions, connectivity, holes, wall thickness, and mesh facts. Visual review is a separate user-triggered VLM path. It renders four fixed views from the exact STL into one labelled 2x2 contact sheet and persists source, STL, per-view and sheet SHA-256 values. The read-only `GET /api/jobs/{id}/visual-review/sheet` route rebuilds that current image without a model call and returns the same hashes in response headers, and the Checks panel links to it after a visual repair. A contact sheet is bounded visual triage, not an independent acceptance proof or a substitute for separate orthographic views when side/location is ambiguous.
 5. **DELIVER** — SCAD, STL, PNG, parameters, and validation reports are available. `DELIVERED` does not prove that the artifact matches the user's intent or that the user accepted it. Acceptance is a separate fact the user records through the outcome ledger (`POST /api/jobs/{id}/outcome` with `accepted` or `rejected`); the checks module offers that verdict once a part is built and nothing blocks it.
 
 Each step emits SSE events to the requesting frontend. The broader workspace refreshes job data through polling; there is no separate WebSocket service in the current repository.
@@ -263,7 +263,8 @@ Key client files:
 - `src/lib/validation/hole-check.ts` — H001: through-hole count via Euler characteristic
 - `src/lib/validation/motion-contract.ts` — M001: motion-ready requests expose a crank/motion angle, kinematic function, phased internals, and a cutaway; a missing contract is a blocking critical failure
 - `src/lib/repair/repair-controller.ts` — validation-driven LLM repair orchestrator
-- `src/lib/repair/visual-repair-controller.ts` — user-triggered VLM visual repair
+- `src/lib/repair/visual-review-packet.ts` — deterministic bounded four-view contact sheet and evidence binding
+- `src/lib/repair/visual-repair-controller.ts` — user-triggered VLM visual repair using that review packet
 
 ## Key Config
 

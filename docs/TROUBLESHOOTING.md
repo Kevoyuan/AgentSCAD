@@ -10,6 +10,7 @@
 | Provider Save is disabled on Vercel | `PROVIDER_SETTINGS_SECRET` is missing or shorter than 32 characters | Generate a secret with `openssl rand -base64 48`, add it to Vercel Project Settings, then redeploy |
 | Remove a saved provider key | The encrypted session cookie remains available to this browser session | Click **Clear keys** in Provider Settings before leaving a shared device; closing one tab alone is not a guaranteed wipe |
 | Visual repair unavailable | Selected model lacks vision support or provider credentials are missing | Switch to a vision-capable configured model and add the needed provider key |
+| Visual repair rejects the rendered STL | The four-view review packet exceeded its triangle, raster, or file budget | Simplify or decimate the review mesh, then rerun. Do not bypass the bound or treat a missing review packet as PASS |
 | Visual validation skipped | Normal pipeline skips visual checks unless the user requests visual repair | Treat skipped visual checks as uncertainty; configure a vision-capable provider before using Visual Repair |
 | Docker port conflict | Port 3000 is already in use | Stop the existing process or change the Compose port mapping |
 | Docker rendering fails | The verified WASM runtime was not installed/traced correctly, or the backend was overridden to native without installing a native CLI | Keep the Compose default `AGENTSCAD_OPENSCAD_BACKEND=wasm` and rebuild. If intentionally using `native`, build a custom image that installs the configured `OPENSCAD_BIN`. |
