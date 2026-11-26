@@ -4380,8 +4380,25 @@ Verified behavior:
 
 This establishes current browser download, internal byte integrity, source binding,
 reconstruction and a single independently rendered pose. It does not establish fit,
-continuous motion, tool access, physical manufacture or user acceptance. Repeated
-non-origin instance and purchased-part browser cases remain open.
+continuous motion, tool access, physical manufacture or user acceptance.
+
+Two follow-up browser Jobs closed the remaining export edge cases. A repeated-instance
+Job rendered one generated mesh for the moving leaf and declared quantity 2. Its UI ZIP
+contained three instances and verified with schema v2. Reconstructing the downloaded ZIP
+produced 1344 triangles across fixed, identity-moving and independently rotated/translated
+`moving-copy`; comparison to an independently rendered three-part reference PASSed with
+0 mm vertex and bbox error. The separately downloaded UI layout also matched all 1344
+reference triangles with 0 mm error.
+
+A purchased-part Job exposed one generated fixed leaf and one purchased screw. The UI kept
+**Download all parts (ZIP)** available, omitted the layout download, and explained that
+purchased instances have no geometry. The ZIP verified with one generated STL and one
+purchased part having no invented mesh. A direct layout request returned HTTP 422. Outcome
+logs contain only the two intended repeated-instance exports and one intended purchased-ZIP
+export. No model, acceptance or physical-function event exists. Evidence is retained under
+`.agentscad/experiments/a03-edge-cases-2026-11-27/` and
+`.gstack/browse-reports/2026-11-27-a03-edge-cases/`. The remaining A03 item is the complete
+interactive nine-plus-pose product workflow.
 
 Browser verification used gstack's headless Chromium, an isolated SQLite database and an
 isolated artifact directory. A browser-created session job was seeded with one exact STL
