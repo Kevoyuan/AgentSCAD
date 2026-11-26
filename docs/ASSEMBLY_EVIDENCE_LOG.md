@@ -4336,6 +4336,53 @@ This change makes no live paid model call and does not establish real-model accu
 the escalation threshold. It also does not prove continuous visual coverage, mechanical
 function, physical manufacture or user acceptance.
 
+## 2026-11-27 · A03 browser ZIP/source binding and one independent pose (English log)
+
+Assembly bundle schema v2 now embeds the exact UTF-8 root-level `model.scad`. The offline
+verifier reads that file independently, checks it against `sourceSha256` and reports
+`sourceVerified: true`. Legacy schema v1 remains readable with `sourceVerified: false`.
+The generated README lists `model.scad` and explains the hash binding.
+
+The isolated browser flow used the original two-part axial-hinge fixture, a temporary
+SQLite database and a temporary artifact directory. A real gstack headless Chromium
+session created its own Job, opened the Assembly panel and clicked both UI downloads. The
+schema-v2 ZIP response header, browser response bytes and saved archive bytes all hashed
+to `ad16ddfcb79f7931007753ce1324ab90b10ab546de7802d81d6d39afdaccca64`. The ZIP contains
+`model.scad`, two part STLs, canonical `specification.json`, `manifest.json` and
+`README.txt`.
+
+Offline verification passed with schema v2 and independently verified source
+`400c19856ad9102f6252ad805fc866713342b02069695c38f07a583904dffaa1` plus specification
+`290eca5ee8842b57009e5163fb435d92fd5de65ec8dedc388d156219ae0e54ea`. The reconstructed
+ZIP layout matched an independent native OpenSCAD render: 808 triangles, 0 mm maximum
+vertex error and 0 mm bbox error. The separately downloaded browser layout STL
+`cd8986422e36f0f0c7514bd3e026ac570e165dab95c81af9938fc4d8bac9740b` independently
+matched the same reference with 808 matched triangles and 0 mm error.
+
+The Job outcome ledger contains explicit `assembly_bundle` and `assembly_layout`
+`exported` events, both bound to the matching artifact version. The contract remained
+correctly not current. No model call or accepted/rejected event occurred. Ignored local
+evidence is retained under `.agentscad/experiments/a03-browser-2026-11-27/` and
+`.gstack/browse-reports/2026-11-27-a03-browser/`.
+
+The browser also exposed a separate regression: mounting the Assembly panel requested
+`/assembly/evidence` without source/spec hashes and received 400. That automatic request
+has been removed. The **Check assembly** button now owns the evidence request, and a fresh
+browser reload produced no evidence request or console error.
+
+Verified behavior:
+
+- Focused assembly bundle, verifier, reconstruction and pending-panel tests: **36 pass /
+  0 fail**.
+- Full unit suite: **1339 pass / 3 skip / 0 fail** across 1342 tests and 207 files.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`.
+
+This establishes current browser download, internal byte integrity, source binding,
+reconstruction and a single independently rendered pose. It does not establish fit,
+continuous motion, tool access, physical manufacture or user acceptance. Repeated
+non-origin instance and purchased-part browser cases remain open.
+
 Browser verification used gstack's headless Chromium, an isolated SQLite database and an
 isolated artifact directory. A browser-created session job was seeded with one exact STL
 and a stored independent-view report. The Checks panel rendered the evidence block, both
