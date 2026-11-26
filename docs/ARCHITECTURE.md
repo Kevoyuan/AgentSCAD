@@ -101,6 +101,8 @@ Active generation progress is streamed to the browser through SSE. The broader w
 
 When validation fails, AgentSCAD attempts one automatic LLM repair with validation feedback, then re-renders and re-validates. If the repair succeeds, the pipeline continues to delivery. If it fails, the job goes to HUMAN_REVIEW with artifacts preserved for inspection. Visual validation runs only when the user clicks "Visual Repair" after seeing the preview — it is not part of the default pipeline. The visual judge receives the request and one bounded, labelled 2x2 contact sheet rendered from the exact STL, not SCAD source or generation rationale. The report binds source, STL, per-view and sheet SHA-256 values. After a visual repair it builds and evaluates a new sheet from the repaired STL before reporting the result. The contact sheet is cost-efficient triage, not proof that an unseen side or exact location is correct.
 
+`GET /api/jobs/{id}/visual-review/sheet` rebuilds the current sheet without a model call or job mutation. Its PNG response repeats the source, STL, sheet and combined evidence hashes in headers. The Checks panel exposes this view after a visual-repair report exists; client code must treat the image as bounded review input and keep side/location ambiguity `NOT_RUN` until separate views or deterministic measurement resolve it.
+
 ## Persistence and Isolation
 
 `JobOutcome` is a separate append-only ledger of what the user did with a result —

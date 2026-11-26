@@ -4288,10 +4288,15 @@ Verified behavior:
 - Focused visual-route tests: **13 pass / 0 fail**, including deterministic packet hashes,
   source changes invalidating the evidence digest, review-before-claim failure, shared-lock
   recovery, multimodal requests and assembly-preservation rejection.
-- Full unit suite: **1332 pass / 3 skip / 0 fail** across 1335 tests and 206 files.
+- Full unit suite: **1334 pass / 3 skip / 0 fail** across 1337 tests and 207 files.
 - Typecheck and full lint pass.
 - Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; the
-  `/api/jobs/[id]/visual-repair` route is present in the route table.
+  `/api/jobs/[id]/visual-repair` and `/api/jobs/[id]/visual-review/sheet` routes are
+  present in the route table.
+- The review-sheet route is authenticated and read-only. It rebuilds the current contact
+  sheet with no model call, returns PNG plus source/STL/sheet/evidence hash headers, and
+  rejects unavailable or out-of-bound STL inputs with 409. The Checks panel exposes the
+  route after a visual-repair report and keeps the image labelled as bounded triage.
 - The DeepSeek V4.1 Flash six-fixture comparison measured 31.5% lower total token usage
   for the tiled arm, with one visible side-attribution error. The product claim is therefore
   cost-bounded triage, not visual accuracy or acceptance.

@@ -22,10 +22,6 @@ import {
 } from "@/lib/tools/scad-renderer";
 import { buildScadParameterPersistence } from "@/lib/tools/scad-parameter-persistence";
 import {
-  cleanupArtifactWorkspace,
-  materializeStoredArtifact,
-} from "@/lib/tools/artifact-store";
-import {
   clearValidationCache,
   getCriticalValidationFailures,
   validateRenderedArtifacts,
@@ -36,6 +32,7 @@ import type { RenderedArtifacts } from "@/lib/harness/types";
 import { toPublicJobOrNull } from "@/lib/public-job";
 import { withLlmCallMeter, llmCallsThisRun } from "@/lib/model-runtime";
 import { buildVisualReviewPacket } from "@/lib/repair/visual-review-packet";
+import { loadJobVisualReviewPacket } from "@/lib/repair/load-visual-review-packet";
 
 export const maxDuration = 300;
 
@@ -46,8 +43,8 @@ interface RouteParams {
 /**
  * POST /api/jobs/[id]/visual-repair
  *
- * User-triggered visual repair: sends the preview image to a VLM,
- * identifies visual issues, repairs the SCAD, and re-renders.
+ * User-triggered visual repair: sends one four-view contact sheet rendered
+ * from the exact STL to a VLM, repairs the SCAD, and re-renders.
  */
 // Visual repair is a separate HTTP request, so it opens its own call-count
 // scope; without it the analysis and repair calls never reach `llmCallCount`.
@@ -103,33 +100,14 @@ async function handleVisualRepair(
     }, 20_000);
 
     // Build the bounded review packet before claiming or making any paid call.
-    const stl = await materializeStoredArtifact(
-      id,
-      job.stlPath,
-      job.renderLog,
-      "stl"
-    );
-    if (!stl) {
-      return NextResponse.json(
-        { error: "STL artifact is unavailable for visual review" },
-        { status: 409 }
-      );
-    }
     let reviewPacket: Awaited<ReturnType<typeof buildVisualReviewPacket>>;
     try {
-      reviewPacket = await buildVisualReviewPacket({
-        scadSource: job.scadSource,
-        stl: await readFile(stl.filePath),
-      });
+      reviewPacket = await loadJobVisualReviewPacket(job);
     } catch {
       return NextResponse.json(
         { error: "Rendered STL cannot produce a bounded four-view visual review" },
         { status: 409 },
       );
-    } finally {
-      if (stl.temporary) {
-        await cleanupArtifactWorkspace(stl.filePath);
-      }
     }
 
     // Atomically claim the job before any paid model call or render. A second

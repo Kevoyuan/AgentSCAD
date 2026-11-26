@@ -18,40 +18,38 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
   }, 60000);
 } else {
   const {countLlmCall} = await import("@/lib/model-runtime");
-  let previewFails = true;
   let reviewPacketFails = false;
   let replaceClaim: (() => Promise<void>) | null = null;
   let visualRequirementContext: string | undefined;
   let receivedReviewPacket = false;
-  const artifactStore = await import("@/lib/tools/artifact-store");
-  mock.module("@/lib/tools/artifact-store", () => ({
-    ...artifactStore,
-    materializeStoredArtifact: async () => previewFails
-      ? null
-      : {filePath:path.join(process.cwd(),"package.json"),temporary:false},
-    cleanupArtifactWorkspace: async () => {},
-  }));
+  const reviewPacket = {
+    png: Buffer.from("review-sheet"),
+    evidence: {
+      schemaVersion: 1 as const,
+      packetVersion: "visual-review-contact-sheet/v1" as const,
+      rendererVersion: "stl-review-views/v1",
+      inputMode: "tiled" as const,
+      sourceSha256: "a".repeat(64),
+      stlSha256: "b".repeat(64),
+      viewSha256: { isometric: "c".repeat(64), front: "d".repeat(64), right: "e".repeat(64), top: "f".repeat(64) },
+      sheetSha256: "1".repeat(64),
+      sheetWidth: 768,
+      sheetHeight: 768,
+      quadrants: ["isometric", "front", "right", "top"] as const,
+      triangleCount: 12,
+      evidenceSha256: "2".repeat(64),
+    },
+  };
   mock.module("@/lib/repair/visual-review-packet", () => ({
     buildVisualReviewPacket: async () => {
       if (reviewPacketFails) throw new Error("Injected review packet failure");
-      return {
-        png: Buffer.from("review-sheet"),
-        evidence: {
-          schemaVersion: 1,
-          packetVersion: "visual-review-contact-sheet/v1",
-          rendererVersion: "stl-review-views/v1",
-          inputMode: "tiled",
-          sourceSha256: "a".repeat(64),
-          stlSha256: "b".repeat(64),
-          viewSha256: { isometric: "c".repeat(64), front: "d".repeat(64), right: "e".repeat(64), top: "f".repeat(64) },
-          sheetSha256: "1".repeat(64),
-          sheetWidth: 768,
-          sheetHeight: 768,
-          quadrants: ["isometric", "front", "right", "top"],
-          triangleCount: 12,
-          evidenceSha256: "2".repeat(64),
-        },
-      };
+      return reviewPacket;
+    },
+  }));
+  mock.module("@/lib/repair/load-visual-review-packet", () => ({
+    loadJobVisualReviewPacket: async () => {
+      if (reviewPacketFails) throw new Error("Injected review packet failure");
+      return reviewPacket;
     },
   }));
   mock.module("@/lib/repair/visual-repair-controller", () => ({
@@ -72,21 +70,21 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
   afterAll(async () => db.$disconnect());
   test("preflight errors preserve another repair and claimed failures retain source", async () => {
     for (const state of ["REPAIRING", "DELIVERED"]) {
-      previewFails = state === "REPAIRING";
+      reviewPacketFails = state === "REPAIRING";
       const job = await db.job.create({data:{inputRequest:"hinge",state,scadSource:"cube(1);",llmCallCount:7,executionLogs:"original"}});
       const response = await POST(new Request("http://localhost/api/jobs/x/visual-repair",{method:"POST",headers:{authorization:"Bearer requirements-test-secret"}}),{params:Promise.resolve({id:job.id})});
-      expect(response.status).toBe(previewFails ? 409 : 500);
+      expect(response.status).toBe(reviewPacketFails ? 409 : 500);
       const saved = await db.job.findUniqueOrThrow({where:{id:job.id}});
-      expect(saved.state).toBe(previewFails ? "REPAIRING" : "HUMAN_REVIEW");
+      expect(saved.state).toBe(reviewPacketFails ? "REPAIRING" : "HUMAN_REVIEW");
       expect(saved.scadSource).toBe(job.scadSource);
-      expect(saved.llmCallCount).toBe(previewFails ? 7 : 9);
-      if (previewFails) expect(saved.executionLogs).toBe("original");
-      if (!previewFails) expect(receivedReviewPacket).toBe(true);
+      expect(saved.llmCallCount).toBe(reviewPacketFails ? 7 : 9);
+      if (reviewPacketFails) expect(saved.executionLogs).toBe("original");
+      if (!reviewPacketFails) expect(receivedReviewPacket).toBe(true);
     }
   });
 
   test("an older failure cannot recover a replaced repair claim", async () => {
-    previewFails = false;
+    reviewPacketFails = false;
     const job = await db.job.create({data:{inputRequest:"hinge",state:"DELIVERED",scadSource:"cube(1);",llmCallCount:7}});
     replaceClaim = async () => {
       await db.job.update({where:{id:job.id},data:{executionLogs:"new owner",scadSource:"cube(2);"}});
@@ -101,7 +99,6 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
     } finally {replaceClaim = null;}
   });
   test("review packet failure stops before a paid call or job claim", async () => {
-    previewFails = false;
     reviewPacketFails = true;
     const job = await db.job.create({data:{inputRequest:"hinge",state:"DELIVERED",scadSource:"cube(1);",llmCallCount:7}});
     try {
@@ -116,7 +113,6 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
     }
   });
   test("shared execution lock rejects requirement changes and concurrent visual repairs", async () => {
-    previewFails = false;
     const job = await db.job.create({data:{inputRequest:"两件式铰链，可拆",state:"DELIVERED",scadSource:"cube(1);",llmCallCount:7}});
     const {deriveRequirementContract} = await import("@/lib/requirements/extract-requirements");
     const {saveRequirementContract} = await import("@/lib/requirements/requirement-contract-record");
@@ -142,7 +138,6 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
   });
 
   test("visual repair receives the current confirmed retention condition under the shared lock", async () => {
-    previewFails = false;
     visualRequirementContext = undefined;
     const {deriveRequirementContract} = await import("@/lib/requirements/extract-requirements");
     const {setAxialRetention} = await import("@/lib/requirements/retention-input");

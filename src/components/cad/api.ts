@@ -282,6 +282,10 @@ export async function visualRepairJob(id: string): Promise<{
   return res.json();
 }
 
+export function visualReviewSheetUrl(id: string): string {
+  return `/api/jobs/${encodeURIComponent(id)}/visual-review/sheet`;
+}
+
 /**
  * Send a chat message and receive a streaming response via SSE.
  * Calls onToken for each token received, onDone when complete, and onError on failure.
