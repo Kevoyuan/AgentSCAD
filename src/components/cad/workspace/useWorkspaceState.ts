@@ -537,7 +537,7 @@ export function useWorkspaceState() {
     setIsProcessing(true)
     setProcessingJobId(job.id)
     try {
-      toast.info(t("Running visual repair..."), { description: t("Analyzing preview image with VLM") })
+      toast.info(t("Running visual repair..."), { description: t("Analyzing four-view review sheet with VLM") })
       const result = await visualRepairJob(job.id)
       setSelectedJob(prev => prev?.id === job.id ? result.job : prev)
       if (result.repaired) {

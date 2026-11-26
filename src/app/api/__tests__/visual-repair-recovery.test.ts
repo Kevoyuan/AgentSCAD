@@ -19,19 +19,50 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
 } else {
   const {countLlmCall} = await import("@/lib/model-runtime");
   let previewFails = true;
+  let reviewPacketFails = false;
   let replaceClaim: (() => Promise<void>) | null = null;
   let visualRequirementContext: string | undefined;
+  let receivedReviewPacket = false;
   const artifactStore = await import("@/lib/tools/artifact-store");
   mock.module("@/lib/tools/artifact-store", () => ({
     ...artifactStore,
-    materializeStoredArtifact: async () => {
-      if (previewFails) throw new Error("Injected preview failure");
-      return {filePath:"/unused-preview.png",temporary:false};
-    },
+    materializeStoredArtifact: async () => previewFails
+      ? null
+      : {filePath:path.join(process.cwd(),"package.json"),temporary:false},
     cleanupArtifactWorkspace: async () => {},
   }));
+  mock.module("@/lib/repair/visual-review-packet", () => ({
+    buildVisualReviewPacket: async () => {
+      if (reviewPacketFails) throw new Error("Injected review packet failure");
+      return {
+        png: Buffer.from("review-sheet"),
+        evidence: {
+          schemaVersion: 1,
+          packetVersion: "visual-review-contact-sheet/v1",
+          rendererVersion: "stl-review-views/v1",
+          inputMode: "tiled",
+          sourceSha256: "a".repeat(64),
+          stlSha256: "b".repeat(64),
+          viewSha256: { isometric: "c".repeat(64), front: "d".repeat(64), right: "e".repeat(64), top: "f".repeat(64) },
+          sheetSha256: "1".repeat(64),
+          sheetWidth: 768,
+          sheetHeight: 768,
+          quadrants: ["isometric", "front", "right", "top"],
+          triangleCount: 12,
+          evidenceSha256: "2".repeat(64),
+        },
+      };
+    },
+  }));
   mock.module("@/lib/repair/visual-repair-controller", () => ({
-    runVisualRepair: async (input: {confirmedRequirementsContext?: string}) => {visualRequirementContext=input.confirmedRequirementsContext;countLlmCall(); countLlmCall(); if (replaceClaim) await replaceClaim(); throw new Error("Injected assembly rejection");},
+    runVisualRepair: async (input: {confirmedRequirementsContext?: string; reviewPacket?: unknown}) => {
+      receivedReviewPacket = Boolean(input.reviewPacket);
+      visualRequirementContext=input.confirmedRequirementsContext;
+      countLlmCall();
+      countLlmCall();
+      if (replaceClaim) await replaceClaim();
+      throw new Error("Injected assembly rejection");
+    },
     runVisualAnalysis: async () => {},
     resolvePostRepairOutcome: () => {},
     visualRepairReportToValidationResult: () => {},
@@ -44,12 +75,13 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
       previewFails = state === "REPAIRING";
       const job = await db.job.create({data:{inputRequest:"hinge",state,scadSource:"cube(1);",llmCallCount:7,executionLogs:"original"}});
       const response = await POST(new Request("http://localhost/api/jobs/x/visual-repair",{method:"POST",headers:{authorization:"Bearer requirements-test-secret"}}),{params:Promise.resolve({id:job.id})});
-      expect(response.status).toBe(500);
+      expect(response.status).toBe(previewFails ? 409 : 500);
       const saved = await db.job.findUniqueOrThrow({where:{id:job.id}});
       expect(saved.state).toBe(previewFails ? "REPAIRING" : "HUMAN_REVIEW");
       expect(saved.scadSource).toBe(job.scadSource);
       expect(saved.llmCallCount).toBe(previewFails ? 7 : 9);
       if (previewFails) expect(saved.executionLogs).toBe("original");
+      if (!previewFails) expect(receivedReviewPacket).toBe(true);
     }
   });
 
@@ -67,6 +99,21 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
       expect(saved.scadSource).toBe("cube(2);");
       expect(saved.llmCallCount).toBe(9);
     } finally {replaceClaim = null;}
+  });
+  test("review packet failure stops before a paid call or job claim", async () => {
+    previewFails = false;
+    reviewPacketFails = true;
+    const job = await db.job.create({data:{inputRequest:"hinge",state:"DELIVERED",scadSource:"cube(1);",llmCallCount:7}});
+    try {
+      const response = await POST(new Request("http://localhost/api/jobs/x/visual-repair",{method:"POST",headers:{authorization:"Bearer requirements-test-secret"}}),{params:Promise.resolve({id:job.id})});
+      expect(response.status).toBe(409);
+      const saved = await db.job.findUniqueOrThrow({where:{id:job.id}});
+      expect(saved.state).toBe("DELIVERED");
+      expect(saved.llmCallCount).toBe(7);
+      expect(saved.executionLogs).toBeNull();
+    } finally {
+      reviewPacketFails = false;
+    }
   });
   test("shared execution lock rejects requirement changes and concurrent visual repairs", async () => {
     previewFails = false;

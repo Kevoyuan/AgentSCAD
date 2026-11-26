@@ -10,6 +10,12 @@ describe("visual repair route contract", () => {
     );
 
     expect(source).toContain("const claim = await db.job.updateMany");
+    expect(source).toContain('job.stlPath');
+    expect(source).toContain('"stl"');
+    expect(source).toContain("buildVisualReviewPacket");
+    expect(source).toContain("reviewPacket,");
+    expect(source).toContain("reviewPacket: repairedReviewPacket");
+    expect(source).toContain("visualRepairReportJson: JSON.stringify(finalVisualReport)");
     expect(source).toContain('state: { in: ["HUMAN_REVIEW", "DELIVERED"] }');
     expect(source).toContain("if (claim.count !== 1)");
     expect(source).toContain('where: { id, state: "REPAIRING", executionLogs: repairClaimLog }');

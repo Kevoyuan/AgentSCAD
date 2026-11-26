@@ -4,6 +4,7 @@ import { confirmedRequirementContext } from "@/lib/requirements/confirmed-contex
 import { JobExecutionConflict } from "@/lib/pipeline/job-execution";
 import { hasUnresolvedAssemblyEvidence } from "@/lib/validation/evidence-status";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { appendMotionEvidence } from "@/lib/validation/motion-contract";
 import { db } from "@/lib/db";
@@ -34,6 +35,7 @@ import { isModelMultimodal } from "@/app/api/models/route";
 import type { RenderedArtifacts } from "@/lib/harness/types";
 import { toPublicJobOrNull } from "@/lib/public-job";
 import { withLlmCallMeter, llmCallsThisRun } from "@/lib/model-runtime";
+import { buildVisualReviewPacket } from "@/lib/repair/visual-review-packet";
 
 export const maxDuration = 300;
 
@@ -100,18 +102,34 @@ async function handleVisualRepair(
       void execution?.heartbeat().catch(() => undefined);
     }, 20_000);
 
-    // Get the preview image path
-    const preview = await materializeStoredArtifact(
+    // Build the bounded review packet before claiming or making any paid call.
+    const stl = await materializeStoredArtifact(
       id,
-      job.pngPath,
+      job.stlPath,
       job.renderLog,
-      "png"
+      "stl"
     );
-    if (!preview) {
+    if (!stl) {
       return NextResponse.json(
-        { error: "Preview artifact is unavailable for visual repair" },
+        { error: "STL artifact is unavailable for visual review" },
         { status: 409 }
       );
+    }
+    let reviewPacket: Awaited<ReturnType<typeof buildVisualReviewPacket>>;
+    try {
+      reviewPacket = await buildVisualReviewPacket({
+        scadSource: job.scadSource,
+        stl: await readFile(stl.filePath),
+      });
+    } catch {
+      return NextResponse.json(
+        { error: "Rendered STL cannot produce a bounded four-view visual review" },
+        { status: 409 },
+      );
+    } finally {
+      if (stl.temporary) {
+        await cleanupArtifactWorkspace(stl.filePath);
+      }
     }
 
     // Atomically claim the job before any paid model call or render. A second
@@ -132,7 +150,6 @@ async function handleVisualRepair(
       },
     });
     if (claim.count !== 1) {
-      if (preview.temporary) await cleanupArtifactWorkspace(preview.filePath);
       return NextResponse.json(
         { error: "Visual repair is already running or the job state changed" },
         { status: 409 },
@@ -140,23 +157,16 @@ async function handleVisualRepair(
     }
 
     activeJobId = id;
-    let visualRepairResult: Awaited<ReturnType<typeof runVisualRepair>>;
-    try {
-      const confirmedRequirements = confirmedRequirementContext(await readRequirementContract(id, job.inputRequest));
-      visualRepairResult = await runVisualRepair({
-        originalRequest: job.inputRequest,
-        confirmedRequirementsContext: confirmedRequirements?.text,
-        partFamily: job.partFamily,
-        scadSource: job.scadSource,
-        previewImagePath: preview.filePath,
-        requestedModel: job.modelId,
-        signal: AbortSignal.timeout(120_000),
-      });
-    } finally {
-      if (preview.temporary) {
-        await cleanupArtifactWorkspace(preview.filePath);
-      }
-    }
+    const confirmedRequirements = confirmedRequirementContext(await readRequirementContract(id, job.inputRequest));
+    const visualRepairResult = await runVisualRepair({
+      originalRequest: job.inputRequest,
+      confirmedRequirementsContext: confirmedRequirements?.text,
+      partFamily: job.partFamily,
+      scadSource: job.scadSource,
+      reviewPacket,
+      requestedModel: job.modelId,
+      signal: AbortSignal.timeout(120_000),
+    });
     const { repairedScad, visualReport, repairSummary } = visualRepairResult;
     // The VLM repair can rewrite the artifact; keep the editable contract in sync
     // with the source that is about to be persisted.
@@ -192,6 +202,7 @@ async function handleVisualRepair(
           stlPath: null,
           pngPath: null,
           renderLog: JSON.stringify(buildRenderFailureLog(0, [errMsg])),
+          visualRepairReportJson: JSON.stringify(visualReport),
           qualityScore: quality.qualityScore,
           validationReportJson: quality.validationReportJson,
           executionLogs: appendLog(
@@ -220,10 +231,14 @@ async function handleVisualRepair(
     let visualValidationResult;
     if (visualReport.visual_issues.length > 0) {
       try {
+        const repairedReviewPacket = await buildVisualReviewPacket({
+          scadSource: repairedScad,
+          stl: await readFile(artifacts.stlFilePath),
+        });
         finalVisualReport = (await runVisualAnalysis({
           originalRequest: job.inputRequest,
           partFamily: job.partFamily,
-          previewImagePath: artifacts.pngFilePath,
+          reviewPacket: repairedReviewPacket,
           requestedModel: job.modelId,
           signal: AbortSignal.timeout(45_000),
         })).visualReport;

@@ -253,6 +253,17 @@ export async function visualRepairJob(id: string): Promise<{
     }>;
     overall_visual_match: number;
     repair_summary: string;
+    review_packet?: {
+      packetVersion: string;
+      inputMode: "tiled";
+      sourceSha256: string;
+      stlSha256: string;
+      sheetSha256: string;
+      sheetWidth: number;
+      sheetHeight: number;
+      quadrants: string[];
+      evidenceSha256: string;
+    };
   };
   repairSummary?: string;
   error?: string;

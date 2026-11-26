@@ -241,7 +241,7 @@ export function ChecksModule({
                 disabled={isProcessing}
                 onClick={onVisualRepair}
                 title={t(
-                  "Visual repair — sends the rendered part to the vision model for a visual review and a repair."
+                  "Visual repair — sends four fixed views to the vision model for a visual review and a repair."
                 )}
                 icon={<Eye className="h-[14px] w-[14px]" aria-hidden="true" />}
               >
@@ -252,7 +252,7 @@ export function ChecksModule({
           <p className="mt-[7px] text-[11px] leading-[1.45] text-[var(--shell-text-label)]">
             {onRepair
               ? t("Rebuilds the failing geometry, then re-runs every check.")
-              : t("Asks the vision model to review the render, then rebuilds the part.")}
+              : t("Asks the vision model to review a four-view sheet, then rebuilds the part.")}
           </p>
         </div>
       )}
