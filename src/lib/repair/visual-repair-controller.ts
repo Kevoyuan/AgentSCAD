@@ -14,6 +14,10 @@ import { normalizeGenerationResult } from "@/lib/harness/structured-output";
 import { parseJsonObject } from "@/lib/harness/structured-output";
 import { sanitizeGeneratedScadSource } from "@/lib/tools/scad-sanitizer";
 import type { ValidationResult } from "@/lib/mesh-validator";
+import type {
+  VisualReviewPacket,
+  VisualReviewPacketEvidence,
+} from "./visual-review-packet";
 
 export interface VisualIssue {
   requirement: string;
@@ -26,6 +30,7 @@ export interface VisualRepairReport {
   visual_issues: VisualIssue[];
   overall_visual_match: number; // 0–1
   repair_summary: string;
+  review_packet?: VisualReviewPacketEvidence;
 }
 
 function boundedText(value: unknown, maxChars = 500): string {
@@ -105,6 +110,9 @@ export function visualRepairReportToValidationResult(report: VisualRepairReport)
   const hasHighIssue = report.visual_issues.some((issue) => issue.severity === "high");
   const hasWarning = report.visual_issues.length > 0 || report.overall_visual_match < 0.75;
   const status = hasHighIssue ? "FAIL" : hasWarning ? "WARN" : "PASS";
+  const reviewScope = report.review_packet
+    ? " Review input: labelled 2x2 contact sheet from the exact STL."
+    : "";
   return {
     rule_id: "V001",
     rule_name: "Visual Design Intent Match",
@@ -112,7 +120,7 @@ export function visualRepairReportToValidationResult(report: VisualRepairReport)
     passed: status !== "FAIL",
     status,
     is_critical: status === "FAIL",
-    message: `${report.repair_summary} Visual match: ${Math.round(report.overall_visual_match * 100)}%.`,
+    message: `${report.repair_summary} Visual match: ${Math.round(report.overall_visual_match * 100)}%.${reviewScope}`,
   };
 }
 
@@ -154,11 +162,17 @@ async function readImageAsBase64(imagePath: string): Promise<string | null> {
 export async function runVisualAnalysis(input: {
   originalRequest: string;
   partFamily: string | null;
-  previewImagePath: string;
+  previewImagePath?: string;
+  reviewPacket?: VisualReviewPacket;
   requestedModel?: string | null;
   signal?: AbortSignal;
 }): Promise<{ visualReport: VisualRepairReport; rawAnalysis: string }> {
-  const imageBase64 = await readImageAsBase64(input.previewImagePath);
+  if (Boolean(input.previewImagePath) === Boolean(input.reviewPacket)) {
+    throw new Error("Visual analysis requires exactly one preview image or review packet");
+  }
+  const imageBase64 = input.reviewPacket
+    ? `data:image/png;base64,${input.reviewPacket.png.toString("base64")}`
+    : await readImageAsBase64(input.previewImagePath!);
   if (!imageBase64) {
     throw new Error(`Cannot read preview image: ${input.previewImagePath}`);
   }
@@ -176,7 +190,13 @@ export async function runVisualAnalysis(input: {
     input.partFamily || "unknown",
     "",
     "## Task",
-    "Examine the rendered preview image.",
+    input.reviewPacket
+      ? [
+        "Examine one labelled 2x2 contact sheet derived from the exact rendered STL.",
+        `Camera quadrants, left to right and top to bottom: ${input.reviewPacket.evidence.quadrants.join(", ")}.`,
+        "Cite the relevant camera name and visible location for each finding.",
+      ].join("\n")
+      : "Examine the rendered preview image.",
     "Compare only visible pixels against the original request.",
     "Do not infer a feature from source code or generation rationale; neither is provided.",
     "Identify any visual discrepancies between what was requested and what was generated.",
@@ -199,7 +219,10 @@ export async function runVisualAnalysis(input: {
     signal: input.signal,
   });
 
-  const visualReport = normalizeVisualRepairReport(rawContent);
+  const visualReport: VisualRepairReport = {
+    ...normalizeVisualRepairReport(rawContent),
+    ...(input.reviewPacket ? { review_packet: input.reviewPacket.evidence } : {}),
+  };
 
   return { visualReport, rawAnalysis: rawContent };
 }
@@ -212,7 +235,8 @@ export async function runVisualRepair(input: {
   confirmedRequirementsContext?: string;
   partFamily: string | null;
   scadSource: string;
-  previewImagePath: string;
+  previewImagePath?: string;
+  reviewPacket?: VisualReviewPacket;
   requestedModel?: string | null;
   signal?: AbortSignal;
 }): Promise<{
@@ -225,6 +249,7 @@ export async function runVisualRepair(input: {
     originalRequest: input.originalRequest,
     partFamily: input.partFamily,
     previewImagePath: input.previewImagePath,
+    reviewPacket: input.reviewPacket,
     requestedModel: input.requestedModel,
     signal: input.signal,
   });
@@ -242,6 +267,13 @@ export async function runVisualRepair(input: {
     "## Original Request",
     input.originalRequest,
     "",
+    ...(input.reviewPacket ? [
+      "## Visual Review Input",
+      "One labelled 2x2 contact sheet from the exact STL.",
+      `Quadrants: ${input.reviewPacket.evidence.quadrants.join(", ")}.`,
+      `Contact sheet SHA-256: ${input.reviewPacket.evidence.sheetSha256}.`,
+      "",
+    ] : []),
     ...(input.confirmedRequirementsContext ? [input.confirmedRequirementsContext, ""] : []),
     "## Current SCAD Code",
     "```scad",

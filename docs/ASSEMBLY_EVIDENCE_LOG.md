@@ -4267,3 +4267,40 @@ declared demonstrator bands explicit and adds the missing isolatable bracket:
 - The published matrix row is unchanged until the next full gate; this run adds one
   adversarial case to the v8 family (21 cases instead of 20) and the next gate records
   the exact totals.
+
+## 2026-11-27 · Product visual repair uses a bounded four-view review packet (English log)
+
+The user-triggered visual-repair route now builds one labelled 2x2 contact sheet from the
+current job's exact STL before any paid model call. The packet binds source SHA-256, STL
+SHA-256, each logical view SHA-256, sheet SHA-256, renderer version, dimensions, quadrant
+order and a derived evidence SHA-256. The model receives one image and the quadrant camera
+labels. Repaired geometry receives a newly built packet before its second visual review.
+
+Fail-closed checks occur before the job claim and model call. A missing STL, invalid mesh,
+triangle limit, raster limit or packet build error returns 409 without changing job state
+or call count. Render failure after a candidate repair retains the initial visual report
+and packet evidence. A generated contact sheet is bounded visual triage. It does not prove
+an unseen side or exact location, and unresolved side/location questions still require
+separate orthographic views or deterministic measurement.
+
+Verified behavior:
+
+- Focused visual-route tests: **13 pass / 0 fail**, including deterministic packet hashes,
+  source changes invalidating the evidence digest, review-before-claim failure, shared-lock
+  recovery, multimodal requests and assembly-preservation rejection.
+- Full unit suite: **1334 pass / 3 skip / 0 fail** across 1337 tests and 207 files.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; the
+  `/api/jobs/[id]/visual-repair` and `/api/jobs/[id]/visual-review/sheet` routes are
+  present in the route table.
+- The review-sheet route is authenticated and read-only. It rebuilds the current contact
+  sheet with no model call, returns PNG plus source/STL/sheet/evidence hash headers, and
+  rejects unavailable or out-of-bound STL inputs with 409. The Checks panel exposes the
+  route after a visual-repair report and keeps the image labelled as bounded triage.
+- The DeepSeek V4.1 Flash six-fixture comparison measured 31.5% lower total token usage
+  for the tiled arm, with one visible side-attribution error. The product claim is therefore
+  cost-bounded triage, not visual accuracy or acceptance.
+
+No OpenSCAD geometry semantics, benchmark threshold or published matrix changed. The
+native OpenSCAD suite, thirteen-family bench and V8 were not rerun for this visual/UI-only
+change.

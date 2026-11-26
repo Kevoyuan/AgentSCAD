@@ -70,6 +70,39 @@ This is the bounded, deterministic CAD backend gate. It compiles a fixed paramet
 
 The command deliberately reports `manifold_mesh=NOT_RUN` and `visual_fidelity=NOT_RUN`: finite STL structure is not a watertightness proof, and an existing preview is not evidence of semantic similarity. Use mesh-validator integration and a separately declared online visual evaluation for those claims.
 
+## Fixed views for visual review
+
+Generate a local review packet from an existing binary STL. Supply a new
+output directory. The command writes isometric, front, right and top PNGs at
+one shared scale, with a manifest containing the input STL and per-image
+SHA-256 values, camera directions, resolution and visible pixel counts.
+
+```bash
+bun scripts/eval/render-review-views.ts input.stl new-output-directory
+```
+
+The views use per-pixel depth to resolve visible triangles and shade recessed
+surfaces. An edge-on view can contain zero visible pixels, which the manifest records. Oversized meshes
+and over-budget views stop the packet generation. These images record visible
+mesh surfaces for later review. Dimensional checks and internal geometry need
+their own measurements. The command makes zero model calls. The cup and enclosure
+[visual fixtures](../scripts/eval/visual-fixtures/README.md) define reference
+and failure variations for the [paired trial](../scripts/eval/visual-fixtures/README.md#prepare-and-check-the-paired-trial-locally).
+
+The explicit trial can compare an isometric image with four separate images
+or with one deterministic, labelled 2x2 contact sheet:
+
+```bash
+bun scripts/eval/run-visual-review-trial.ts packet-dir run-dir \
+  --live --provider deepseek --model deepseek-flash --max-calls 12 --compare tiled
+```
+
+The contact sheet preserves the four logical image digests and records the
+sheet digest and layout. A six-fixture DeepSeek trial reduced total reported
+tokens by 31.5% compared with four separate images, but misidentified one
+enclosure opening. Visual view policy remains a human review decision until
+a larger fixture set and harder variants demonstrate stable accuracy.
+
 ## Interpreting Gates
 
 1. `PASS` means every required fact for that case passed.

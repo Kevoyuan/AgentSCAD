@@ -35,7 +35,7 @@ import { englishTranslator, type Translator } from '@/lib/i18n'
 import * as React from 'react'
 import { ChevronRight, CheckCircle2, Eye, Info, RefreshCw, XCircle } from 'lucide-react'
 import { Job, JobOutcomeSummary, ValidationResult, getValidationEvidenceStatus, parseJSON } from '@/components/cad/types'
-import { fetchJobOutcomeSummary, recordJobOutcome } from '@/components/cad/api'
+import { fetchJobOutcomeSummary, recordJobOutcome, visualReviewSheetUrl } from '@/components/cad/api'
 import { cn } from '@/lib/utils'
 import { useArtifactSize, downloadArtifact } from './artifacts'
 import { JobAssemblyDetails } from './AssemblyDetails'
@@ -81,6 +81,16 @@ interface VerdictRow {
   word: string
   tone: VerdictTone
   detail: string
+}
+
+interface StoredVisualReview {
+  review_packet?: {
+    sourceSha256: string
+    stlSha256: string
+    sheetSha256: string
+    evidenceSha256: string
+    quadrants: string[]
+  }
 }
 
 function classify(result: ValidationResult): VerdictRow {
@@ -171,6 +181,11 @@ export function ChecksModule({
     () => parseJSON<ValidationResult[]>(visibleJob.validationResults, []),
     [visibleJob.validationResults]
   )
+  const visualReview = React.useMemo(
+    () => parseJSON<StoredVisualReview | null>(visibleJob.visualRepairReportJson, null),
+    [visibleJob.visualRepairReportJson]
+  )
+  const reviewPacket = visualReview?.review_packet
 
   const verdicts = React.useMemo(() => {
     const rows: VerdictRow[] = []
@@ -203,6 +218,9 @@ export function ChecksModule({
   const canJudge = built && !hasBlocker && !isProcessing
   const { summary, decide, pending } = useJobOutcome(job.id, canJudge)
   const decision = summary?.latestDecision?.kind ?? null
+  const openVisualReview = React.useCallback(() => {
+    window.open(visualReviewSheetUrl(job.id), '_blank', 'noopener,noreferrer')
+  }, [job.id])
 
   return (
     <div className="px-[11px]">
@@ -241,7 +259,7 @@ export function ChecksModule({
                 disabled={isProcessing}
                 onClick={onVisualRepair}
                 title={t(
-                  "Visual repair — sends the rendered part to the vision model for a visual review and a repair."
+                  "Visual repair — sends four fixed views to the vision model for a visual review and a repair."
                 )}
                 icon={<Eye className="h-[14px] w-[14px]" aria-hidden="true" />}
               >
@@ -252,7 +270,34 @@ export function ChecksModule({
           <p className="mt-[7px] text-[11px] leading-[1.45] text-[var(--shell-text-label)]">
             {onRepair
               ? t("Rebuilds the failing geometry, then re-runs every check.")
-              : t("Asks the vision model to review the render, then rebuilds the part.")}
+              : t("Asks the vision model to review a four-view sheet, then rebuilds the part.")}
+          </p>
+        </div>
+      )}
+
+      {reviewPacket && built && (
+        <div className="pt-[2px] pb-[9px] border-b border-[color:var(--shell-hairline)]">
+          <SectionHeading
+            meta={t("STL + 4 views")}
+          >
+            {t("Visual review evidence")}
+          </SectionHeading>
+          <ActionButton
+            variant="quiet"
+            onClick={openVisualReview}
+            title={t("Open the labelled 2x2 contact sheet generated from the current STL.")}
+            icon={<Eye className="h-[14px] w-[14px]" aria-hidden="true" />}
+          >
+            {t("View 2x2 review sheet")}
+          </ActionButton>
+          <p className="mt-[6px] font-mono text-[9px] leading-[1.45] text-[var(--shell-text-label)]">
+            {t("STL {0} · sheet {1}", {
+              0: reviewPacket.stlSha256.slice(0, 10),
+              1: reviewPacket.sheetSha256.slice(0, 10),
+            })}
+          </p>
+          <p className="mt-[5px] text-[10px] leading-[1.45] text-[var(--shell-text-label)]">
+            {t("Bounded visual triage. Side or location ambiguity requires independent views or measurement.")}
           </p>
         </div>
       )}
