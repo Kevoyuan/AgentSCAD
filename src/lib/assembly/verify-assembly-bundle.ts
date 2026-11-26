@@ -12,7 +12,8 @@ import { readBinaryStl } from "../geometry/stl-mesh";
 const MAX_ZIP_BYTES = 256 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 128 * 1024 * 1024;
 const MAX_TOTAL_UNPACKED_BYTES = 512 * 1024 * 1024;
-const MAX_ENTRIES = 203; // 200 possible parts + 3 metadata files
+const MAX_ENTRIES = 204; // 200 possible parts + manifest, spec, README and source
+const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const SHA256 = /^[a-f0-9]{64}$/;
 const PART_FILE = /^[A-Za-z][A-Za-z0-9_-]{0,63}\.stl$/;
 
@@ -52,6 +53,8 @@ export interface VerifiedAssemblyBundle {
   archiveSha256: string;
   sourceSha256: string;
   specificationSha256: string;
+  bundleSchemaVersion: 1 | 2;
+  sourceVerified: boolean;
   partCount: number;
   instanceCount: number;
   parts: Array<{ id: string; source: "generated" | "purchased"; quantity: number; triangleCount: number | null }>;
@@ -74,7 +77,7 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
       filter(entry) {
         const name = entry.name;
         requireValue(name === "manifest.json" || name === "specification.json" ||
-          name === "README.txt" || PART_FILE.test(name),
+          name === "README.txt" || name === "model.scad" || PART_FILE.test(name),
           "UNEXPECTED_ENTRY", "Unexpected ZIP entry: " + name);
         requireValue(!seen.has(name), "DUPLICATE_ENTRY", "Duplicate ZIP entry: " + name);
         seen.add(name);
@@ -102,8 +105,9 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
     "ARCHIVE_SIZE", "Extracted data exceeds verification limits");
 
   const manifest = readJson(files["manifest.json"], "manifest.json");
-  requireValue(manifest.schemaVersion === 1 && manifest.bundleSchemaVersion === 1,
+  requireValue(manifest.schemaVersion === 1 && (manifest.bundleSchemaVersion === 1 || manifest.bundleSchemaVersion === 2),
     "UNSUPPORTED_VERSION", "Unsupported assembly bundle or manifest schema version");
+  const bundleSchemaVersion = manifest.bundleSchemaVersion as 1 | 2;
   requireValue(typeof manifest.sourceSha256 === "string" && SHA256.test(manifest.sourceSha256),
     "INVALID_METADATA", "Missing or invalid source SHA-256");
   requireValue(typeof manifest.specificationSha256 === "string" && SHA256.test(manifest.specificationSha256),
@@ -127,7 +131,16 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
 
   requireValue(Array.isArray(manifest.parts) && manifest.parts.length === spec.parts.length,
     "PART_MISMATCH", "Manifest part inventory does not match specification");
-  const expectedNames = new Set(requiredFiles);
+  let sourceVerified = false;
+  if (bundleSchemaVersion === 2) {
+    const source = files["model.scad"];
+    requireValue(source !== undefined, "MISSING_ENTRY", "Missing model.scad");
+    requireValue(source.length <= MAX_SOURCE_BYTES, "ENTRY_SIZE", "model.scad exceeds the 2 MiB source limit");
+    requireValue(sha256(source) === manifest.sourceSha256,
+      "HASH_MISMATCH", "model.scad SHA-256 does not match manifest");
+    sourceVerified = true;
+  }
+  const expectedNames = new Set(bundleSchemaVersion === 2 ? [...requiredFiles, "model.scad"] : requiredFiles);
   const verifiedParts: VerifiedAssemblyBundle["parts"] = [];
   for (let i = 0; i < spec.parts.length; i++) {
     const declaration = spec.parts[i];
@@ -174,13 +187,17 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
     archiveSha256: sha256(bytes),
     sourceSha256: manifest.sourceSha256 as string,
     specificationSha256: manifest.specificationSha256 as string,
+    bundleSchemaVersion,
+    sourceVerified,
     partCount: verifiedParts.length,
     instanceCount: spec.instances.length,
     parts: verifiedParts,
     contractCurrent: contract.evidenceCurrent as boolean | null,
     limitations: [
       "Internal consistency only: anyone can modify an archive and recompute hashes; no signature or origin authentication.",
-      "Source SCAD is absent, so sourceSha256 cannot be independently checked.",
+      ...(sourceVerified
+        ? ["model.scad bytes match sourceSha256; this binds the archived source inside the ZIP but does not authenticate its origin."]
+        : ["Legacy schema v1 has no model.scad, so sourceSha256 cannot be independently checked."]),
       "Declared poses and manifest evidence were not recomputed from assembly geometry.",
       "This check does not establish fit, collision clearance, motion, manufacturability or physical function.",
     ],

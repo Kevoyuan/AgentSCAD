@@ -106,7 +106,7 @@ fs.writeFileSync(out, buffer);
     expect(response.headers.get("X-AgentSCAD-Part-Count")).toBe("2");
     expect(response.headers.get("X-AgentSCAD-Verification")).toContain("identity=NOT_RUN");
     const entries = unzipSync(new Uint8Array(await response.arrayBuffer()));
-    expect(Object.keys(entries).sort()).toEqual(["README.txt", "base.stl", "lid.stl", "manifest.json", "specification.json"]);
+    expect(Object.keys(entries).sort()).toEqual(["README.txt", "base.stl", "lid.stl", "manifest.json", "model.scad", "specification.json"]);
     const manifest = JSON.parse(strFromU8(entries["manifest.json"]));
     // The canonical declaration travels with the archive and is bound by hash.
     expect(createHash("sha256").update(Buffer.from(entries["specification.json"])).digest("hex")).toBe(manifest.specificationSha256);

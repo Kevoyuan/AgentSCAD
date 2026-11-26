@@ -187,18 +187,20 @@ bun run cad:assembly:verify path/to/agentscad-assembly.zip
 ```
 
 The offline verifier checks ZIP entry names and size limits, SHA-256 of the
-canonical assembly specification and each generated STL, valid binary STL
-triangle tables, declared part IDs and manufacturing quantities, and exact
-manifest/specification instance transforms. Purchased parts are intentionally
-listed without an STL. On success it prints JSON with `status: "PASS"`;
+archived `model.scad`, the canonical assembly specification and each generated
+STL, valid binary STL triangle tables, declared part IDs and manufacturing
+quantities, and exact manifest/specification instance transforms. Purchased
+parts are intentionally listed without an STL. On success it prints JSON with
+`status: "PASS"` and `sourceVerified: true` for schema v2;
 on failure it prints a machine-readable error and returns a nonzero exit code.
 No API key, model call, OpenSCAD executable, database or server is needed.
 
 **Evidence boundary:** this verifies internal consistency of a downloaded ZIP,
-not its origin or whether the part is mechanically sound. The ZIP is not signed,
-its source SCAD is not embedded and cannot be checked against
-`sourceSha256` offline. README text, recorded validation verdicts,
-unobserved joint behavior and physical function are not independently validated.
+not its origin or whether the part is mechanically sound. The ZIP is not signed.
+Schema v2 embeds the exact UTF-8 source and checks it against `sourceSha256`;
+legacy schema v1 remains readable but reports `sourceVerified: false`.
+README text, recorded validation verdicts, unobserved joint behavior and
+physical function are not independently validated.
 Do not interpret an integrity PASS as an assembly-function PASS.
 
 

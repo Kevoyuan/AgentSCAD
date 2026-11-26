@@ -64,7 +64,8 @@ describe("assembly part bundle", () => {
       render: renderWith(meshes), modifiedAt: new Date("2020-01-01T00:00:00Z"),
     });
     const entries = unzipSync(new Uint8Array(bundle.zip));
-    expect(Object.keys(entries).sort()).toEqual(["README.txt", "base.stl", "lid.stl", "manifest.json", "specification.json"]);
+    expect(Object.keys(entries).sort()).toEqual(["README.txt", "base.stl", "lid.stl", "manifest.json", "model.scad", "specification.json"]);
+    expect(strFromU8(entries["model.scad"])).toBe("cube(1);");
     expect(Buffer.from(entries["base.stl"]).equals(meshes.base)).toBe(true);
     const manifest = JSON.parse(strFromU8(entries["manifest.json"]));
     expect(manifest.sourceSha256).toBe(createHash("sha256").update("cube(1);").digest("hex"));
@@ -74,7 +75,7 @@ describe("assembly part bundle", () => {
     expect(manifest.parts[0].triangleCount).toBe(4);
     expect(manifest.evidence.identity.status).toBe("NOT_RUN");
     expect(manifest.evidence.motion.status).toBe("NOT_RUN");
-    expect(manifest.bundleSchemaVersion).toBe(1);
+    expect(manifest.bundleSchemaVersion).toBe(2);
     const specificationBytes = Buffer.from(entries["specification.json"]);
     expect(createHash("sha256").update(specificationBytes).digest("hex")).toBe(manifest.specificationSha256);
     expect(JSON.parse(specificationBytes.toString()).parts.map((part: { id: string }) => part.id)).toEqual(["base", "lid"]);
@@ -85,6 +86,7 @@ describe("assembly part bundle", () => {
     expect(readme).toContain("Each PASS covers its recorded method and sampled conditions");
     expect(readme).toContain("physical operation");
     expect(readme).toContain("Digital evidence only");
+    expect(readme).toContain("exact UTF-8 model.scad bytes hash to sourceSha256");
     expect(readme).toContain("reconstruction timeout is an execution budget");
     expect(readme).toContain("- sourceMotion: NOT_RUN");
     expect(readme).toContain("- rigidMotion: NOT_RUN");
@@ -173,7 +175,7 @@ describe("assembly part bundle", () => {
       render: async () => ({ parts: [{ partId: "base", stl: meshes.base, sha256: createHash("sha256").update(meshes.base).digest("hex"), triangleCount: 4, diagnostics: "" }], purchasedPartIds: ["screw"] }),
     });
     const entries = unzipSync(new Uint8Array(bundle.zip));
-    expect(Object.keys(entries).sort()).toEqual(["README.txt", "base.stl", "manifest.json", "specification.json"]);
+    expect(Object.keys(entries).sort()).toEqual(["README.txt", "base.stl", "manifest.json", "model.scad", "specification.json"]);
     const manifest = JSON.parse(strFromU8(entries["manifest.json"]));
     expect(manifest.parts[1]).toMatchObject({ id: "screw", source: "purchased", fileName: null, artifactSha256: null });
   });
