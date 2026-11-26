@@ -25,6 +25,10 @@ export interface VisualReviewPacketEvidence {
 
 export interface VisualReviewPacket {
   png: Buffer;
+  views?: Array<{
+    id: (typeof STL_REVIEW_SHEET_LAYOUT)[number];
+    png: Buffer;
+  }>;
   evidence: VisualReviewPacketEvidence;
 }
 
@@ -57,6 +61,7 @@ export async function buildVisualReviewPacket(input: {
   };
   return {
     png: sheet.png,
+    views: rendered.views.map(({ id, png }) => ({ id, png })),
     evidence: {
       ...evidence,
       evidenceSha256: sha256Hex(canonicalJson(evidence)),

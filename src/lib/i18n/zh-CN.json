@@ -928,6 +928,8 @@
   "Open the labelled 2x2 contact sheet generated from the current STL.": "打开根据当前 STL 生成并带标签的 2×2 拼接图。",
   "STL {0} · sheet {1}": "STL {0} · 拼接图 {1}",
   "Bounded visual triage. Side or location ambiguity requires independent views or measurement.": "这是有边界的视觉预筛。侧面或位置存在歧义时，需要独立视角或实际测量。",
+  "Independent views were used after the contact sheet could not localize the finding.": "拼接图无法定位问题时，已升级使用独立视角。",
+  "Independent views did not resolve the location. Manual review is required.": "独立视角仍未解决位置歧义，需要人工复核。",
   "Wait for the connection test to finish": "请等待连接测试完成",
   "Wait for the save to finish": "请等待保存完成",
   "Wall thickness from the design's parameters — not measured yet": "壁厚来自设计参数——尚未测量",

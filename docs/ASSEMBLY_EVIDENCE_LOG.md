@@ -4304,3 +4304,34 @@ Verified behavior:
 No OpenSCAD geometry semantics, benchmark threshold or published matrix changed. The
 native OpenSCAD suite, thirteen-family bench and V8 were not rerun for this visual/UI-only
 change.
+
+## 2026-11-27 · Bounded independent-view escalation for visual repair (English log)
+
+The visual-validation skill is version 2. Every reported issue now carries a camera,
+visible location, confidence and an explicit ambiguity flag. The visual-repair controller
+starts with the cost-efficient four-view contact sheet. It requests one independent-view
+analysis only when overall confidence is below 0.65, the issue cannot name a camera or
+location, or the model reports ambiguous placement. The independent pass sends the four
+exact view PNGs as separate labelled image inputs.
+
+A localized independent-view result can proceed to repair. A second unresolved or
+ambiguous result keeps `repair_eligible=false`, returns the original SCAD unchanged and
+produces `V001=FAIL`, so the route must enter human review. A user-triggered visual repair
+therefore has a maximum of four model calls: initial contact-sheet analysis, optional
+independent-view analysis, the repair proposal, and post-repair visual analysis. All calls
+remain inside the existing 120-second route deadline and shared execution lock.
+
+Verified behavior:
+
+- Mocked request tests prove one image on contact-sheet review, four separately labelled
+  images on escalation, and no repair request when the second review remains ambiguous.
+- The model-output contract rejects the previous behavior where a warning devoid of
+  location could silently proceed as a deliverable observation.
+- Full unit suite: **1337 pass / 3 skip / 0 fail** across 1340 tests and 207 files.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; both visual routes remain
+  present in the route table.
+
+This change makes no live paid model call and does not establish real-model accuracy for
+the escalation threshold. It also does not prove continuous visual coverage, mechanical
+function, physical manufacture or user acceptance.

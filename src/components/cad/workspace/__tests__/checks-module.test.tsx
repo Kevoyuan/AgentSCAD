@@ -76,7 +76,10 @@ test('a stored visual review exposes the current contact-sheet evidence without 
           validationResults: JSON.stringify([
             { rule_id: 'C001', rule_name: 'OpenSCAD Compile', level: 'ENGINEERING', passed: true, is_critical: true, status: 'PASS', message: 'Compiled' },
           ]),
-          visualRepairReportJson: JSON.stringify({ review_packet: packet }),
+          visualRepairReportJson: JSON.stringify({
+            review_transport: 'independent_views',
+            review_packet: packet,
+          }),
         } as Job}
         isProcessing={false}
         hasDraftChanges={false}
@@ -88,6 +91,39 @@ test('a stored visual review exposes the current contact-sheet evidence without 
   expect(html).toContain('View 2x2 review sheet')
   expect(html).toContain(`STL ${'b'.repeat(10)}`)
   expect(html).toContain(`sheet ${'c'.repeat(10)}`)
-  expect(html).toContain('Bounded visual triage')
+  expect(html).toContain('Independent views were used')
+  expect(html).not.toContain('Available actions')
+});
+
+test('an unresolved independent-view review is visible as manual review evidence', () => {
+  const packet = {
+    sourceSha256: 'a'.repeat(64),
+    stlSha256: 'b'.repeat(64),
+    sheetSha256: 'c'.repeat(64),
+    evidenceSha256: 'd'.repeat(64),
+    quadrants: ['isometric', 'front', 'right', 'top'],
+  };
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: 'en', setLocale() {}, t: createTranslator('en') }}>
+      <ChecksModule
+        job={{
+          ...reviewJob,
+          validationResults: JSON.stringify([
+            { rule_id: 'C001', rule_name: 'OpenSCAD Compile', level: 'ENGINEERING', passed: true, is_critical: true, status: 'PASS', message: 'Compiled' },
+          ]),
+          visualRepairReportJson: JSON.stringify({
+            review_transport: 'independent_views',
+            repair_eligible: false,
+            review_packet: packet,
+          }),
+        } as Job}
+        isProcessing={false}
+        hasDraftChanges={false}
+        revision={4}
+      />
+    </I18nContext.Provider>,
+  );
+  expect(html).toContain('Independent views did not resolve the location')
+  expect(html).toContain('View 2x2 review sheet')
   expect(html).not.toContain('Available actions')
 });

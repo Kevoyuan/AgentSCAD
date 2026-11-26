@@ -61,7 +61,7 @@ if (process.env.AGENTSCAD_VISUAL_CLAIM_CHILD !== "1") {
       if (replaceClaim) await replaceClaim();
       throw new Error("Injected assembly rejection");
     },
-    runVisualAnalysis: async () => {},
+    runVisualAnalysisWithEscalation: async () => {},
     resolvePostRepairOutcome: () => {},
     visualRepairReportToValidationResult: () => {},
   }));

@@ -10,6 +10,8 @@ test("binds one deterministic contact sheet to the exact source and STL bytes", 
   const repeat = await buildVisualReviewPacket({ scadSource: source, stl });
 
   expect(first.png.equals(repeat.png)).toBe(true);
+  expect(first.views?.map((view) => view.id)).toEqual(["isometric", "front", "right", "top"]);
+  expect(first.views?.every((view) => sha256Hex(view.png) === first.evidence.viewSha256[view.id])).toBe(true);
   expect(first.evidence).toMatchObject({
     schemaVersion: 1,
     packetVersion: "visual-review-contact-sheet/v1",

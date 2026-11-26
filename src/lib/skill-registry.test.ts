@@ -45,7 +45,7 @@ describe("skill registry", () => {
     for (const name of modelStageSkills) {
       const source = await readFile(path.join(skillsRoot, name, "SKILL.md"), "utf8");
       const frontmatter = source.split(/^---\s*$/m)[1];
-      expect(frontmatter).toMatch(/^version: 1$/m);
+      expect(frontmatter).toMatch(/^version: [1-9]\d*$/m);
       expect(frontmatter).toMatch(/^when_to_use: .+/m);
       expect(frontmatter).toMatch(/^when_not_to_use: .+/m);
       expect(frontmatter).toMatch(/^required_inputs: \[.+\]$/m);

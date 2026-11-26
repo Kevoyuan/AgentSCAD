@@ -250,9 +250,18 @@ export async function visualRepairJob(id: string): Promise<{
       observed: string;
       severity: string;
       repair_hint: string;
+      view?: "isometric" | "front" | "right" | "top" | "unavailable";
+      location?: string | null;
+      confidence?: number;
+      ambiguous_location?: boolean;
     }>;
     overall_visual_match: number;
     repair_summary: string;
+    review_transport?: "preview" | "contact_sheet" | "independent_views";
+    repair_eligible?: boolean;
+    review_escalation?: {
+      reason: "low_confidence" | "ambiguous_location" | "missing_view_or_location";
+    };
     review_packet?: {
       packetVersion: string;
       inputMode: "tiled";

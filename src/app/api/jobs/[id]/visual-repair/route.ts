@@ -11,7 +11,7 @@ import { db } from "@/lib/db";
 import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
 import { appendLog } from "@/lib/stores/job-store";
 import {
-  runVisualAnalysis,
+  runVisualAnalysisWithEscalation,
   runVisualRepair,
   resolvePostRepairOutcome,
   visualRepairReportToValidationResult,
@@ -43,8 +43,10 @@ interface RouteParams {
 /**
  * POST /api/jobs/[id]/visual-repair
  *
- * User-triggered visual repair: sends one four-view contact sheet rendered
- * from the exact STL to a VLM, repairs the SCAD, and re-renders.
+ * User-triggered visual repair: reviews one four-view contact sheet rendered
+ * from the exact STL, escalates once to the four independent views when the
+ * finding is not localized, then repairs and re-renders only when the evidence
+ * is eligible for repair.
  */
 // Visual repair is a separate HTTP request, so it opens its own call-count
 // scope; without it the analysis and repair calls never reach `llmCallCount`.
@@ -213,10 +215,13 @@ async function handleVisualRepair(
           scadSource: repairedScad,
           stl: await readFile(artifacts.stlFilePath),
         });
-        finalVisualReport = (await runVisualAnalysis({
+        finalVisualReport = (await runVisualAnalysisWithEscalation({
           originalRequest: job.inputRequest,
           partFamily: job.partFamily,
           reviewPacket: repairedReviewPacket,
+          reviewTransport: visualReport.review_transport === "independent_views"
+            ? "independent_views"
+            : "contact_sheet",
           requestedModel: job.modelId,
           signal: AbortSignal.timeout(45_000),
         })).visualReport;

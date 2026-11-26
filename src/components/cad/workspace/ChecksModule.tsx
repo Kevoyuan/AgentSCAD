@@ -84,6 +84,11 @@ interface VerdictRow {
 }
 
 interface StoredVisualReview {
+  review_transport?: "preview" | "contact_sheet" | "independent_views"
+  repair_eligible?: boolean
+  review_escalation?: {
+    reason: "low_confidence" | "ambiguous_location" | "missing_view_or_location"
+  }
   review_packet?: {
     sourceSha256: string
     stlSha256: string
@@ -297,7 +302,11 @@ export function ChecksModule({
             })}
           </p>
           <p className="mt-[5px] text-[10px] leading-[1.45] text-[var(--shell-text-label)]">
-            {t("Bounded visual triage. Side or location ambiguity requires independent views or measurement.")}
+            {visualReview.repair_eligible === false
+              ? t("Independent views did not resolve the location. Manual review is required.")
+              : visualReview.review_transport === "independent_views"
+              ? t("Independent views were used after the contact sheet could not localize the finding.")
+              : t("Bounded visual triage. Side or location ambiguity requires independent views or measurement.")}
           </p>
         </div>
       )}
