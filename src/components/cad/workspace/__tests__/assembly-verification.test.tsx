@@ -1,4 +1,6 @@
 import {test,expect} from 'bun:test'
+import {readFile} from 'node:fs/promises'
+import path from 'node:path'
 import React from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {AssemblyVerification,currentEvidenceStatus,type VerificationResponse} from '../AssemblyVerification'
@@ -27,4 +29,11 @@ test('the pending report view includes requirement completeness and permits a re
  expect(html).toContain('Joint frames')
  expect(html).toContain('Assembly reconstruction')
  expect(html).not.toContain('Download verification report')
+})
+
+test('mounting the pending assembly panel performs no evidence request',async()=>{
+ const source=await readFile(path.join(process.cwd(),'src/components/cad/workspace/AssemblyVerification.tsx'),'utf8')
+ const effect=source.slice(source.indexOf('React.useEffect('),source.indexOf('\n  const check = async'))
+ expect(effect).not.toContain('fetch(')
+ expect(source).toContain("fetch(endpoint, { method: 'POST'")
 })

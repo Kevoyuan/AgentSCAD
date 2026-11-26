@@ -22,20 +22,22 @@ export function AssemblyVerification({ jobId, sourceSha256, specSha256, revision
   const active = React.useRef<AbortController | null>(null)
   const endpoint = `/api/jobs/${encodeURIComponent(jobId)}/assembly/evidence`
   React.useEffect(() => {
-    const request = ++sequence.current
-    const controller = new AbortController()
-    active.current = controller
+    sequence.current++
+    active.current?.abort()
+    active.current = null
     setReport(undefined); setError(''); setBusy(false)
-    fetch(endpoint, { credentials: 'include', cache: 'no-store', signal: controller.signal })
-      .then(async response => { if (!response.ok) throw new Error(); return response.json() as Promise<VerificationResponse> })
-      .then(value => { if (!controller.signal.aborted && request === sequence.current) setReport(value) })
-      .catch(() => { if (!controller.signal.aborted && request === sequence.current) setError('Assembly verification is unavailable.') })
-    return () => controller.abort()
+    return () => {
+      sequence.current++
+      active.current?.abort()
+      active.current = null
+    }
   }, [endpoint, sourceSha256, specSha256, revision])
 
   const check = async () => {
-    const controller = active.current
-    if (!canCheck || busy || !controller || controller.signal.aborted) return
+    if (!canCheck || busy) return
+    const controller = new AbortController()
+    active.current?.abort()
+    active.current = controller
     const request = ++sequence.current
     setBusy(true); setError(''); setReport(undefined)
     try {
