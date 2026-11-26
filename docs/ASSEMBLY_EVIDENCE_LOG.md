@@ -4335,3 +4335,18 @@ Verified behavior:
 This change makes no live paid model call and does not establish real-model accuracy for
 the escalation threshold. It also does not prove continuous visual coverage, mechanical
 function, physical manufacture or user acceptance.
+
+Browser verification used gstack's headless Chromium, an isolated SQLite database and an
+isolated artifact directory. A browser-created session job was seeded with one exact STL
+and a stored independent-view report. The Checks panel rendered the evidence block, both
+truncated hashes and the escalation note. Intercepting `window.open` showed the button
+targets `/api/jobs/{id}/visual-review/sheet` with `_blank` plus `noopener,noreferrer`.
+
+The same-origin GET returned 200 `image/png` with
+`Cache-Control: private, no-store`, source/STL/sheet/evidence hash headers and the expected
+quadrant order. Hashing the response bytes in the browser reproduced sheet SHA-256
+`416b6ea0ed0601162ddcf9cb37a62cc90fe751eb5e5caba9fc27c33d7b0d716c`.
+Database state, `updatedAt`, `llmCallCount` and the stored visual report were identical
+before and after the GET. The selected-job console contained only Three.js WebGL context
+errors from the headless host. The ignored local evidence is in
+`.gstack/browse-reports/2026-11-27-visual-review/`.
