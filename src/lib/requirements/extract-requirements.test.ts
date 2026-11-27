@@ -215,6 +215,7 @@ describe("requirement extraction for a crank-slider", () => {
     expect(contract.requirements.some((item) => item.id === "diametral-clearance")).toBe(true);
     expect(contract.assumptions.join(" ")).toContain("所有带 boreInstanceId 的可测 revolute");
     expect(contract.assumptions.join(" ")).toContain("boreIdentityToleranceMm");
+    expect(contract.assumptions.join(" ")).toContain("boreContinuityMaxGapMm");
   });
 
   test("missing dimensions stay an explicit unknown", () => {

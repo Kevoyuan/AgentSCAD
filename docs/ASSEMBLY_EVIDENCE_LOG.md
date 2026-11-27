@@ -4589,3 +4589,43 @@ not infer the user's intended feature from names or prose, prove continuity betw
 planes, calibrate the tolerance, identify non-circular features, verify the complete bearing
 length, establish physical fit or record user acceptance. No paid model call, browser
 acceptance, deployment, full native OpenSCAD suite, `bench:all` or V8 run occurred.
+
+## 2026-11-27 · A04.5 bounded axial bore continuity sampling (English log)
+
+A revolute or prismatic fit can now declare `boreContinuityMaxGapMm` together with
+`boreInstanceId`. The value is greater than zero and at most 5 mm. The verifier splits every
+interval between adjacent measured stations into bounded subintervals and classifies each
+midpoint against the actual closed solid. Every centre probe outside material contributes
+to sampled `PASS`. A probe inside material returns `FAIL` with its coordinate. Ambiguous
+surface classification, invalid topology, missing gap or more than 4096 planned probes
+returns `NOT_RUN`.
+
+The fit report retains status, declared and actual maximum spacing, probe count and budget,
+interruption coordinate and coverage. Assembly evidence includes this status. A numeric fit
+can remain `measuredStatus=PASS` while a witnessed bridge produces an overall `FAIL`.
+
+Tests cover:
+
+- ten clear centre probes with actual spacing no greater than the declared 0.25 mm gap;
+- a material bridge inside a 1–6 mm interval that both endpoint sections miss, producing
+  `FAIL` at approximately 1.4 mm;
+- a 6000-probe plan rejected as `NOT_RUN` against the 4096-probe budget;
+- a bounded bridge inside prepared assembly evidence producing overall assembly `FAIL`;
+- absent continuity configuration remaining `NOT_RUN`.
+
+This semantics change supersedes the A04.4 v7 evidence versions with
+`assembly-evidence/v8-sampled` and `assembly-evidence/v8-continuous-translation`.
+
+Verified behavior:
+
+- Full unit suite: **1353 pass / 3 skip / 0 fail** across 1356 tests and 206 files.
+- Focused fit, prepare, contract bridge, extraction, snapshot, UI and skill tests pass.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; all API routes remain
+  present.
+
+This is bounded axial centre-line sampling. It does not prove full-diameter clearance
+throughout each interval, continuous volume separation, non-circular feature identity,
+thread engagement, roundness, calibrated uncertainty, physical fit or user acceptance. No
+paid model call, browser acceptance, deployment, full native OpenSCAD suite, `bench:all` or
+V8 run occurred.

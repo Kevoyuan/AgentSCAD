@@ -52,6 +52,19 @@ export interface BoreIdentityEvidence {
   coverage: string;
 }
 
+export interface BoreContinuityEvidence {
+  method: "axis-centre-interval-sampling/v1";
+  status: "PASS" | "FAIL" | "NOT_RUN";
+  reason: string;
+  maxGapMm: number | null;
+  measuredStationCount: number;
+  probeCount: number;
+  maxProbes: number;
+  maximumProbeSpacingMm: number | null;
+  interruptedAtMm: Vec3 | null;
+  coverage: string;
+}
+
 export interface RevoluteFitMeasurement {
   status: "MEASURED" | "ERROR" | "NOT_RUN";
   reason: string;
@@ -64,6 +77,8 @@ export interface RevoluteFitMeasurement {
   radialEnclosure?: SampledRadialEnclosure | null;
   /** Independently scanned circular-void candidates around the declared bore axis. */
   boreIdentity: BoreIdentityEvidence;
+  /** Sampled solid/void state along the declared axis between measured stations. */
+  boreContinuity: BoreContinuityEvidence;
   /** Alignment of the two measured axes in the assembly frame. */
   axis: { offsetMm: number; angleDeg: number } | null;
   stationsMm: number[];
@@ -79,6 +94,8 @@ export interface FitRequirement {
   diametralClearanceMm: { min: number; max: number };
   /** Explicit local tolerance for binding the declared bore axis to a unique void contour. */
   boreIdentityToleranceMm?: number;
+  /** Maximum axial centre-sample spacing between declared measurement stations. */
+  boreContinuityMaxGapMm?: number;
   /** Optional alignment limits. Omitted limits are not asserted, not assumed satisfied. */
   maxAxisOffsetMm?: number;
   maxAxisAngleDeg?: number;
@@ -92,6 +109,7 @@ export interface FitAssessment {
 
 const MAX_MESH_BYTES = 64 * 1024 * 1024;
 const IDENTITY_CENTER_CLUSTER_MM = 1e-3;
+const MAX_CONTINUITY_PROBES = 4096;
 
 function applyPoint(matrix: number[], point: Vec3): Vec3 {
   return [
@@ -205,6 +223,92 @@ function bindBoreIdentity(input: {
   }
 }
 
+function sampleBoreContinuity(input: {
+  stl: Buffer;
+  axis: { origin: Vec3; direction: Vec3 };
+  stationsMm: number[];
+  maxGapMm: number;
+}): BoreContinuityEvidence {
+  const base: BoreContinuityEvidence = {
+    method: "axis-centre-interval-sampling/v1",
+    status: "NOT_RUN",
+    reason: "",
+    maxGapMm: input.maxGapMm,
+    measuredStationCount: input.stationsMm.length,
+    probeCount: 0,
+    maxProbes: MAX_CONTINUITY_PROBES,
+    maximumProbeSpacingMm: null,
+    interruptedAtMm: null,
+    coverage: "Solid/void classification at bounded centre-line probes inside each declared axial interval. A PASS covers only those probes; it does not prove continuous full-diameter clearance between them.",
+  };
+  if (!Number.isFinite(input.maxGapMm) || input.maxGapMm <= 0 || input.maxGapMm > 5) {
+    return { ...base, reason: "The bore continuity gap must be greater than 0 and at most 5 mm." };
+  }
+  if (input.stationsMm.length < 2 || input.stationsMm.some((value, index) =>
+    !Number.isFinite(value) || (index > 0 && value <= input.stationsMm[index - 1]))) {
+    return { ...base, reason: "At least two finite, strictly increasing measurement stations are required." };
+  }
+  try {
+    const mesh = readBinaryStl(input.stl);
+    const solid = placeBvh(buildBvh(mesh));
+    const direction = normalize(input.axis.direction);
+    let maximumProbeSpacingMm = 0;
+    let plannedProbes = 0;
+    for (let interval = 0; interval < input.stationsMm.length - 1; interval++) {
+      const intervalLength = input.stationsMm[interval + 1] - input.stationsMm[interval];
+      plannedProbes += Math.max(1, Math.ceil(intervalLength / input.maxGapMm));
+      if (plannedProbes > MAX_CONTINUITY_PROBES) {
+        return {
+          ...base,
+          reason: `Bore continuity requires ${plannedProbes} centre probes, exceeding the ${MAX_CONTINUITY_PROBES}-probe budget.`,
+        };
+      }
+    }
+    for (let interval = 0; interval < input.stationsMm.length - 1; interval++) {
+      const start = input.stationsMm[interval];
+      const end = input.stationsMm[interval + 1];
+      const intervalLength = end - start;
+      const subdivisions = Math.max(1, Math.ceil(intervalLength / input.maxGapMm));
+      maximumProbeSpacingMm = Math.max(maximumProbeSpacingMm, intervalLength / subdivisions);
+      for (let sample = 0; sample < subdivisions; sample++) {
+        const fraction = (sample + 0.5) / subdivisions;
+        const station = start + intervalLength * fraction;
+        const point: Vec3 = [
+          input.axis.origin[0] + direction[0] * station,
+          input.axis.origin[1] + direction[1] * station,
+          input.axis.origin[2] + direction[2] * station,
+        ];
+        base.probeCount++;
+        const state = classifyClosedSolidPoint(point, solid);
+        if (state === "AMBIGUOUS") {
+          return {
+            ...base,
+            maximumProbeSpacingMm,
+            reason: `The axial centre at ${station.toFixed(3)} mm is on an ambiguous surface or mesh boundary.`,
+          };
+        }
+        if (state === "INSIDE") {
+          return {
+            ...base,
+            status: "FAIL",
+            maximumProbeSpacingMm,
+            interruptedAtMm: point,
+            reason: `The declared bore axis enters solid material at ${station.toFixed(3)} mm between measured stations.`,
+          };
+        }
+      }
+    }
+    return {
+      ...base,
+      status: "PASS",
+      maximumProbeSpacingMm,
+      reason: `Every ${base.probeCount} centre-line interval probe was outside solid material with maximum spacing ${maximumProbeSpacingMm.toFixed(3)} mm.`,
+    };
+  } catch (error) {
+    return { ...base, reason: error instanceof Error ? error.message : "Bore continuity could not be sampled." };
+  }
+}
+
 /**
  * `boreInstanceId` must be supplied: the mesh alone cannot tell a bore from a
  * shaft, and inferring the role from the larger diameter would make every
@@ -217,6 +321,7 @@ export function measureRevoluteFit(input: {
   meshes: Record<string, Buffer>;
   boreInstanceId: string;
   boreIdentityToleranceMm?: number;
+  boreContinuityMaxGapMm?: number;
   stationsMm?: number[];
   rays?: number;
   maxRadiusMm?: number;
@@ -230,6 +335,8 @@ export function measureRevoluteFit(input: {
   const parsed = validateAssemblySpec(input.spec);
   const declaredIdentityToleranceMm = input.boreIdentityToleranceMm
     ?? (parsed.success ? parsed.data.connections.find(item => item.id === input.connectionId)?.boreIdentityToleranceMm : undefined);
+  const declaredContinuityMaxGapMm = input.boreContinuityMaxGapMm
+    ?? (parsed.success ? parsed.data.connections.find(item => item.id === input.connectionId)?.boreContinuityMaxGapMm : undefined);
   const identityBase: BoreIdentityEvidence = {
     method: "declared-axis-circular-void-binding/v1",
     status: "NOT_RUN",
@@ -244,6 +351,18 @@ export function measureRevoluteFit(input: {
     centerClusterToleranceMm: IDENTITY_CENTER_CLUSTER_MM,
     coverage: "Not measured. A numerical or visual label alone is not independent feature identity.",
   };
+  const continuityBase: BoreContinuityEvidence = {
+    method: "axis-centre-interval-sampling/v1",
+    status: "NOT_RUN",
+    reason: "No explicit axial continuity gap was declared, so material between measured stations remains unbound.",
+    maxGapMm: declaredContinuityMaxGapMm ?? null,
+    measuredStationCount: 0,
+    probeCount: 0,
+    maxProbes: MAX_CONTINUITY_PROBES,
+    maximumProbeSpacingMm: null,
+    interruptedAtMm: null,
+    coverage: "Not measured. Finite endpoint sections alone do not establish a through-hole.",
+  };
   const base: RevoluteFitMeasurement = {
     status: "NOT_RUN",
     reason: "",
@@ -253,6 +372,7 @@ export function measureRevoluteFit(input: {
     clearanceMm: null,
     axis: null,
     boreIdentity: identityBase,
+    boreContinuity: continuityBase,
     stationsMm: [],
     stationSource: "not-selected",
     unknowns,
@@ -376,6 +496,14 @@ export function measureRevoluteFit(input: {
         targetToleranceMm: declaredIdentityToleranceMm,
         maxRadiusMm: input.maxRadiusMm ?? 50,
       });
+  const boreContinuity = declaredContinuityMaxGapMm === undefined
+    ? base.boreContinuity
+    : sampleBoreContinuity({
+        stl: boreMesh,
+        axis: boreFrame,
+        stationsMm: boreStations,
+        maxGapMm: declaredContinuityMaxGapMm,
+      });
 
   const boreDiameter = bore.measurement.diameterMm!;
   const shaftDiameter = shaft.measurement.diameterMm!;
@@ -408,6 +536,7 @@ export function measureRevoluteFit(input: {
     shaft,
     clearanceMm,
     boreIdentity,
+    boreContinuity,
     radialEnclosure: {
       method: "sampled-mesh-radial-enclosure/v1",
       status: "NOT_RUN",

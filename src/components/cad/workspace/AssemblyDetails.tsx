@@ -485,6 +485,10 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
                     <li key={index}>{t('Sampled station')} {index + 1}: {offsets.map(offset => offset.toFixed(6)).join(', ')}{fit.boreIdentity.omittedCandidatesPerStation[index] ? ` +${fit.boreIdentity.omittedCandidatesPerStation[index]}` : ''} mm</li>,
                   )}</ul>
                 </details>}
+                <p>{t('Axial bore continuity')}: {fit.boreContinuity.status}</p>
+                <p>{fit.boreContinuity.reason}</p>
+                {fit.boreContinuity.maxGapMm !== null && <p>{t('Declared maximum continuity gap')}: {fit.boreContinuity.maxGapMm.toFixed(3)} mm · {t('Centre probes')}: {fit.boreContinuity.probeCount}/{fit.boreContinuity.maxProbes}{fit.boreContinuity.maximumProbeSpacingMm !== null ? ` · ${t('Actual maximum probe spacing')}: ${fit.boreContinuity.maximumProbeSpacingMm.toFixed(3)} mm` : ''}</p>}
+                {fit.boreContinuity.interruptedAtMm && <p className="text-[var(--shell-fail)]">{t('Solid interruption')}: {fit.boreContinuity.interruptedAtMm.map(value => value.toFixed(3)).join(', ')} mm</p>}
               </div>
               {fit.radialEnclosure && <div className="text-[var(--shell-text-label)]">
                 <p>{t("Sampled radial clearance margin")}: {fit.radialEnclosure.status}

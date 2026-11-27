@@ -229,6 +229,7 @@ describe("assembly fit evidence", () => {
         connectionId: "joint", boreInstanceId: "bore-instance",
         diametralClearanceMm: { min: 0.35, max: 0.45 },
         boreIdentityToleranceMm: 0.25,
+        boreContinuityMaxGapMm: 0.5,
       }],
     });
     expect(result.manifest.evidence.assembly.status).toBe("NOT_RUN");
@@ -236,6 +237,7 @@ describe("assembly fit evidence", () => {
     expect(result.fits[0].diametralClearanceMm!.min).toBeCloseTo(0.3923, 3);
     expect(result.manifest.fits[0].status).toBe("PASS");
     expect(result.fits[0].boreIdentity.status).toBe("BOUND");
+    expect(result.fits[0].boreContinuity.status).toBe("PASS");
     expect(result.manifest.fitBinding.featureIdentityStatus).toBe("BOUND");
     // Measurement does not upgrade the layers that were not measured.
     expect(result.manifest.evidence.motion.status).toBe("NOT_RUN");
@@ -270,6 +272,40 @@ describe("assembly fit evidence", () => {
     expect(result.manifest.fitBinding.featureIdentityStatus).toBe("AMBIGUOUS");
     expect(result.manifest.evidence.assembly.status).toBe("NOT_RUN");
     expect(result.manifest.evidence.assembly.reason).toContain("circular void candidates");
+  });
+
+  test("a solid bridge between measured stations fails the sampled axial continuity layer", async () => {
+    const bore = mergeStl(
+      tubeStl({ innerRadius: 0.2, outerRadius: 0.5, height: 8, segments: 32 }),
+      boxStl([-0.1, -0.1, 3], [0.1, 0.1, 4]),
+    );
+    const shaft = prismStl({ radius: 0.15, height: 8, segments: 32, z0: 0 });
+    const result = await prepareAssembly({
+      scadSource: "cube(1);",
+      spec: jointSpec(),
+      render: async () => ({
+        parts: [bore, shaft].map((stl, index) => ({
+          partId: index === 0 ? "bore" : "shaft",
+          stl,
+          sha256: createHash("sha256").update(stl).digest("hex"),
+          triangleCount: stl.readUInt32LE(80),
+          diagnostics: "",
+        })),
+        purchasedPartIds: [],
+      }),
+      fitRequirements: [{
+        connectionId: "joint", boreInstanceId: "bore-instance",
+        diametralClearanceMm: { min: 0, max: 1 },
+        boreIdentityToleranceMm: 0.25,
+        boreContinuityMaxGapMm: 0.5,
+        stationsMm: [1, 6],
+      }],
+    });
+    expect(result.fits[0].measuredStatus).toBe("PASS");
+    expect(result.fits[0].boreIdentity.status).toBe("BOUND");
+    expect(result.fits[0].boreContinuity.status).toBe("FAIL");
+    expect(result.manifest.evidence.assembly.status).toBe("FAIL");
+    expect(result.manifest.evidence.assembly.reason).toContain("enters solid material");
   });
 
   test("an unmet requirement fails and keeps the measured numbers", async () => {

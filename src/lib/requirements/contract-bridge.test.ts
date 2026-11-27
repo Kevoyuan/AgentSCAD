@@ -85,11 +85,13 @@ describe("contract to fit requirement", () => {
     const declared = spec([{
       id: "joint", type: "revolute", a: "bore-instance", b: "shaft-instance",
       frameA: axis, frameB: axis, range: null, pitchMm: null, ratio: null,
-      boreInstanceId: "bore-instance", boreIdentityToleranceMm: 0.25, allowedContact: [],
+      boreInstanceId: "bore-instance", boreIdentityToleranceMm: 0.25,
+      boreContinuityMaxGapMm: 0.5, allowedContact: [],
     }]);
     expect(toFitRequirements(contract, declared)[0]).toMatchObject({
       boreInstanceId: "bore-instance",
       boreIdentityToleranceMm: 0.25,
+      boreContinuityMaxGapMm: 0.5,
     });
   });
 });

@@ -263,7 +263,7 @@ export function deriveRequirementContract(input: {
     draft.assumptions.push("间隙要求按声明中所有带 boreInstanceId 的可测 revolute 配合应用；未测连接仍需保持 NOT_RUN。");
   }
   if (draft.requirements.some((item) => item.id === "diametral-clearance")) {
-    draft.assumptions.push("孔身份只有在声明同时给出 boreInstanceId 与显式 boreIdentityToleranceMm 时才可独立绑定；仅凭直径数值不能确认目标孔。");
+    draft.assumptions.push("孔身份只有在声明同时给出 boreInstanceId 与显式 boreIdentityToleranceMm 时才可独立绑定；轴向中心线采样还要求 boreContinuityMaxGapMm，且不等于完整直径连续证明。仅凭直径数值不能确认目标孔。");
   }
   if (intentKind === "threaded") addUnknown("thread-geometry", "螺距、旋向、公差等级未给出。", ["assembly"]);
   if (intentKind === "gear-train") addUnknown("gear-geometry", "模数、齿数、压力角与侧隙未给出。", ["assembly", "motion"]);

@@ -50,6 +50,9 @@ export function toFitRequirements(
     ...(connection.boreIdentityToleranceMm !== undefined
       ? { boreIdentityToleranceMm: connection.boreIdentityToleranceMm }
       : {}),
+    ...(connection.boreContinuityMaxGapMm !== undefined
+      ? { boreContinuityMaxGapMm: connection.boreContinuityMaxGapMm }
+      : {}),
   }];
 }
 

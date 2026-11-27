@@ -81,6 +81,11 @@ const connection = z.object({
    * circular void contour. Omission keeps intended-feature identity NOT_RUN.
    */
   boreIdentityToleranceMm: finite.positive().max(5).optional(),
+  /**
+   * Maximum spacing for axial centre samples between measured stations.
+   * Omission keeps continuity between stations NOT_RUN.
+   */
+  boreContinuityMaxGapMm: finite.positive().max(5).optional(),
   /** Signed millimetre offsets along frameA's axis, not world Z or frameB.
    * Proposed measurement scope, never proof of the whole mating surface. */
   fitStationsMm: z.array(finite).min(2).max(16)
@@ -202,6 +207,9 @@ export const AssemblySpecSchema = z.object({
     }
     if (c.boreIdentityToleranceMm !== undefined && c.boreInstanceId === undefined) {
       issue(["connections", i, "boreIdentityToleranceMm"], "A bore identity tolerance requires boreInstanceId");
+    }
+    if (c.boreContinuityMaxGapMm !== undefined && c.boreInstanceId === undefined) {
+      issue(["connections", i, "boreContinuityMaxGapMm"], "A bore continuity gap requires boreInstanceId");
     }
   });
   spec.motions.forEach((m, i) => {
