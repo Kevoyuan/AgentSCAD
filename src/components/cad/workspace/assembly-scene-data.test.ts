@@ -157,6 +157,46 @@ describe('hash-bound full assembly scene data', () => {
     expect(scene.instances).toHaveLength(3)
   })
 
+  test('a saved collision focus verifies witness meshes and overlays both measured transforms', async () => {
+    const { archive, specSha256 } = fixture()
+    const scene = await prepareAssemblyScene(archive, sourceSha256, specSha256, {
+      label: 'remove_pin · sampled collision pose #6',
+      collision: 'INTERSECT',
+      instanceIds: ['pin1', 'base1'],
+      witnessCentroidPointMm: [4.5, -1, 2],
+      overrides: [
+        {
+          instanceId: 'pin1',
+          matrix: moved,
+          expectedMeshSha256: sha(pinStl),
+        },
+        {
+          instanceId: 'base1',
+          matrix: identity,
+          expectedMeshSha256: sha(baseStl),
+        },
+      ],
+    })
+    expect(scene.focus).toMatchObject({
+      label: 'remove_pin · sampled collision pose #6',
+      collision: 'INTERSECT',
+      instanceIds: ['pin1', 'base1'],
+      witnessCentroidPointMm: [4.5, -1, 2],
+    })
+    expect(scene.instances.find(instance => instance.instanceId === 'pin1')?.matrix).toEqual(moved)
+    expect(scene.instances.find(instance => instance.instanceId === 'pin2')?.matrix).toEqual(identity)
+    await expect(prepareAssemblyScene(archive, sourceSha256, specSha256, {
+      label: 'bad mesh',
+      collision: 'CONTAINED',
+      instanceIds: ['pin1', 'base1'],
+      witnessCentroidPointMm: null,
+      overrides: [
+        { instanceId: 'pin1', matrix: moved, expectedMeshSha256: 'f'.repeat(64) },
+        { instanceId: 'base1', matrix: identity, expectedMeshSha256: sha(baseStl) },
+      ],
+    })).rejects.toThrow('mesh hash differs')
+  })
+
   test('the explicit request is authenticated, version-bound and does not record an export', async () => {
     const { archive, specSha256 } = fixture()
     const observed: Array<{ url: string; credentials?: RequestCredentials }> = []
@@ -179,5 +219,38 @@ describe('hash-bound full assembly scene data', () => {
       async () => new Response(new Uint8Array(archive).buffer, {
         headers: { 'X-AgentSCAD-Bundle-SHA256': 'f'.repeat(64) },
       }))).rejects.toThrow('authenticated response')
+  })
+
+  test('a saved collision scene uses the snapshot archive and rejects changed bytes', async () => {
+    const { archive, specSha256 } = fixture()
+    const observed: string[] = []
+    const request = async (url: RequestInfo | URL) => {
+      observed.push(String(url))
+      return new Response(new Uint8Array(archive).buffer, {
+        headers: { 'X-AgentSCAD-Bundle-SHA256': sha(archive) },
+      })
+    }
+    const focus = {
+      label: 'saved collision',
+      collision: 'INTERSECT' as const,
+      instanceIds: ['pin1', 'base1'] as [string, string],
+      witnessCentroidPointMm: [4.5, -1, 2] as [number, number, number],
+      overrides: [
+        { instanceId: 'pin1', matrix: moved, expectedMeshSha256: sha(pinStl) },
+        { instanceId: 'base1', matrix: identity, expectedMeshSha256: sha(baseStl) },
+      ],
+    }
+    const scene = await fetchAssemblyScene('job', sourceSha256, specSha256, request, {
+      focus,
+      savedReplay: { snapshotId: 'snapshot/1', archiveSha256: sha(archive) },
+    })
+    expect(scene.focus?.label).toBe('saved collision')
+    expect(observed[0]).toBe('/api/jobs/job/assembly/evidence/snapshots?sourceSha256=' +
+      sourceSha256 + '&specSha256=' + specSha256 + '&replaySnapshotId=snapshot%2F1')
+    expect(observed[0]).not.toContain('download=1')
+    await expect(fetchAssemblyScene('job', sourceSha256, specSha256, request, {
+      focus,
+      savedReplay: { snapshotId: 'snapshot-1', archiveSha256: 'f'.repeat(64) },
+    })).rejects.toThrow('saved collision evidence')
   })
 })

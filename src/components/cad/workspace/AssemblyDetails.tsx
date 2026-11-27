@@ -571,6 +571,32 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
                         target={{movingInstanceId: witness.movingInstanceId, obstacleInstanceId: witness.obstacleInstanceId,
                           collision: witness.finding.collision, poseIndex: witness.poseIndex, frame: witness.frame,
                           witnessCentroidPointMm: witness.finding.witnessCentroidPointMm}} />}
+                      {snapshot.replayArchiveAvailable && <AssemblySceneAction
+                        jobId={jobId}
+                        sourceSha256={snapshot.report.sourceSha256}
+                        specSha256={snapshot.report.specificationSha256}
+                        savedReplay={{ snapshotId: item.id, archiveSha256: witness.archiveSha256 }}
+                        poseFocus={{
+                          label: `${witness.operationId} · sampled collision pose #${witness.poseIndex}`,
+                          collision: witness.finding.collision,
+                          instanceIds: [witness.movingInstanceId, witness.obstacleInstanceId],
+                          witnessCentroidPointMm: witness.finding.witnessCentroidPointMm
+                            ? [witness.finding.witnessCentroidPointMm[0], witness.finding.witnessCentroidPointMm[1], witness.finding.witnessCentroidPointMm[2]]
+                            : null,
+                          overrides: [
+                            {
+                              instanceId: witness.movingInstanceId,
+                              matrix: witness.frame.movingWorldFromLocal,
+                              expectedMeshSha256: witness.frame.movingMeshSha256,
+                            },
+                            {
+                              instanceId: witness.obstacleInstanceId,
+                              matrix: witness.frame.obstacleWorldFromLocal,
+                              expectedMeshSha256: witness.frame.obstacleMeshSha256,
+                            },
+                          ],
+                        }}
+                      />}
                       <a href={'#' + repairSectionId} onClick={() => setRepairSelection({
                         snapshotId: item.id, snapshotSha256: witness.snapshotSha256, operationId: witness.operationId, poseIndex: witness.poseIndex,
                       })} className="inline-block underline">{t('Use this pose in repair')}</a>

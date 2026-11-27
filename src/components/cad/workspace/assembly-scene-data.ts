@@ -32,10 +32,23 @@ export type AssemblySceneAllowedContact = {
   allowedContact: string[];
 };
 
+export type AssemblyScenePoseFocus = {
+  label: string;
+  collision: "INTERSECT" | "CONTAINED";
+  instanceIds: [string, string];
+  witnessCentroidPointMm: [number, number, number] | null;
+  overrides: Array<{
+    instanceId: string;
+    matrix: number[];
+    expectedMeshSha256: string;
+  }>;
+};
+
 export type AssemblyScene = {
   parts: AssemblyScenePart[];
   instances: AssemblySceneInstance[];
   allowedContacts: AssemblySceneAllowedContact[];
+  focus?: AssemblyScenePoseFocus;
   sourceSha256: string;
   specificationSha256: string;
   archiveSha256: string;
@@ -105,6 +118,7 @@ export async function prepareAssemblyScene(
   archive: Uint8Array,
   sourceSha256: string,
   specificationSha256: string,
+  focus?: AssemblyScenePoseFocus,
 ): Promise<AssemblyScene> {
   requireScene(SHA.test(sourceSha256) && SHA.test(specificationSha256), "Missing current source/specification hashes.");
   requireScene(archive.length > 0 && archive.length <= MAX_ARCHIVE_BYTES,
@@ -221,6 +235,51 @@ export async function prepareAssemblyScene(
       matrix: Array.from(transform.data),
     };
   });
+  let normalizedFocus: AssemblyScenePoseFocus | undefined;
+  if (focus) {
+    requireScene((focus.collision === "INTERSECT" || focus.collision === "CONTAINED"),
+      "Collision focus has an unsupported classification.");
+    requireScene(focus.instanceIds.length === 2 && focus.instanceIds[0] !== focus.instanceIds[1],
+      "Collision focus requires two distinct instances.");
+    requireScene(focus.overrides.length === 2, "Collision focus requires both measured instance transforms.");
+    const focused = new Set(focus.instanceIds);
+    const overrideIds = new Set<string>();
+    const focusParts = new Map(sceneParts.map(part => [part.partId, part]));
+    for (const override of focus.overrides) {
+      requireScene(focused.has(override.instanceId) && !overrideIds.has(override.instanceId),
+        "Collision focus transform does not match its two instances.");
+      overrideIds.add(override.instanceId);
+      requireScene(SHA.test(override.expectedMeshSha256),
+        "Collision focus lacks a measured mesh hash.");
+      const instance = sceneInstances.find(item => item.instanceId === override.instanceId);
+      requireScene(instance, "Collision focus references an unknown instance.");
+      const part = focusParts.get(instance.partId);
+      requireScene(part?.sha256 === override.expectedMeshSha256,
+        "Collision focus mesh hash differs from the saved scene.");
+      const transform = validateRigidTransform(override.matrix);
+      requireScene(transform.success, "Collision focus has an invalid rigid transform.");
+      instance.matrix = Array.from(transform.data);
+    }
+    requireScene(overrideIds.size === 2, "Collision focus requires both measured instance transforms.");
+    const witness = focus.witnessCentroidPointMm;
+    requireScene(witness === null || (
+      focus.collision === "INTERSECT" &&
+      witness.length === 3 &&
+      witness.every(Number.isFinite)
+    ), "Collision witness point is invalid for its classification.");
+    normalizedFocus = {
+      label: focus.label.normalize("NFKC").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200)
+        || "Selected collision pose",
+      collision: focus.collision,
+      instanceIds: [...focus.instanceIds],
+      witnessCentroidPointMm: witness ? [witness[0], witness[1], witness[2]] : null,
+      overrides: focus.overrides.map(override => ({
+        instanceId: override.instanceId,
+        matrix: [...override.matrix],
+        expectedMeshSha256: override.expectedMeshSha256,
+      })),
+    };
+  }
   const instanceCountByPart = new Map<string, number>();
   for (const instance of sceneInstances) {
     instanceCountByPart.set(instance.partId, (instanceCountByPart.get(instance.partId) ?? 0) + 1);
@@ -243,6 +302,7 @@ export async function prepareAssemblyScene(
         b: connection.b,
         allowedContact: [...connection.allowedContact],
       })),
+    ...(normalizedFocus ? { focus: normalizedFocus } : {}),
     sourceSha256,
     specificationSha256,
     archiveSha256: await sha256(archive),
@@ -257,12 +317,24 @@ export async function fetchAssemblyScene(
   sourceSha256: string,
   specificationSha256: string,
   request: Request = fetch,
+  options?: {
+    focus?: AssemblyScenePoseFocus;
+    savedReplay?: { snapshotId: string; archiveSha256: string };
+  },
 ): Promise<AssemblyScene> {
   requireScene(SHA.test(sourceSha256) && SHA.test(specificationSha256),
     "Current source/specification hashes required.");
   const query = new URLSearchParams({ sourceSha256, specSha256: specificationSha256 });
+  if (options?.savedReplay) {
+    requireScene(options.savedReplay.snapshotId.length > 0 && options.savedReplay.snapshotId.length <= 200 &&
+      SHA.test(options.savedReplay.archiveSha256), "Saved collision replay reference is invalid.");
+    query.set("replaySnapshotId", options.savedReplay.snapshotId);
+  }
+  const endpoint = options?.savedReplay
+    ? "/assembly/evidence/snapshots?"
+    : "/assembly/bundle?";
   const response = await request(
-    "/api/jobs/" + encodeURIComponent(jobId) + "/assembly/bundle?" + query,
+    "/api/jobs/" + encodeURIComponent(jobId) + endpoint + query,
     { credentials: "include", cache: "no-store" },
   );
   if (response.status === 409) throw new Error("Assembly changed or is processing; inspect the current assembly again.");
@@ -272,5 +344,9 @@ export async function fetchAssemblyScene(
   const actualHash = await sha256(bytes);
   requireScene(response.headers.get("X-AgentSCAD-Bundle-SHA256") === actualHash,
     "Assembly ZIP bytes do not match the authenticated response.");
-  return prepareAssemblyScene(bytes, sourceSha256, specificationSha256);
+  if (options?.savedReplay) {
+    requireScene(actualHash === options.savedReplay.archiveSha256,
+      "Assembly ZIP bytes do not match the saved collision evidence.");
+  }
+  return prepareAssemblyScene(bytes, sourceSha256, specificationSha256, options?.focus);
 }

@@ -57,6 +57,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       const materials: MeshStandardMaterial[] = []
       const geometryByPart = new Map<string, BufferGeometry>()
       const materialByPart = new Map<string, MeshStandardMaterial>()
+      const focusedInstances = new Set(scene.focus?.instanceIds ?? [])
 
       scene.parts.forEach((part, index) => {
         const bytes = new Uint8Array(part.stl.length)
@@ -76,9 +77,18 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
 
       for (const instance of scene.instances) {
         const geometry = geometryByPart.get(instance.partId)
-        const material = materialByPart.get(instance.partId)
-        if (!geometry || !material) throw new Error('Assembly instance references missing geometry.')
+        const sharedMaterial = materialByPart.get(instance.partId)
+        if (!geometry || !sharedMaterial) throw new Error('Assembly instance references missing geometry.')
+        let material = sharedMaterial
+        if (focusedInstances.has(instance.instanceId)) {
+          material = sharedMaterial.clone()
+          material.color.set(0xf05261)
+          material.emissive.set(0x5a0d18)
+          material.emissiveIntensity = 1.2
+          materials.push(material)
+        }
         const mesh = new THREE.Mesh(geometry, material)
+        mesh.userData.instanceId = instance.instanceId
         mesh.matrixAutoUpdate = false
         mesh.matrix.set(
           instance.matrix[0], instance.matrix[1], instance.matrix[2], instance.matrix[3],
@@ -97,11 +107,23 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       const center = bounds.getCenter(new THREE.Vector3())
       const span = Math.max(bounds.getSize(new THREE.Vector3()).length(), 2)
       viewScene.add(new THREE.AxesHelper(Math.max(3, span * 0.1)))
+      let markerGeometry: import('three').SphereGeometry | null = null
+      let markerMaterial: import('three').MeshBasicMaterial | null = null
+      const witness = scene.focus?.witnessCentroidPointMm
+      const focus = witness ? new THREE.Vector3(...witness) : center
+      if (witness) {
+        markerGeometry = new THREE.SphereGeometry(Math.max(0.08, span * 0.009), 16, 12)
+        markerMaterial = new THREE.MeshBasicMaterial({ color: 0x7ce7ff, depthTest: false })
+        const marker = new THREE.Mesh(markerGeometry, markerMaterial)
+        marker.position.copy(focus)
+        marker.renderOrder = 10
+        viewScene.add(marker)
+      }
       camera.near = Math.max(0.001, span / 5000)
       camera.far = Math.max(1000, span * 30)
-      camera.position.copy(center).add(new THREE.Vector3(span * 0.82, -span * 0.82, span * 0.65))
+      camera.position.copy(focus).add(new THREE.Vector3(span * 0.82, -span * 0.82, span * 0.65))
       camera.updateProjectionMatrix()
-      controls.target.copy(center)
+      controls.target.copy(focus)
       controls.update()
 
       const resize = () => {
@@ -129,6 +151,8 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         controls.dispose()
         for (const geometry of geometries) geometry.dispose()
         for (const material of materials) material.dispose()
+        markerGeometry?.dispose()
+        markerMaterial?.dispose()
         renderer.dispose()
         renderer.domElement.remove()
       }
@@ -150,6 +174,18 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         1: scene.instances.length,
       })}
     </p>
+    {scene.focus && <div className="mt-2 rounded border border-[var(--shell-fail)] p-2 text-[var(--shell-text-label)]">
+      <p className="font-medium text-[var(--shell-fail)]">{scene.focus.label}</p>
+      <p className="mt-1">
+        {t('Highlighted instances')}: {scene.focus.instanceIds.join(' ↔ ')} · {scene.focus.collision}
+      </p>
+      <p>
+        {t('The moving and obstacle instances use the saved measured transforms. Other instances use their declared assembly transforms.')}
+      </p>
+      {scene.focus.witnessCentroidPointMm && <p>
+        {t('Cyan marker: BVH triangle-centroid midpoint approximation, not an exact contact point or penetration depth.')}
+      </p>}
+    </div>}
     <div
       ref={mount}
       className="relative mt-2 h-[360px] w-full overflow-hidden rounded border border-[color:var(--shell-hairline)]"
@@ -183,7 +219,9 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       </p>
     </section>
     <p className="mt-2 text-[var(--shell-text-label)]">
-      {t('Drag to rotate and scroll to zoom. The scene places every generated instance from the ZIP bytes at its declared matrix. It does not simulate motion or export the assembly.')}
+      {scene.focus
+        ? t('Drag to rotate and scroll to zoom. This sampled collision pose does not prove continuous clearance, exact contact, motion or physical fit.')
+        : t('Drag to rotate and scroll to zoom. The scene places every generated instance from the ZIP bytes at its declared matrix. It does not simulate motion or export the assembly.')}
     </p>
   </div>
 }

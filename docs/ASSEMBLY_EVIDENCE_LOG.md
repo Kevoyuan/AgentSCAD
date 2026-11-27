@@ -4807,8 +4807,8 @@ continuous clearance, motion or physical fit.
 
 Verified behavior:
 
-- Full unit suite: **1362 pass / 3 skip / 0 fail** across 1365 tests and 207 files.
-- Focused scene-data and Assembly UI tests: **25 pass / 0 fail**, 149 expectations.
+- Full unit suite: **1365 pass / 3 skip / 0 fail** across 1368 tests and 207 files.
+- Focused scene-data and Assembly UI tests: **28 pass / 0 fail**, 164 expectations.
 - Tampered STL bytes, stale source/specification, unexpected ZIP entries and purchased
   instance geometry are rejected.
 - The explicit fetch uses the authenticated bundle route, sends no download flag and
@@ -4822,15 +4822,22 @@ Verified behavior:
 - Typecheck, full lint and production build pass with `AGENTSCAD_BUILD_DIR=.next-build`.
 
 The production standalone build was also exercised in headless Chromium with SwiftShader
-WebGL against an isolated SQLite database and the original two-piece hinge fixture. The
-real Job panel showed the explicit action and one canvas containing two placed parts. WebGL
-initialized, an orbit drag changed the canvas screenshot SHA-256 from
-`840dd0df…` to `8a698f56…`, and a resize from 1600×1000 to 1200×800 reflowed the canvas
-without losing it. The run produced no page exception, failed response or failed static
-asset. The Job retained zero outcomes, zero version rows and zero model calls.
+WebGL against an isolated SQLite database. The assembled two-piece hinge initialized WebGL
+in one canvas, an orbit drag changed its screenshot SHA-256, and resize reflow preserved
+the scene without a page exception, failed response or failed static asset.
 
-The local ignored evidence files are under
-`.agentscad/experiments/a05-full-scene-2026-11-27/`. Browser verification covers one
-two-generated-part desktop fixture. Collision highlight, motion playback, contact
-measurement, purchased-part negative browser flow, narrower form factors and other browsers
-remain pending. No `bench:all` or V8 run occurred.
+A second real Job used the obstructed hinge variant and a saved snapshot for
+`remove-moving` at blocked pose 3 with a 65,277-byte archive. The browser loaded saved
+evidence explicitly, then opened “View collision in full assembly.” The client requested
+the replay snapshot endpoint with source/specification hashes and `replaySnapshotId`, with
+no `download=1`. It verified both witness mesh hashes, overlaid the two measured transforms
+on the complete assembly, highlighted both instances, and focused the camera on the
+available approximate witness. A viewport drag changed the canvas SHA-256 from
+`dd2bc295…` to `3d915eb0…`. The focused Job retained zero outcomes, zero model calls and
+only the four seeded requirement/evidence version rows.
+
+The local ignored evidence files, including assembled and collision-focused views, are
+under `.agentscad/experiments/a05-full-scene-2026-11-27/`. Browser verification covers the
+original two-generated-part desktop fixture. Motion playback, contact-depth measurement,
+purchased-part negative browser flow, narrower form factors and other browsers remain
+pending. No `bench:all` or V8 run occurred.
