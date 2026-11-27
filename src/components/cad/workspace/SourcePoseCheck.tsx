@@ -6,6 +6,7 @@ import type { AssemblySpec } from '@/lib/assembly/assembly-spec'
 import type { SourcePoseReport } from '@/lib/assembly/source-pose-observer'
 import { SOURCE_POSE_CHECKER_VERSION } from '@/lib/assembly/source-pose-version'
 import { CollisionReplayAction } from './CollisionReplayAction'
+import { AssemblySceneAction } from './AssemblySceneAction'
 import { automaticSliderCrankKinematics } from '@/lib/assembly/automatic-slider-crank'
 
 type SourcePoseJobView = {
@@ -53,6 +54,13 @@ type SliderCrankSourcePoseJobView = {
     roles: { frame: string; crank: string; rod: string; slider: string }
     crankRadiusMm: number
     rodLengthMm: number
+    poses: Array<{
+      id: string
+      angleDeg: number
+      status: string
+      reason: string
+      transforms: Record<string, number[]>
+    }>
     userConfirmed: true
     independentParameterSemanticsVerified: false
   }
@@ -146,6 +154,15 @@ export async function fetchSliderCrankSourcePoseCheck(input: {
       !/^[a-f0-9]{64}$/.test(data.report?.protocolSha256 ?? '') ||
       !Array.isArray(data.report?.results) || data.report.results.length !== 9 ||
       data.binding?.sampleCount !== 9 || !Array.isArray(data.binding?.anglesDeg) || data.binding.anglesDeg.length !== 9 ||
+      !Array.isArray(data.binding?.poses) || data.binding.poses.length !== 9 ||
+      data.binding.poses.some((pose, index) =>
+        pose.id !== data.report.results[index]?.id ||
+        pose.angleDeg !== data.binding.anglesDeg[index] ||
+        !pose.transforms || Object.keys(pose.transforms).length !== 4 ||
+        Object.values(pose.transforms).some(matrix =>
+          !Array.isArray(matrix) || matrix.length !== 16 || matrix.some(value => !Number.isFinite(value))
+        )
+      ) ||
       data.binding.userConfirmed !== true || data.binding.independentParameterSemanticsVerified !== false ||
       data.productMotionApproval !== 'NOT_RUN' || data.physicalFunctionApproval !== 'NOT_RUN') {
       return { error: 'Slider-crank source-pose results are not bound to this source, specification and nine-pose protocol.' }
@@ -224,6 +241,17 @@ function SliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
         <p>{t('Input angle')}: {displayed.binding.anglesDeg[index]?.toFixed(3)}°</p>
         <p>{result.reason}</p>
       </li>)}</ol>
+      <AssemblySceneAction
+        jobId={jobId}
+        sourceSha256={sourceSha256}
+        specSha256={specSha256}
+        poseSequence={{
+          label: 'Nine-pose slider-crank sample viewer',
+          protocolSha256: displayed.report.protocolSha256,
+          bindingSha256: displayed.bindingSha256,
+          cases: displayed.binding.poses,
+        }}
+      />
       <p>{t('Approved motion')}: {displayed.productMotionApproval}; {t('Physical function')}: {displayed.physicalFunctionApproval}</p>
       <p>{displayed.limitations}</p>
     </div>}

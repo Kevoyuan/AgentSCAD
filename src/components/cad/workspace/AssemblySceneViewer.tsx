@@ -15,6 +15,19 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
   const { t } = useI18n()
   const mount = React.useRef<HTMLDivElement>(null)
   const [error, setError] = React.useState('')
+  const [poseIndex, setPoseIndex] = React.useState(0)
+  const selectedPose = scene.poseSequence?.cases[
+    Math.min(poseIndex, (scene.poseSequence?.cases.length ?? 1) - 1)
+  ]
+  const displayedScene = React.useMemo(() => selectedPose
+    ? {
+        ...scene,
+        instances: scene.instances.map(instance => ({
+          ...instance,
+          matrix: selectedPose.transforms[instance.instanceId] ?? instance.matrix,
+        })),
+      }
+    : scene, [scene, selectedPose])
 
   React.useEffect(() => {
     let disposed = false
@@ -57,9 +70,9 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       const materials: MeshStandardMaterial[] = []
       const geometryByPart = new Map<string, BufferGeometry>()
       const materialByPart = new Map<string, MeshStandardMaterial>()
-      const focusedInstances = new Set(scene.focus?.instanceIds ?? [])
+      const focusedInstances = new Set(displayedScene.focus?.instanceIds ?? [])
 
-      scene.parts.forEach((part, index) => {
+      displayedScene.parts.forEach((part, index) => {
         const bytes = new Uint8Array(part.stl.length)
         bytes.set(part.stl)
         const geometry = loader.parse(bytes.buffer)
@@ -75,7 +88,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         materialByPart.set(part.partId, material)
       })
 
-      for (const instance of scene.instances) {
+      for (const instance of displayedScene.instances) {
         const geometry = geometryByPart.get(instance.partId)
         const sharedMaterial = materialByPart.get(instance.partId)
         if (!geometry || !sharedMaterial) throw new Error('Assembly instance references missing geometry.')
@@ -109,7 +122,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       viewScene.add(new THREE.AxesHelper(Math.max(3, span * 0.1)))
       let markerGeometry: import('three').SphereGeometry | null = null
       let markerMaterial: import('three').MeshBasicMaterial | null = null
-      const witness = scene.focus?.witnessCentroidPointMm
+      const witness = displayedScene.focus?.witnessCentroidPointMm
       const focus = witness ? new THREE.Vector3(...witness) : center
       if (witness) {
         markerGeometry = new THREE.SphereGeometry(Math.max(0.08, span * 0.009), 16, 12)
@@ -164,7 +177,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       disposed = true
       cleanup()
     }
-  }, [scene])
+  }, [displayedScene])
 
   return <div className="mt-2">
     <p className="font-medium">{t('Full generated-part assembly scene')}</p>
@@ -186,6 +199,31 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         {t('Cyan marker: BVH triangle-centroid midpoint approximation, not an exact contact point or penetration depth.')}
       </p>}
     </div>}
+    {scene.poseSequence && selectedPose && <section className="mt-2 rounded border border-[color:var(--shell-hairline)] p-2">
+      <p className="font-medium">{scene.poseSequence.label}</p>
+      <label className="mt-1 flex flex-col gap-1 text-[var(--shell-text-label)]">
+        {t('Sampled source pose')}
+        <select
+          value={poseIndex}
+          onChange={event => setPoseIndex(Number(event.target.value))}
+          className="rounded border border-[color:var(--shell-hairline)] bg-transparent p-1 text-[var(--shell-text-primary)]"
+        >
+          {scene.poseSequence.cases.map((pose, index) => <option key={pose.id} value={index}>
+            {pose.angleDeg.toFixed(3)}° · {pose.status}
+          </option>)}
+        </select>
+      </label>
+      <p className="mt-1 text-[var(--shell-text-label)]">{selectedPose.reason}</p>
+      <p className="mt-1 text-[var(--shell-text-label)]">
+        {t('Protocol SHA-256')}: <code className="break-all">{scene.poseSequence.protocolSha256}</code>
+      </p>
+      <p className="text-[var(--shell-text-label)]">
+        {t('Binding SHA-256')}: <code className="break-all">{scene.poseSequence.bindingSha256}</code>
+      </p>
+      <p className="mt-1 text-[var(--shell-text-label)]">
+        {t('These are discrete server-derived sample poses. Changing the selector does not imply continuous motion or physical function.')}
+      </p>
+    </section>}
     <div
       ref={mount}
       className="relative mt-2 h-[360px] w-full overflow-hidden rounded border border-[color:var(--shell-hairline)]"

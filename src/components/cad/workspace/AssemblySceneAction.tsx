@@ -7,6 +7,7 @@ import {
   fetchAssemblyScene,
   type AssemblyScene,
   type AssemblyScenePoseFocus,
+  type AssemblyScenePoseSequence,
 } from './assembly-scene-data'
 
 const AssemblySceneViewer = dynamic(
@@ -21,19 +22,22 @@ export function AssemblySceneAction({
   specSha256,
   poseFocus,
   savedReplay,
+  poseSequence,
 }: {
   jobId: string
   sourceSha256: string
   specSha256: string
   poseFocus?: AssemblyScenePoseFocus
   savedReplay?: { snapshotId: string; archiveSha256: string }
+  poseSequence?: AssemblyScenePoseSequence
 }) {
   const { t } = useI18n()
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState('')
   const [loaded, setLoaded] = React.useState<{ key: string; scene: AssemblyScene } | null>(null)
   const key = [jobId, sourceSha256, specSha256, savedReplay?.snapshotId ?? 'current',
-    savedReplay?.archiveSha256 ?? '', JSON.stringify(poseFocus ?? null)].join(':')
+    savedReplay?.archiveSha256 ?? '', JSON.stringify(poseFocus ?? null),
+    poseSequence?.bindingSha256 ?? ''].join(':')
   const scene = loaded?.key === key ? loaded.scene : null
 
   const open = async () => {
@@ -45,6 +49,7 @@ export function AssemblySceneAction({
       const next = await fetchAssemblyScene(jobId, sourceSha256, specSha256, fetch, {
         ...(poseFocus ? { focus: poseFocus } : {}),
         ...(savedReplay ? { savedReplay } : {}),
+        ...(poseSequence ? { poseSequence } : {}),
       })
       setLoaded({ key, scene: next })
     } catch (cause) {
@@ -65,11 +70,15 @@ export function AssemblySceneAction({
         ? t('Loading full assembly scene…')
         : savedReplay
           ? t('View collision in full assembly')
+          : poseSequence
+            ? t('View sampled poses in full assembly')
           : t('View full assembly in 3D')}
     </button>
     <p className="mt-1 text-[var(--shell-text-label)]">
       {savedReplay
         ? t('Loads the saved collision bundle, verifies both witness mesh hashes and overlays the measured pose across the complete assembly. No export or model call.')
+        : poseSequence
+          ? t('Loads the current authenticated part bundle and verifies the server-bound sampled source poses can be selected in the complete assembly. No continuous motion or export is implied.')
         : t('Loads the current authenticated part bundle on demand, verifies every STL hash and places every generated instance. No export or model call.')}
     </p>
     {error && <p role="alert" className="mt-1 text-[var(--shell-fail)]">

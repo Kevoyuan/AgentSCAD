@@ -253,4 +253,29 @@ describe('hash-bound full assembly scene data', () => {
       savedReplay: { snapshotId: 'snapshot-1', archiveSha256: 'f'.repeat(64) },
     })).rejects.toThrow('saved collision evidence')
   })
+
+  test('a bound pose sequence must transform every scene instance rigidly', async () => {
+    const { archive, specSha256 } = fixture()
+    const transforms = { base1: identity, pin1: moved, pin2: identity }
+    const scene = await prepareAssemblyScene(archive, sourceSha256, specSha256, undefined, {
+      label: 'Nine sampled slider-crank poses',
+      protocolSha256: '1'.repeat(64),
+      bindingSha256: '2'.repeat(64),
+      cases: [
+        { id: 'angle-0', angleDeg: 0, status: 'PASS', reason: 'measured', transforms },
+        { id: 'angle-40', angleDeg: 40, status: 'PASS', reason: 'measured', transforms },
+      ],
+    })
+    expect(scene.poseSequence?.cases).toHaveLength(2)
+    expect(scene.poseSequence?.cases[1]).toMatchObject({ id: 'angle-40', angleDeg: 40, status: 'PASS' })
+    await expect(prepareAssemblyScene(archive, sourceSha256, specSha256, undefined, {
+      label: 'Incomplete sample',
+      protocolSha256: '1'.repeat(64),
+      bindingSha256: '2'.repeat(64),
+      cases: [
+        { id: 'angle-0', angleDeg: 0, status: 'PASS', reason: 'measured', transforms: { base1: identity } },
+        { id: 'angle-40', angleDeg: 40, status: 'PASS', reason: 'measured', transforms },
+      ],
+    })).rejects.toThrow('every assembly instance')
+  })
 })

@@ -124,6 +124,8 @@ test("a recognized slider-crank exposes only the explicit nine-pose product acti
 });
 
 test("slider-crank POST sends no client transforms and requires nine bound results", async () => {
+  const anglesDeg = [0, 40, 80, 120, 160, 200, 240, 280, 320];
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const response = {
     schemaVersion: 2,
     mode: "slider-crank",
@@ -138,11 +140,23 @@ test("slider-crank POST sends no client transforms and requires nine bound resul
       connectionId: "crank_axis",
       sourceParameter: "motion_angle",
       sampleCount: 9,
-      anglesDeg: [0, 40, 80, 120, 160, 200, 240, 280, 320],
+      anglesDeg,
       motionRange: { min: 0, max: 360, unit: "deg" },
       roles: { frame: "frame1", crank: "crank1", rod: "rod1", slider: "slider1" },
       crankRadiusMm: 8,
       rodLengthMm: 28,
+      poses: anglesDeg.map((angleDeg) => ({
+        id: `angle-${angleDeg}`,
+        angleDeg,
+        status: "PASS",
+        reason: "measured",
+        transforms: {
+          frame1: identity,
+          crank1: identity,
+          rod1: identity,
+          slider1: identity,
+        },
+      })),
       userConfirmed: true,
       independentParameterSemanticsVerified: false,
     },
@@ -151,7 +165,7 @@ test("slider-crank POST sends no client transforms and requires nine bound resul
       status: "PASS",
       protocolSha256: "e".repeat(64),
       method: "source-pose-correspondence/v6",
-      results: Array.from({ length: 9 }, (_, index) => ({ id: `angle-${index}`, status: "PASS", reason: "measured" })),
+      results: anglesDeg.map(angleDeg => ({ id: `angle-${angleDeg}`, status: "PASS", reason: "measured" })),
     },
     productMotionApproval: "NOT_RUN",
     physicalFunctionApproval: "NOT_RUN",
@@ -170,6 +184,7 @@ test("slider-crank POST sends no client transforms and requires nine bound resul
     });
   expect(result.error).toBeUndefined();
   expect(result.data?.report.results).toHaveLength(9);
+  expect(result.data?.binding.poses).toHaveLength(9);
   const short = await fetchSliderCrankSourcePoseCheck({ jobId: "slider-job", sourceSha256: sha, specSha256: specSha },
     async () => Response.json({ ...response, report: { ...response.report, results: response.report.results.slice(0, 8) } }));
   expect(short.error).toContain("nine-pose protocol");

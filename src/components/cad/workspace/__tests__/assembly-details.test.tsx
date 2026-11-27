@@ -99,6 +99,31 @@ test('a saved collision offers an explicit full-scene focus without loading on r
   expect(html).not.toContain('<canvas')
 })
 
+test('server-bound sampled source poses expose a lazy full-scene selector', () => {
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: 'en', setLocale() {}, t: createTranslator('en') }}>
+      <AssemblySceneAction
+        jobId="job"
+        sourceSha256={'a'.repeat(64)}
+        specSha256={'b'.repeat(64)}
+        poseSequence={{
+          label: 'Nine-pose slider-crank sample viewer',
+          protocolSha256: 'c'.repeat(64),
+          bindingSha256: 'd'.repeat(64),
+          cases: [
+            { id: 'angle-0', angleDeg: 0, status: 'PASS', reason: 'measured', transforms: { base1: identity } },
+            { id: 'angle-40', angleDeg: 40, status: 'PASS', reason: 'measured', transforms: { base1: identity } },
+          ],
+        }}
+      />
+    </I18nContext.Provider>,
+  )
+  expect(html).toContain('View sampled poses in full assembly')
+  expect(html).toContain('server-bound sampled source poses')
+  expect(html).toContain('No continuous motion or export is implied')
+  expect(html).not.toContain('<canvas')
+})
+
 test('stale evidence cannot appear current; Chinese labels are available', () => {
   const html = render({ spec, stale: true, evidence: { identity: { status: 'PASS' } } }, 'zh-CN')
   expect(html).toContain('此装配描述对应较早的源码版本')
@@ -272,6 +297,15 @@ test('full assembly scene labels placed instances and declared allowed contacts 
             { instanceId: 'base2', matrix: identity, expectedMeshSha256: 'a'.repeat(64) },
           ],
         },
+        poseSequence: {
+          label: 'Nine-pose slider-crank sample viewer',
+          protocolSha256: 'c'.repeat(64),
+          bindingSha256: 'd'.repeat(64),
+          cases: [
+            { id: 'angle-0', angleDeg: 0, status: 'PASS', reason: 'measured', transforms: { base1: identity, base2: identity } },
+            { id: 'angle-40', angleDeg: 40, status: 'PASS', reason: 'measured', transforms: { base1: identity, base2: identity } },
+          ],
+        },
         sourceSha256: 'b'.repeat(64),
         specificationSha256: 'c'.repeat(64),
         archiveSha256: 'd'.repeat(64),
@@ -285,6 +319,8 @@ test('full assembly scene labels placed instances and declared allowed contacts 
   expect(html).toContain('remove_pin · sampled collision pose #7')
   expect(html).toContain('Highlighted instances')
   expect(html).toContain('Cyan marker')
+  expect(html).toContain('Sampled source pose')
+  expect(html).toContain('0.000° · PASS')
   expect(html).not.toContain('<canvas')
 })
 

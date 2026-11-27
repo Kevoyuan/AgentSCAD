@@ -110,6 +110,8 @@ A03 已完成真实浏览器下载与边界样例。装配包 schema v2 内嵌 `
 
 A08 的规范化四实例曲柄滑块已接入真实产品路径。服务器从内嵌声明识别 frame/crank/rod/slider，从 `motion_angle` 的声明范围派生 0/40/80/120/160/200/240/280/320° 九个输入和全部解析姿态，客户端只提交当前 source/spec 哈希、模式和明确确认，不接受矩阵。产品界面在用户点击后执行九姿态检查。真实浏览器请求 82.3 秒返回 200，九个姿态全部 PASS，协议 SHA 为 `c65ca52a…`，绑定 SHA 为 `7f5fcd42…`。Job 保持 DELIVERED，llmCallCount、Outcome、证据快照和执行锁均未变化。协议矩阵已统一到 12 位小数，解决 Next 与 Bun 浮点末位造成的 hash 漂移。连续源码运动、关节间隙、工具力、制造公差、实物功能和用户接受仍为 NOT_RUN。
 
+九姿态结果现在可以在完整装配场景中逐项查看。服务端返回九组已绑定角度、判定和四个实例的刚体矩阵，客户端拒绝缺项、重复、角度漂移或非刚体矩阵。用户点击后加载当前认证零件包，再通过一个离散姿态选择器切换 0–320° 的九个输入。真实接口本次返回 9/9 PASS，响应耗时约 107 秒。生产浏览器显示九个 PASS 选项，`0°→40°` 切换会改变四个实例位置和 canvas 像素。该交互没有定时插值，不播放连续运动，也不提升 `productMotionApproval` 或 `physicalFunctionApproval`。
+
 连续拆卸开始采用保守的区间证书。对相邻两个方向完全相同的显式姿态，计算移动零件从起点到终点的扫掠世界 AABB；只有它与所有静止障碍 AABB 的间隙大于 `1e-6 mm` 时，整个区间才计为 PASS。包络重叠会按显式中点递归细分，超过深度、区间数或时间预算仍为 NOT_RUN；只要发现实际采样碰撞仍为 FAIL。旋转区间暂时不能使用该方法，穿 AABB 孔洞也会因包络重叠而保持 NOT_RUN。该能力已贯通单路径、声明拆装、反向装配和 `prepareAssembly` 的显式选项，并进入产品证据链路。Assembly 面板只在存在拆卸操作时显示“Require continuous translation certificate”，一次检查和不可变快照共用该模式。当前检查器版本分为 `assembly-evidence/v11-sampled` 与 `assembly-evidence/v11-continuous-translation`，旧记录保留为历史。原先第二个 `AssemblyVerification` 组件会向只有 GET 的 evidence route 发 POST，现已移除，产品只保留可工作的 Run assembly geometry checks 入口。该实现已在本地 `main` 历史中。
 
 ### Agent 按需查询几何
