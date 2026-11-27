@@ -129,9 +129,10 @@ test("a declared canonical slider-crank yields the analytic protocol", () => {
   expect(result.roles).toEqual({ frame: "frame1", crank: "crank1", rod: "rod1", slider: "slider1" });
   expect(result.protocol.cases.map((item) => item.parameters)).toEqual([{ motion_angle: 0 }, { motion_angle: 90 }]);
   const ninety = sliderCrankAnalyticPose({ crankRadiusMm: 8, rodLengthMm: 28, angleDeg: 90 });
-  expect(result.protocol.cases[1].transforms.crank1).toEqual(ninety.crank);
-  expect(result.protocol.cases[1].transforms.rod1).toEqual(ninety.rod);
-  expect(result.protocol.cases[1].transforms.slider1).toEqual(ninety.slider);
+  const stable = (matrix: number[]) => matrix.map(value => Object.is(Number(value.toFixed(12)), -0) ? 0 : Number(value.toFixed(12)));
+  expect(result.protocol.cases[1].transforms.crank1).toEqual(stable(ninety.crank));
+  expect(result.protocol.cases[1].transforms.rod1).toEqual(stable(ninety.rod));
+  expect(result.protocol.cases[1].transforms.slider1).toEqual(stable(ninety.slider));
   expect(result.protocol.poseSelectors).toEqual({ frame1: "frame", crank1: "crank", rod1: "rod", slider1: "slider" });
 });
 

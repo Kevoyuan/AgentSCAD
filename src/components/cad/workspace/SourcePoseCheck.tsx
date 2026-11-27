@@ -6,6 +6,7 @@ import type { AssemblySpec } from '@/lib/assembly/assembly-spec'
 import type { SourcePoseReport } from '@/lib/assembly/source-pose-observer'
 import { SOURCE_POSE_CHECKER_VERSION } from '@/lib/assembly/source-pose-version'
 import { CollisionReplayAction } from './CollisionReplayAction'
+import { automaticSliderCrankKinematics } from '@/lib/assembly/automatic-slider-crank'
 
 type SourcePoseJobView = {
   schemaVersion: 1
@@ -29,6 +30,39 @@ type SourcePoseJobView = {
     independentParameterSemanticsVerified: false
   }
   report: SourcePoseReport
+  productMotionApproval: 'NOT_RUN'
+  physicalFunctionApproval: 'NOT_RUN'
+  limitations: string
+}
+type SliderCrankSourcePoseJobView = {
+  schemaVersion: 2
+  mode: 'slider-crank'
+  checkerVersion: typeof SOURCE_POSE_CHECKER_VERSION
+  rendererBackend: 'wasm' | 'native'
+  sourceSha256: string
+  specSha256: string
+  contractSha256: string
+  confirmedRequirementCurrent: boolean
+  bindingSha256: string
+  binding: {
+    connectionId: string
+    sourceParameter: string
+    sampleCount: 9
+    anglesDeg: number[]
+    motionRange: { min: number; max: number; unit: 'deg' }
+    roles: { frame: string; crank: string; rod: string; slider: string }
+    crankRadiusMm: number
+    rodLengthMm: number
+    userConfirmed: true
+    independentParameterSemanticsVerified: false
+  }
+  report: {
+    sourceSha256: string
+    status: string
+    protocolSha256: string
+    method: string
+    results: Array<{ id: string; status: string; reason: string }>
+  }
   productMotionApproval: 'NOT_RUN'
   physicalFunctionApproval: 'NOT_RUN'
   limitations: string
@@ -79,11 +113,140 @@ export async function fetchSourcePoseCheck(input: {
   } catch { return { error: 'Source-pose inspection failed.' } }
 }
 
+export async function fetchSliderCrankSourcePoseCheck(input: {
+  jobId: string
+  sourceSha256: string
+  specSha256: string
+}, request: Request = fetch): Promise<{ data?: SliderCrankSourcePoseJobView; error?: string }> {
+  try {
+    const response = await request('/api/jobs/' + encodeURIComponent(input.jobId) + '/assembly/source-poses', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'slider-crank',
+        sourceSha256: input.sourceSha256,
+        specSha256: input.specSha256,
+        sampleCount: 9,
+        confirmedBinding: true,
+      }),
+    })
+    if (response.status === 409) return { error: 'The job or assembly changed during the source-pose check. Refresh before retrying.' }
+    if (!response.ok) {
+      const issue = await response.json().catch(() => ({})) as { error?: string }
+      return { error: typeof issue.error === 'string' ? issue.error : 'Slider-crank source-pose inspection failed.' }
+    }
+    const data = await response.json() as SliderCrankSourcePoseJobView
+    if (data?.schemaVersion !== 2 || data.mode !== 'slider-crank' ||
+      data.checkerVersion !== SOURCE_POSE_CHECKER_VERSION ||
+      !['native', 'wasm'].includes(data.rendererBackend) ||
+      data.sourceSha256 !== input.sourceSha256 || data.specSha256 !== input.specSha256 ||
+      data.report?.sourceSha256 !== input.sourceSha256 ||
+      !/^[a-f0-9]{64}$/.test(data.report?.protocolSha256 ?? '') ||
+      !Array.isArray(data.report?.results) || data.report.results.length !== 9 ||
+      data.binding?.sampleCount !== 9 || !Array.isArray(data.binding?.anglesDeg) || data.binding.anglesDeg.length !== 9 ||
+      data.binding.userConfirmed !== true || data.binding.independentParameterSemanticsVerified !== false ||
+      data.productMotionApproval !== 'NOT_RUN' || data.physicalFunctionApproval !== 'NOT_RUN') {
+      return { error: 'Slider-crank source-pose results are not bound to this source, specification and nine-pose protocol.' }
+    }
+    return { data }
+  } catch {
+    return { error: 'Slider-crank source-pose inspection failed.' }
+  }
+}
+
+function SliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
+  jobId: string
+  sourceSha256: string
+  specSha256: string
+  spec: AssemblySpec
+}) {
+  const { t } = useI18n()
+  const kinematics = automaticSliderCrankKinematics(spec)
+  const motion = kinematics
+    ? spec.motions.find(item => item.inputConnectionId === kinematics.crankAxisConnectionId)
+    : undefined
+  const sourceParameter = motion?.sourceInput?.parameter ?? ''
+  const range = motion?.range
+  const angles = range?.unit === 'deg'
+    ? Array.from({ length: 9 }, (_, index) => range.min + (range.max - range.min) * index / 9)
+    : []
+  const [confirmed, setConfirmed] = React.useState(false)
+  const [loading, setLoading] = React.useState(false)
+  const [error, setError] = React.useState('')
+  const [saved, setSaved] = React.useState<{ key: string; data: SliderCrankSourcePoseJobView } | null>(null)
+  const key = [jobId, sourceSha256, specSha256, 'slider-crank'].join(':')
+  const displayed = saved?.key === key ? saved.data : null
+
+  const run = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!kinematics || !sourceParameter || !range || range.unit !== 'deg' || !confirmed || loading) return
+    setLoading(true)
+    setError('')
+    setSaved(null)
+    const result = await fetchSliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256 })
+    if (result.data) setSaved({ key, data: result.data })
+    else setError(result.error ?? 'Slider-crank source-pose inspection failed.')
+    setLoading(false)
+  }
+
+  if (!kinematics || !sourceParameter || !range || range.unit !== 'deg') return null
+  return <section className="mt-3 border-t border-[color:var(--shell-hairline)] pt-2 text-[var(--shell-text-label)]"
+    aria-label={t('Nine-pose slider-crank inspection')}>
+    <p className="font-medium text-[var(--shell-text-primary)]">{t('Nine-pose slider-crank inspection')}</p>
+    <p className="mt-1">{t('The server derives frame, crank, rod and slider poses from the declared four-instance assembly and analytic closed loop. No client transform is accepted.')}</p>
+    <p className="mt-1">
+      {t('Declared source parameter')}: <code>{sourceParameter}</code>
+    </p>
+    <p className="mt-1">
+      {t('Declared motion range')}: {range.min.toFixed(1)}°–{range.max.toFixed(1)}° · {t('nine discrete inputs')}: {angles.map(angle => angle.toFixed(1)).join(', ')}°
+    </p>
+    <form onSubmit={event => void run(event)} className="mt-2 flex flex-col gap-2">
+      <label className="flex items-start gap-2">
+        <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+        <span>{t('I confirm using the embedded slider-crank source parameter and nine-pose protocol. Continuous source behavior and physical function remain unverified.')}</span>
+      </label>
+      <button type="submit" disabled={loading || !confirmed}
+        className="self-start rounded border border-[color:var(--shell-hairline)] px-2 py-1">
+        {loading ? t('Rendering nine slider-crank poses…') : t('Run nine-pose slider-crank check')}
+      </button>
+    </form>
+    {error && <p role="alert" className="mt-2 text-[var(--shell-fail)]">{t(error)}</p>}
+    {displayed && <div className="mt-2">
+      <p className="font-medium">{t('Nine-pose source comparison')}: {displayed.report.status}</p>
+      <p>{t('Protocol SHA-256')}: <code className="break-all">{displayed.report.protocolSha256}</code></p>
+      <p>{t('Binding SHA-256')}: <code className="break-all">{displayed.bindingSha256}</code></p>
+      <p>{t('Checker version')}: {displayed.checkerVersion}; {t('OpenSCAD renderer')}: {displayed.rendererBackend}</p>
+      <p>{t('Crank radius')}: {displayed.binding.crankRadiusMm.toFixed(3)} mm · {t('Rod length')}: {displayed.binding.rodLengthMm.toFixed(3)} mm</p>
+      <ol className="mt-1 space-y-2">{displayed.report.results.map((result, index) => <li key={result.id}>
+        <strong>{result.id}: {result.status}</strong>
+        <p>{t('Input angle')}: {displayed.binding.anglesDeg[index]?.toFixed(3)}°</p>
+        <p>{result.reason}</p>
+      </li>)}</ol>
+      <p>{t('Approved motion')}: {displayed.productMotionApproval}; {t('Physical function')}: {displayed.physicalFunctionApproval}</p>
+      <p>{displayed.limitations}</p>
+    </div>}
+  </section>
+}
+
 /**
- * Explicit user-initiated three-pose source reference. No timers, polling,
- * export button, persisted JobOutcome or contract-verdict promotion.
+ * Explicit user-initiated source reference. Hinge mode samples one grounded
+ * revolute; a recognized four-instance slider-crank uses nine server-derived
+ * inputs. There is no timer, polling, export button or verdict promotion.
  */
 export function SourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
+  jobId: string
+  sourceSha256: string
+  specSha256: string
+  spec: AssemblySpec
+}) {
+  return automaticSliderCrankKinematics(spec)
+    ? <SliderCrankSourcePoseCheck jobId={jobId} sourceSha256={sourceSha256} specSha256={specSha256} spec={spec} />
+    : <HingeSourcePoseCheck jobId={jobId} sourceSha256={sourceSha256} specSha256={specSha256} spec={spec} />
+}
+
+function HingeSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
   jobId: string
   sourceSha256: string
   specSha256: string

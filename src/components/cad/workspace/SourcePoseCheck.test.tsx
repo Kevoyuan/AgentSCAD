@@ -5,7 +5,8 @@ import { readFile } from "node:fs/promises";
 import { I18nContext } from "@/components/i18n-provider";
 import { createTranslator } from "@/lib/i18n";
 import { validateAssemblySpec } from "@/lib/assembly/assembly-spec";
-import { fetchSourcePoseCheck, SourcePoseCheck } from "./SourcePoseCheck";
+import { extractEmbeddedAssemblySpec } from "@/lib/assembly/embedded-spec";
+import { fetchSliderCrankSourcePoseCheck, fetchSourcePoseCheck, SourcePoseCheck } from "./SourcePoseCheck";
 import { SOURCE_POSE_CHECKER_VERSION } from "@/lib/assembly/source-pose-version";
 
 const sha = "a".repeat(64);
@@ -103,4 +104,73 @@ test("stale, forged and unapproved source-pose responses cannot masquerade as cu
     ...invalid, productMotionApproval: "NOT_RUN", sourceSha256: "f".repeat(64),
   }));
   expect(falseHash.error).toContain("not bound");
+});
+
+test("a recognized slider-crank exposes only the explicit nine-pose product action", async () => {
+  const source = await readFile("benchmarks/assembly/slider_crank_declared.scad", "utf8");
+  const embedded = extractEmbeddedAssemblySpec(source);
+  if (embedded.status !== "valid") throw new Error("Slider-crank fixture invalid");
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: "en", setLocale() {}, t: createTranslator("en") }}>
+      <SourcePoseCheck jobId="slider-job" sourceSha256={sha} specSha256={specSha} spec={embedded.spec} />
+    </I18nContext.Provider>,
+  );
+  expect(html).toContain("Nine-pose slider-crank inspection");
+  expect(html).toContain("motion_angle");
+  expect(html).toContain("0.0, 40.0, 80.0, 120.0, 160.0, 200.0, 240.0, 280.0, 320.0");
+  expect(html).toContain("Run nine-pose slider-crank check");
+  expect(html).toContain("disabled=\"\"");
+  expect(html).not.toContain("Symmetric angle");
+});
+
+test("slider-crank POST sends no client transforms and requires nine bound results", async () => {
+  const response = {
+    schemaVersion: 2,
+    mode: "slider-crank",
+    checkerVersion: SOURCE_POSE_CHECKER_VERSION,
+    rendererBackend: "native",
+    sourceSha256: sha,
+    specSha256: specSha,
+    contractSha256: "c".repeat(64),
+    confirmedRequirementCurrent: false,
+    bindingSha256: "d".repeat(64),
+    binding: {
+      connectionId: "crank_axis",
+      sourceParameter: "motion_angle",
+      sampleCount: 9,
+      anglesDeg: [0, 40, 80, 120, 160, 200, 240, 280, 320],
+      motionRange: { min: 0, max: 360, unit: "deg" },
+      roles: { frame: "frame1", crank: "crank1", rod: "rod1", slider: "slider1" },
+      crankRadiusMm: 8,
+      rodLengthMm: 28,
+      userConfirmed: true,
+      independentParameterSemanticsVerified: false,
+    },
+    report: {
+      sourceSha256: sha,
+      status: "PASS",
+      protocolSha256: "e".repeat(64),
+      method: "source-pose-correspondence/v6",
+      results: Array.from({ length: 9 }, (_, index) => ({ id: `angle-${index}`, status: "PASS", reason: "measured" })),
+    },
+    productMotionApproval: "NOT_RUN",
+    physicalFunctionApproval: "NOT_RUN",
+    limitations: "Discrete sampled poses only.",
+  };
+  const result = await fetchSliderCrankSourcePoseCheck({ jobId: "slider-job", sourceSha256: sha, specSha256: specSha },
+    async (url, init) => {
+      expect(String(url)).toBe("/api/jobs/slider-job/assembly/source-poses");
+      expect(init?.method).toBe("POST");
+      const payload = JSON.parse(String(init?.body));
+      expect(payload).toEqual({
+        kind: "slider-crank", sourceSha256: sha, specSha256: specSha,
+        sampleCount: 9, confirmedBinding: true,
+      });
+      return Response.json(response);
+    });
+  expect(result.error).toBeUndefined();
+  expect(result.data?.report.results).toHaveLength(9);
+  const short = await fetchSliderCrankSourcePoseCheck({ jobId: "slider-job", sourceSha256: sha, specSha256: specSha },
+    async () => Response.json({ ...response, report: { ...response.report, results: response.report.results.slice(0, 8) } }));
+  expect(short.error).toContain("nine-pose protocol");
 });

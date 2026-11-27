@@ -5,10 +5,15 @@ import { observeSourcePoses } from "@/lib/assembly/source-pose-observer";
 import { SOURCE_POSE_CHECKER_VERSION } from "@/lib/assembly/source-pose-version";
 import { usesOpenScadWasm } from "@/lib/tools/openscad-backend";
 import { runSourcePoseWithinBudget, SourcePoseDeadlineExceeded, SourcePoseLeaseAborted } from "@/lib/assembly/source-pose-budget";
-import { bindSourcePoseJobRequest, InvalidSourcePoseJobRequest } from "@/lib/assembly/source-pose-job-request";
+import {
+  bindSliderCrankSourcePoseJobRequest,
+  bindSourcePoseJobRequest,
+  InvalidSourcePoseJobRequest,
+} from "@/lib/assembly/source-pose-job-request";
 import { AssemblyIdentityError } from "@/lib/assembly/assembly-bundle";
 import { AssemblyExportRejection, lockAssemblyExport } from "@/lib/pipeline/assembly-export-guard";
 import { JobExecutionConflict, JobExecutionStopped } from "@/lib/pipeline/job-execution";
+import { verifySourcePoses } from "@/lib/tools/source-pose-verification";
 
 export const maxDuration = 300;
 type Context = { params: Promise<{ id: string }> };
@@ -69,6 +74,63 @@ export async function POST(request: NextRequest, { params }: Context) {
     });
     const source = lease.job.scadSource;
     if (!source) throw new AssemblyExportRejection(409, "Job has no delivered CAD source.");
+    const currentSpec = lease.spec;
+    if ((raw as Record<string, unknown>).kind === "slider-crank") {
+      const { binding } = bindSliderCrankSourcePoseJobRequest({ raw, spec: currentSpec, scadSource: source });
+      const report = await runSourcePoseWithinBudget(lease.signal, async (signal) => {
+        const measured = await verifySourcePoses({
+          ...binding.protocol,
+          scadSource: source,
+          spec: currentSpec,
+          options: { signal },
+        });
+        await lease!.verifyUnchanged();
+        return measured;
+      });
+      const bindingSha256 = createHash("sha256").update(canonicalJson({
+        mode: "slider-crank",
+        sourceSha256: fields.sourceSha256,
+        specSha256: fields.specSha256,
+        contractSha256: lease.requirements.contractSha256,
+        checkerVersion: SOURCE_POSE_CHECKER_VERSION,
+        rendererBackend: usesOpenScadWasm() ? "wasm" : "native",
+        connectionId: binding.connectionId,
+        sourceParameter: binding.sourceParameter,
+        sampleCount: binding.sampleCount,
+        anglesDeg: binding.anglesDeg,
+        roles: binding.roles,
+        crankRadiusMm: binding.crankRadiusMm,
+        rodLengthMm: binding.rodLengthMm,
+        protocolSha256: report.protocolSha256,
+      })).digest("hex");
+      return NextResponse.json({
+        schemaVersion: 2,
+        mode: "slider-crank",
+        sourceSha256: fields.sourceSha256,
+        specSha256: fields.specSha256,
+        contractSha256: lease.requirements.contractSha256,
+        checkerVersion: SOURCE_POSE_CHECKER_VERSION,
+        rendererBackend: usesOpenScadWasm() ? "wasm" : "native",
+        confirmedRequirementCurrent: lease.requirements.evidenceCurrent,
+        bindingSha256,
+        binding: {
+          connectionId: binding.connectionId,
+          sourceParameter: binding.sourceParameter,
+          sampleCount: binding.sampleCount,
+          anglesDeg: binding.anglesDeg,
+          motionRange: binding.motionRange,
+          roles: binding.roles,
+          crankRadiusMm: binding.crankRadiusMm,
+          rodLengthMm: binding.rodLengthMm,
+          userConfirmed: true,
+          independentParameterSemanticsVerified: false,
+        },
+        report,
+        productMotionApproval: "NOT_RUN",
+        physicalFunctionApproval: "NOT_RUN",
+        limitations: "Nine declared source inputs compare independently rendered part surfaces with analytic slider-crank rigid poses at one discrete angle each. The protocol does not prove continuous source behavior, joint clearance, load capacity, manufacturing tolerance or physical function. The declared source-input semantics remain independently unverified.",
+      }, { headers: { "Cache-Control": "no-store" } });
+    }
     const { binding } = bindSourcePoseJobRequest({ raw, spec: lease.spec, scadSource: source });
     const report = await runSourcePoseWithinBudget(lease.signal, async (signal) => {
       const measured = await observeSourcePoses({

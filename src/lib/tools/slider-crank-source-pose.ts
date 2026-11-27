@@ -37,6 +37,12 @@ export interface SliderCrankAnalyticPose {
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const PROTOCOL_DECIMALS = 12;
+const stableNumber = (value: number) => {
+  const rounded = Number(value.toFixed(PROTOCOL_DECIMALS));
+  return Object.is(rounded, -0) ? 0 : rounded;
+};
+const stableMatrix = (matrix: number[]) => matrix.map(stableNumber);
 
 /** Closed-form in-plane slider-crank poses at one crank angle. */
 export function sliderCrankAnalyticPose(input: {
@@ -80,7 +86,8 @@ export function buildSliderCrankSourcePoseProtocol(input: SliderCrankSourcePoseI
   if (!Array.isArray(input.anglesDeg) || input.anglesDeg.length < 2 || input.anglesDeg.length > 32)
     throw new Error("A slider-crank source protocol needs 2 to 32 angles");
   if (!input.anglesDeg.every(Number.isFinite)) throw new Error("Every crank angle must be finite");
-  if (new Set(input.anglesDeg).size !== input.anglesDeg.length) throw new Error("Crank angles must be distinct");
+  const anglesDeg = input.anglesDeg.map(stableNumber);
+  if (new Set(anglesDeg).size !== anglesDeg.length) throw new Error("Crank angles must be distinct");
   const instanceIds = Object.values(input.instances);
   if (new Set(instanceIds).size !== 4) throw new Error("The four slider-crank roles need four distinct instances");
   for (const instanceId of instanceIds) {
@@ -98,16 +105,16 @@ export function buildSliderCrankSourcePoseProtocol(input: SliderCrankSourcePoseI
   }));
   if (new Set(Object.values(poseSelectors)).size !== instanceIds.length)
     throw new Error("Every slider-crank role needs a distinct pose selector");
-  const cases = input.anglesDeg.map((angleDeg) => {
+  const cases = anglesDeg.map((angleDeg) => {
     const pose = sliderCrankAnalyticPose({ crankRadiusMm: input.crankRadiusMm, rodLengthMm: input.rodLengthMm, angleDeg });
     return {
       id: `angle-${angleDeg}`,
       parameters: { [input.motionParameter]: angleDeg },
       transforms: {
         [input.instances.frame]: [...IDENTITY],
-        [input.instances.crank]: pose.crank,
-        [input.instances.rod]: pose.rod,
-        [input.instances.slider]: pose.slider,
+        [input.instances.crank]: stableMatrix(pose.crank),
+        [input.instances.rod]: stableMatrix(pose.rod),
+        [input.instances.slider]: stableMatrix(pose.slider),
       },
     };
   });
@@ -197,16 +204,17 @@ export function buildSliderCrankSourcePoseProtocolFromSpec(input: SliderCrankSpe
     || !pointNear(rod.transform, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, radius, 0, 0, 0, 1], 1e-5)
     || !pointNear(slider.transform, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, radius + rodLength, 0, 0, 0, 1], 1e-5))
     return { status: "NOT_RUN", reason: "The declared instance poses do not match the canonical zero-angle slider-crank construction." };
-  const poses = input.anglesDeg.map((angleDeg) => sliderCrankAnalyticPose({ crankRadiusMm: radius, rodLengthMm: rodLength, angleDeg }));
+  const anglesDeg = input.anglesDeg.map(stableNumber);
+  const poses = anglesDeg.map((angleDeg) => sliderCrankAnalyticPose({ crankRadiusMm: radius, rodLengthMm: rodLength, angleDeg }));
   const transformsOf = (pose: SliderCrankAnalyticPose) => ({
-    [frame.id]: [...frame.transform], [crank.id]: pose.crank,
-    [rod.id]: pose.rod, [slider.id]: pose.slider,
+    [frame.id]: stableMatrix(frame.transform), [crank.id]: stableMatrix(pose.crank),
+    [rod.id]: stableMatrix(pose.rod), [slider.id]: stableMatrix(pose.slider),
   });
   return {
     status: "READY",
     connectionId: kinematics.crankAxisConnectionId,
     roles: { frame: frame.id, crank: crank.id, rod: rod.id, slider: slider.id },
-    crankRadiusMm: radius, rodLengthMm: rodLength,
+    crankRadiusMm: stableNumber(radius), rodLengthMm: stableNumber(rodLength),
     protocol: {
       poseSelectors: { ...motion.sourceInput.poseSelectors },
       manufacturingParameters: { agentscad_pose: false, [motion.sourceInput.parameter]: 0 },
