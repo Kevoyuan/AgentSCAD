@@ -4400,6 +4400,54 @@ export. No model, acceptance or physical-function event exists. Evidence is reta
 `.gstack/browse-reports/2026-11-27-a03-edge-cases/`. The remaining A03 item is the complete
 interactive nine-plus-pose product workflow.
 
+## 2026-11-27 · A08 interactive nine-pose slider-crank workflow (English log)
+
+The production source-pose API now has a strict `slider-crank` mode. It recognizes
+the canonical four-instance frame/crank/rod/slider declaration, derives nine inputs
+across the declared `motion_angle` range (`0/40/80/120/160/200/240/280/320`) and
+all four analytic rigid poses on the server. The request accepts only current
+source/spec hashes, mode, sample count 9 and explicit confirmation. Client
+transforms, selector paths and extra fields are refused.
+
+The Assembly panel detects this family and renders an explicit nine-pose control
+instead of the single-hinge form. It shows the declared source parameter, motion
+range, computed inputs, crank radius, rod length and confirmation boundary. No
+request occurs on mount.
+
+The first direct native run passed all nine source comparisons in 80.455 s with
+observable pose change. A comparison then found that mathematically equivalent
+server and direct-Bun protocols differed in trailing floating point bits, producing
+different initial protocol hashes. Protocol construction now normalizes derived
+matrices and angles to 12 decimal places. The normalized local and Next product
+paths both hash to:
+
+`c65ca52a5d6e964671c19f95f6df52b9229532965a7e114a2510adf47064b3a0`
+
+Real browser verification used the original declared slider-crank as an isolated
+DELIVERED Job. After explicit confirmation, the UI POST returned 200 in 82.298 s.
+The complete bounded response is 78,187 bytes. All `angle-0` through `angle-8`
+results are PASS under `source-pose-correspondence/v6`, with binding SHA-256
+`7f5fcd426ce1998081cea0659f5a57cf5cb01de7b7a6da15552b1f2a3751cbd6`.
+The declared source-parameter semantics remain independently unverified.
+
+After the request, Job state remained `DELIVERED`, `llmCallCount` remained 0,
+JobOutcome count remained 0, assembly evidence snapshot count remained 0, and no
+execution lock remained. A cleared browser console contained no errors.
+
+Verified behavior:
+
+- Focused request/UI tests: **15 pass / 0 fail**.
+- Full unit suite: **1343 pass / 3 skip / 0 fail** across 1346 tests and 207 files.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`.
+
+This closes the interactive nine-plus-pose product path for the canonical
+single-cylinder fixture. It does not establish continuous source behavior,
+tool-force behavior, joint clearance, manufacturing tolerance, physical function
+or user acceptance. Evidence is retained under
+`.agentscad/experiments/a08-slider-nine-pose-2026-11-27/` and
+`.gstack/browse-reports/2026-11-27-a08-slider-nine-pose/`.
+
 Browser verification used gstack's headless Chromium, an isolated SQLite database and an
 isolated artifact directory. A browser-created session job was seeded with one exact STL
 and a stored independent-view report. The Checks panel rendered the evidence block, both
