@@ -4838,6 +4838,8 @@ only the four seeded requirement/evidence version rows.
 
 The local ignored evidence files, including assembled and collision-focused views, are
 under `.agentscad/experiments/a05-full-scene-2026-11-27/`. Browser verification covers the
-original two-generated-part desktop fixture. Motion playback, contact-depth measurement,
-purchased-part negative browser flow, narrower form factors and other browsers remain
-pending. No `bench:all` or V8 run occurred.
+original two-generated-part desktop fixture. A 390×844 browser run opened the Part slots
+and Checks sheets for a purchased-instance fixture. It displayed the explicit “full scene
+unavailable” message and exposed no full-scene button, with no page error or failed
+response. Motion playback, contact-depth measurement, additional device sizes and other
+browsers remain pending. No `bench:all` or V8 run occurred.
