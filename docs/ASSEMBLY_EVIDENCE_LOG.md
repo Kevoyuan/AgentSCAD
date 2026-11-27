@@ -4860,6 +4860,12 @@ the instance matrices in the already verified scene. It does not start a timer, 
 between samples, export artifacts or promote `productMotionApproval` or
 `physicalFunctionApproval`.
 
+After the initial implementation, the viewer was changed to create geometry, materials,
+camera and the WebGL canvas once per authenticated scene. Pose changes now update only the
+instance matrices. The report also offers Previous, Next and Play/Pause controls. Playback
+advances through discrete cases at 800 ms intervals, stops at the last case and performs no
+interpolation.
+
 Verified behavior:
 
 - The real source-pose endpoint returned HTTP 200, an 82,996-byte response and nine PASS
@@ -4870,6 +4876,9 @@ Verified behavior:
   displayed all nine selectable PASS cases.
 - Selecting `0°` then `40°` changed the canvas screenshot SHA-256 from
   `54b5cbd7…` to `0f6fa0d0…`.
+- A later playback run advanced while preserving the exact same canvas DOM node. Pause held
+  the current sample, the one-shot sequence reached `Sample 9 of 9`, and the final canvas
+  SHA-256 changed from `401ab2c6…` to `fafcc034…`.
 - The browser produced no page exception or failed bundle response. No model call or
   Outcome was recorded.
 - Full unit suite: **1367 pass / 3 skip / 0 fail**.
