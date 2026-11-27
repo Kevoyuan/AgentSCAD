@@ -230,6 +230,7 @@ export async function prepareAssembly(input: {
       boreIdentityToleranceMm: requirement.boreIdentityToleranceMm,
       boreContinuityMaxGapMm: requirement.boreContinuityMaxGapMm,
       boreContinuityRadialSamples: requirement.boreContinuityRadialSamples,
+      boreContinuousClearanceRadiusFactor: requirement.boreContinuousClearanceRadiusFactor,
     });
     const assessment = assessFit(measurement, requirement);
     const gated = applyContractGate(assessment.status, assessment.reason, gateReason);
@@ -251,6 +252,7 @@ export async function prepareAssembly(input: {
       seedOffsetMm: measurement.bore?.seedOffsetMm ?? null,
       boreIdentity: measurement.boreIdentity,
       boreContinuity: measurement.boreContinuity,
+      continuousBoreClearance: measurement.continuousBoreClearance,
       radialEnclosure: measurement.radialEnclosure ?? null,
       boreRoleCheck: measurement.bore?.roleCheck ?? null,
       shaftRoleCheck: measurement.shaft?.roleCheck ?? null,
@@ -334,9 +336,11 @@ export async function prepareAssembly(input: {
   const fittedIdentityReasons = fits.map(fit => `${fit.connectionId}: ${fit.boreIdentity.reason}`);
   const fittedContinuityStatuses = fits.map(fit => fit.boreContinuity.status);
   const fittedContinuityReasons = fits.map(fit => `${fit.connectionId}: ${fit.boreContinuity.reason}`);
+  const fittedContinuousClearanceStatuses = fits.map(fit => fit.continuousBoreClearance.status);
+  const fittedContinuousClearanceReasons = fits.map(fit => `${fit.connectionId}: ${fit.continuousBoreClearance.reason}`);
   const assemblyEvidence = combine(
-    [reconstructionEvidence.status,...fits.map((fit) => fit.status as EvidenceStatus),...fittedIdentityStatuses,...fittedContinuityStatuses,...(spec.connections.length?[jointFrameEvidence.status]:[]), ...(uncheckedConnections.length?["NOT_RUN" as const]:[]),...(spec.translationProbes?.length?[translationProbes.status]:[])],
-    [`reconstruction: ${reconstructionEvidence.reason}`,...fits.map((fit) => `${fit.connectionId}: ${fit.reason}`),...fittedIdentityReasons,...fittedContinuityReasons,...(spec.connections.length?[`joint frames: ${jointFrameEvidence.reason}`]:[]),...(uncheckedConnections.length?[`Connection features were not measured: ${uncheckedConnections.map(connection=>connection.id).join(", ")}.`]:[]),...(spec.translationProbes?.length?[`translation probes: ${translationProbes.reason}`]:[])],
+    [reconstructionEvidence.status,...fits.map((fit) => fit.status as EvidenceStatus),...fittedIdentityStatuses,...fittedContinuityStatuses,...fittedContinuousClearanceStatuses,...(spec.connections.length?[jointFrameEvidence.status]:[]), ...(uncheckedConnections.length?["NOT_RUN" as const]:[]),...(spec.translationProbes?.length?[translationProbes.status]:[])],
+    [`reconstruction: ${reconstructionEvidence.reason}`,...fits.map((fit) => `${fit.connectionId}: ${fit.reason}`),...fittedIdentityReasons,...fittedContinuityReasons,...fittedContinuousClearanceReasons,...(spec.connections.length?[`joint frames: ${jointFrameEvidence.reason}`]:[]),...(uncheckedConnections.length?[`Connection features were not measured: ${uncheckedConnections.map(connection=>connection.id).join(", ")}.`]:[]),...(spec.translationProbes?.length?[`translation probes: ${translationProbes.reason}`]:[])],
     "Declared poses and connections were not checked against geometry.",
   );
   const mechanismDimensions = measureSliderCrankDimensions({ spec, meshes });

@@ -93,6 +93,7 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
       axisAngleDeg: fit.axisAngleDeg,
       boreIdentity: fit.boreIdentity,
       boreContinuity: fit.boreContinuity,
+      continuousBoreClearance: fit.continuousBoreClearance,
       boreRoleCheck: fit.boreRoleCheck,
       shaftRoleCheck: fit.shaftRoleCheck,
       unknowns: fit.unknowns,

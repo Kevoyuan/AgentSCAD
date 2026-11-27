@@ -1,7 +1,7 @@
 ---
 name: scad-coding
 description: Plan geometry from a persisted request-evidence contract and write valid editable OpenSCAD.
-version: 4
+version: 5
 when_to_use: A CAD request and request-evidence contract are ready for complete OpenSCAD generation.
 when_not_to_use: Intake is ambiguous, or the task is to repair an existing artifact.
 required_inputs: [user_request, request_evidence, editable_parameters]
@@ -42,6 +42,8 @@ When the user has supplied a trustworthy local bore target and lateral tolerance
 When an axial continuity sampling resolution is explicitly justified, add `boreContinuityMaxGapMm` with a finite value greater than 0 and at most 5. It requires `boreInstanceId`. The verifier samples centre-line midpoints within each interval between declared stations and reports sampled `PASS` only when every probe is outside solid material. A probe inside material reports `FAIL` and its coordinate. Ambiguous classification or omitted gap remains `NOT_RUN`. Do not describe this as continuous full-diameter clearance between probes.
 
 When an angular sampling resolution is also justified, add `boreContinuityRadialSamples` as an integer from 0 through 64. It requires both `boreInstanceId` and `boreContinuityMaxGapMm`. At each axial midpoint the verifier checks the centre plus two rings at 50% and 90% of the measured inscribed bore radius, using that many angles per ring. All probes share the 4096-point budget. This can catch an off-centre bridge missed by the axis, but remains discrete polar sampling and never proves continuous full-diameter clearance.
+
+When a continuous inner-channel certificate is required, add `boreContinuousClearanceRadiusFactor` between 0.1 and 0.98. It requires `boreInstanceId`. Between selected stations, the verifier clips every actual STL triangle to the finite axial interval and tests its projection against a guarded disk at that fraction of the measured inscribed bore radius. No triangle may enter the guarded cylinder, each interval midpoint must classify as void, and the part must pass exact edge-connectivity. This proves only the inner cylindrical channel within the measured stations and declared radius factor. The outer annulus, self-intersections, manufacture, roundness and physical fit remain separate.
 
 When a specific cylindrical mating region is known, a connection may propose `fitStationsMm` with 2–16 strictly increasing finite sample offsets in millimetres along `frameA`, measured from `frameA.origin`. These are neither world Z coordinates nor frameB offsets. Use the actual mating region, including every explicitly required section; never pick favourable sections to conceal a defective interface. Caller-specified measurement stations take precedence. The report records the selected stations and their source. Only those planes are measured, with no full bearing-length, continuous tolerance or physical claim. Without this field the legacy whole-part-overlap sampling remains. Preserve existing station declarations and their frameA during geometry repair.
 

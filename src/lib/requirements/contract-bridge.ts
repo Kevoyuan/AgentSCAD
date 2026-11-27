@@ -56,6 +56,9 @@ export function toFitRequirements(
     ...(connection.boreContinuityRadialSamples !== undefined
       ? { boreContinuityRadialSamples: connection.boreContinuityRadialSamples }
       : {}),
+    ...(connection.boreContinuousClearanceRadiusFactor !== undefined
+      ? { boreContinuousClearanceRadiusFactor: connection.boreContinuousClearanceRadiusFactor }
+      : {}),
   }];
 }
 

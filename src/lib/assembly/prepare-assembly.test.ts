@@ -230,6 +230,7 @@ describe("assembly fit evidence", () => {
         diametralClearanceMm: { min: 0.35, max: 0.45 },
         boreIdentityToleranceMm: 0.25,
         boreContinuityMaxGapMm: 0.5,
+        boreContinuousClearanceRadiusFactor: 0.9,
       }],
     });
     expect(result.manifest.evidence.assembly.status).toBe("NOT_RUN");
@@ -238,6 +239,7 @@ describe("assembly fit evidence", () => {
     expect(result.manifest.fits[0].status).toBe("PASS");
     expect(result.fits[0].boreIdentity.status).toBe("BOUND");
     expect(result.fits[0].boreContinuity.status).toBe("PASS");
+    expect(result.fits[0].continuousBoreClearance.status).toBe("PASS");
     expect(result.manifest.fitBinding.featureIdentityStatus).toBe("BOUND");
     // Measurement does not upgrade the layers that were not measured.
     expect(result.manifest.evidence.motion.status).toBe("NOT_RUN");
@@ -299,12 +301,14 @@ describe("assembly fit evidence", () => {
         boreIdentityToleranceMm: 0.25,
         boreContinuityMaxGapMm: 0.5,
         boreContinuityRadialSamples: 16,
+        boreContinuousClearanceRadiusFactor: 0.9,
         stationsMm: [1, 6],
       }],
     });
     expect(result.fits[0].measuredStatus).toBe("PASS");
     expect(result.fits[0].boreIdentity.status).toBe("BOUND");
     expect(result.fits[0].boreContinuity.status).toBe("FAIL");
+    expect(result.fits[0].continuousBoreClearance.status).toBe("FAIL");
     expect(result.fits[0].boreContinuity.interruptedRingRadiusMm).toBeGreaterThan(0);
     expect(result.manifest.evidence.assembly.status).toBe("FAIL");
     expect(result.manifest.evidence.assembly.reason).toContain("enters solid material");

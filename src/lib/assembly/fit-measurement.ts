@@ -12,6 +12,7 @@ import { extentAlongAxis, normalize, planeBasis, readBinaryStl, type Vec3 } from
 import { observeSectionFeatureRole, type SectionRoleEvidence } from "../geometry/section-feature-role";
 import { measureCircularSections } from "../geometry/circular-section";
 import { buildBvh, classifyClosedSolidPoint, placeBvh } from "../geometry/mesh-collision";
+import { checkPartConnectivity } from "./part-connectivity";
 
 export interface FitSide {
   instanceId: string;
@@ -69,6 +70,26 @@ export interface BoreContinuityEvidence {
   coverage: string;
 }
 
+export interface ContinuousBoreClearanceEvidence {
+  method: "triangle-cylinder-channel-certificate/v1";
+  status: "PASS" | "FAIL" | "NOT_RUN";
+  reason: string;
+  radiusFactor: number | null;
+  measuredInscribedRadiusMm: number | null;
+  guardRadiusMm: number | null;
+  numericalGuardMm: number | null;
+  intervalsRequested: number;
+  intervalsCertified: number;
+  triangleSlicesTested: number;
+  triangleSliceBudget: number;
+  intersection: null | {
+    fromStationMm: number;
+    toStationMm: number;
+    triangleIndex: number;
+  };
+  coverage: string;
+}
+
 export interface RevoluteFitMeasurement {
   status: "MEASURED" | "ERROR" | "NOT_RUN";
   reason: string;
@@ -83,6 +104,8 @@ export interface RevoluteFitMeasurement {
   boreIdentity: BoreIdentityEvidence;
   /** Sampled solid/void state along the declared axis between measured stations. */
   boreContinuity: BoreContinuityEvidence;
+  /** Conservative triangle-vs-cylinder certificate for a fraction of the bore radius. */
+  continuousBoreClearance: ContinuousBoreClearanceEvidence;
   /** Alignment of the two measured axes in the assembly frame. */
   axis: { offsetMm: number; angleDeg: number } | null;
   stationsMm: number[];
@@ -102,6 +125,8 @@ export interface FitRequirement {
   boreContinuityMaxGapMm?: number;
   /** Angular samples on interior bore rings; zero means centre-line only. */
   boreContinuityRadialSamples?: number;
+  /** Fraction of the measured inscribed radius to certify as continuously empty. */
+  boreContinuousClearanceRadiusFactor?: number;
   /** Optional alignment limits. Omitted limits are not asserted, not assumed satisfied. */
   maxAxisOffsetMm?: number;
   maxAxisAngleDeg?: number;
@@ -116,6 +141,7 @@ export interface FitAssessment {
 const MAX_MESH_BYTES = 64 * 1024 * 1024;
 const IDENTITY_CENTER_CLUSTER_MM = 1e-3;
 const MAX_CONTINUITY_PROBES = 4096;
+const MAX_TRIANGLE_CYLINDER_SLICES = 2_000_000;
 
 function applyPoint(matrix: number[], point: Vec3): Vec3 {
   return [
@@ -354,6 +380,183 @@ function sampleBoreContinuity(input: {
   }
 }
 
+type AxisPoint = { s: number; u: number; v: number };
+
+function clipAxisPolygon(points: AxisPoint[], bound: number, keepGreater: boolean): AxisPoint[] {
+  if (!points.length) return [];
+  const inside = (point: AxisPoint) => keepGreater ? point.s >= bound - 1e-9 : point.s <= bound + 1e-9;
+  const output: AxisPoint[] = [];
+  for (let index = 0; index < points.length; index++) {
+    const current = points[index];
+    const next = points[(index + 1) % points.length];
+    const currentInside = inside(current);
+    const nextInside = inside(next);
+    if (currentInside) output.push(current);
+    if (currentInside === nextInside) continue;
+    const denominator = next.s - current.s;
+    if (Math.abs(denominator) <= 1e-12) continue;
+    const fraction = (bound - current.s) / denominator;
+    output.push({
+      s: bound,
+      u: current.u + (next.u - current.u) * fraction,
+      v: current.v + (next.v - current.v) * fraction,
+    });
+  }
+  return output;
+}
+
+function convexPolygonIntersectsDisk(points: AxisPoint[], radiusMm: number): boolean {
+  if (points.length < 3) return false;
+  const radiusSquared = radiusMm * radiusMm;
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (const point of points) {
+    minU = Math.min(minU, point.u); maxU = Math.max(maxU, point.u);
+    minV = Math.min(minV, point.v); maxV = Math.max(maxV, point.v);
+    if (point.u * point.u + point.v * point.v <= radiusSquared) return true;
+  }
+  if (minU > radiusMm || maxU < -radiusMm || minV > radiusMm || maxV < -radiusMm) return false;
+
+  let positive = false, negative = false;
+  for (let index = 0; index < points.length; index++) {
+    const a = points[index], b = points[(index + 1) % points.length];
+    const edgeU = b.u - a.u, edgeV = b.v - a.v;
+    const side = edgeU * (-a.v) - edgeV * (-a.u);
+    if (side > 1e-10) positive = true;
+    if (side < -1e-10) negative = true;
+    if (positive && negative) break;
+  }
+  if (!(positive && negative)) return true;
+
+  for (let index = 0; index < points.length; index++) {
+    const a = points[index], b = points[(index + 1) % points.length];
+    const edgeU = b.u - a.u, edgeV = b.v - a.v;
+    const lengthSquared = edgeU * edgeU + edgeV * edgeV;
+    const fraction = lengthSquared > 0
+      ? Math.max(0, Math.min(1, -(a.u * edgeU + a.v * edgeV) / lengthSquared))
+      : 0;
+    const closestU = a.u + edgeU * fraction;
+    const closestV = a.v + edgeV * fraction;
+    if (closestU * closestU + closestV * closestV <= radiusSquared) return true;
+  }
+  return false;
+}
+
+function certifyContinuousBoreClearance(input: {
+  stl: Buffer;
+  axis: { origin: Vec3; direction: Vec3 };
+  stationsMm: number[];
+  inscribedRadiusMm: number;
+  radiusFactor: number;
+}): ContinuousBoreClearanceEvidence {
+  const guardMm = Math.max(1e-5, input.inscribedRadiusMm * input.radiusFactor * 1e-4);
+  const guardRadiusMm = input.inscribedRadiusMm * input.radiusFactor - guardMm;
+  const base: ContinuousBoreClearanceEvidence = {
+    method: "triangle-cylinder-channel-certificate/v1",
+    status: "NOT_RUN",
+    reason: "",
+    radiusFactor: input.radiusFactor,
+    measuredInscribedRadiusMm: input.inscribedRadiusMm,
+    guardRadiusMm: guardRadiusMm > 0 ? guardRadiusMm : null,
+    numericalGuardMm: guardMm,
+    intervalsRequested: Math.max(0, input.stationsMm.length - 1),
+    intervalsCertified: 0,
+    triangleSlicesTested: 0,
+    triangleSliceBudget: MAX_TRIANGLE_CYLINDER_SLICES,
+    intersection: null,
+    coverage: "Every actual STL triangle is clipped to each finite axial interval and tested against the projected circular disk at a guarded fraction of the measured inscribed bore radius. A PASS proves only this triangulated cylindrical channel at the declared radius; the outer numerical annulus, source semantics, manufacture and physical fit remain outside scope.",
+  };
+  if (!Number.isFinite(input.radiusFactor) || input.radiusFactor < 0.1 || input.radiusFactor > 0.98) {
+    return { ...base, reason: "The continuous bore radius factor must be between 0.1 and 0.98." };
+  }
+  if (!Number.isFinite(input.inscribedRadiusMm) || input.inscribedRadiusMm <= 0 || guardRadiusMm <= 0) {
+    return { ...base, reason: "A positive measured inscribed bore radius is required after the numerical guard." };
+  }
+  if (input.stationsMm.length < 2 || input.stationsMm.some((value, index) =>
+    !Number.isFinite(value) || (index > 0 && value <= input.stationsMm[index - 1]))) {
+    return { ...base, reason: "At least two finite, strictly increasing measurement stations are required." };
+  }
+  try {
+    const mesh = readBinaryStl(input.stl);
+    const direction = normalize(input.axis.direction);
+    const { u, v } = planeBasis(direction);
+    const solid = placeBvh(buildBvh(mesh));
+    const toAxisPoint = (x: number, y: number, z: number): AxisPoint => {
+      const dx = x - input.axis.origin[0];
+      const dy = y - input.axis.origin[1];
+      const dz = z - input.axis.origin[2];
+      return {
+        s: dx * direction[0] + dy * direction[1] + dz * direction[2],
+        u: dx * u[0] + dy * u[1] + dz * u[2],
+        v: dx * v[0] + dy * v[1] + dz * v[2],
+      };
+    };
+
+    for (let interval = 0; interval < input.stationsMm.length - 1; interval++) {
+      const fromStationMm = input.stationsMm[interval];
+      const toStationMm = input.stationsMm[interval + 1];
+      for (let triangleIndex = 0; triangleIndex < mesh.triangleCount; triangleIndex++) {
+        const offset = triangleIndex * 9;
+        const triangle = [0, 1, 2].map(vertex => toAxisPoint(
+          mesh.coordinates[offset + vertex * 3],
+          mesh.coordinates[offset + vertex * 3 + 1],
+          mesh.coordinates[offset + vertex * 3 + 2],
+        ));
+        const minS = Math.min(...triangle.map(point => point.s));
+        const maxS = Math.max(...triangle.map(point => point.s));
+        if (maxS < fromStationMm - 1e-9 || minS > toStationMm + 1e-9) continue;
+        base.triangleSlicesTested++;
+        if (base.triangleSlicesTested > MAX_TRIANGLE_CYLINDER_SLICES) {
+          return {
+            ...base,
+            reason: `Continuous bore clearance exceeded the ${MAX_TRIANGLE_CYLINDER_SLICES}-triangle-slice budget.`,
+          };
+        }
+        let clipped = clipAxisPolygon(triangle, fromStationMm, true);
+        clipped = clipAxisPolygon(clipped, toStationMm, false);
+        if (!convexPolygonIntersectsDisk(clipped, guardRadiusMm)) continue;
+        return {
+          ...base,
+          status: "FAIL",
+          intersection: { fromStationMm, toStationMm, triangleIndex },
+          reason: `Triangle ${triangleIndex} enters the guarded ${guardRadiusMm.toFixed(6)} mm cylindrical channel between ${fromStationMm.toFixed(3)} and ${toStationMm.toFixed(3)} mm.`,
+        };
+      }
+
+      const midpoint = (fromStationMm + toStationMm) / 2;
+      const midpointWorld: Vec3 = [
+        input.axis.origin[0] + direction[0] * midpoint,
+        input.axis.origin[1] + direction[1] * midpoint,
+        input.axis.origin[2] + direction[2] * midpoint,
+      ];
+      const state = classifyClosedSolidPoint(midpointWorld, solid);
+      if (state !== "OUTSIDE") {
+        return {
+          ...base,
+          ...(state === "INSIDE" ? { status: "FAIL" as const } : {}),
+          intersection: { fromStationMm, toStationMm, triangleIndex: -1 },
+          reason: `The interval midpoint at ${midpoint.toFixed(3)} mm is ${state}, so the channel cannot be certified as void.`,
+        };
+      }
+      base.intervalsCertified++;
+    }
+
+    const connectivity = checkPartConnectivity(input.stl);
+    if (connectivity.status !== "PASS") {
+      return {
+        ...base,
+        reason: `No triangle enters the guarded channel, but closed-solid topology is not certified: ${connectivity.reason}`,
+      };
+    }
+    return {
+      ...base,
+      status: "PASS",
+      reason: `Every triangle is outside the guarded ${guardRadiusMm.toFixed(6)} mm cylindrical channel across ${base.intervalsCertified} interval(s), and the part has one closed edge-connected surface.`,
+    };
+  } catch (error) {
+    return { ...base, reason: error instanceof Error ? error.message : "Continuous bore clearance could not be evaluated." };
+  }
+}
+
 /**
  * `boreInstanceId` must be supplied: the mesh alone cannot tell a bore from a
  * shaft, and inferring the role from the larger diameter would make every
@@ -368,6 +571,7 @@ export function measureRevoluteFit(input: {
   boreIdentityToleranceMm?: number;
   boreContinuityMaxGapMm?: number;
   boreContinuityRadialSamples?: number;
+  boreContinuousClearanceRadiusFactor?: number;
   stationsMm?: number[];
   rays?: number;
   maxRadiusMm?: number;
@@ -386,6 +590,8 @@ export function measureRevoluteFit(input: {
   const declaredContinuityRadialSamples = input.boreContinuityRadialSamples
     ?? (parsed.success ? parsed.data.connections.find(item => item.id === input.connectionId)?.boreContinuityRadialSamples : undefined)
     ?? 0;
+  const declaredContinuousClearanceRadiusFactor = input.boreContinuousClearanceRadiusFactor
+    ?? (parsed.success ? parsed.data.connections.find(item => item.id === input.connectionId)?.boreContinuousClearanceRadiusFactor : undefined);
   const identityBase: BoreIdentityEvidence = {
     method: "declared-axis-circular-void-binding/v1",
     status: "NOT_RUN",
@@ -416,6 +622,21 @@ export function measureRevoluteFit(input: {
     interruptedRingRadiusMm: null,
     coverage: "Not measured. Finite endpoint sections alone do not establish a through-hole.",
   };
+  const continuousClearanceBase: ContinuousBoreClearanceEvidence = {
+    method: "triangle-cylinder-channel-certificate/v1",
+    status: "NOT_RUN",
+    reason: "No explicit continuous-radius certificate was requested.",
+    radiusFactor: declaredContinuousClearanceRadiusFactor ?? null,
+    measuredInscribedRadiusMm: null,
+    guardRadiusMm: null,
+    numericalGuardMm: null,
+    intervalsRequested: 0,
+    intervalsCertified: 0,
+    triangleSlicesTested: 0,
+    triangleSliceBudget: MAX_TRIANGLE_CYLINDER_SLICES,
+    intersection: null,
+    coverage: "Not measured. Section points and axial probes alone do not certify a continuous cylindrical channel.",
+  };
   const base: RevoluteFitMeasurement = {
     status: "NOT_RUN",
     reason: "",
@@ -426,6 +647,7 @@ export function measureRevoluteFit(input: {
     axis: null,
     boreIdentity: identityBase,
     boreContinuity: continuityBase,
+    continuousBoreClearance: continuousClearanceBase,
     stationsMm: [],
     stationSource: "not-selected",
     unknowns,
@@ -559,6 +781,15 @@ export function measureRevoluteFit(input: {
         boreRadiusMm: bore.measurement.diameterMm!.min / 2,
         radialSamples: declaredContinuityRadialSamples,
       });
+  const continuousBoreClearance = declaredContinuousClearanceRadiusFactor === undefined
+    ? base.continuousBoreClearance
+    : certifyContinuousBoreClearance({
+        stl: boreMesh,
+        axis: boreFrame,
+        stationsMm: boreStations,
+        inscribedRadiusMm: bore.measurement.diameterMm!.min / 2,
+        radiusFactor: declaredContinuousClearanceRadiusFactor,
+      });
 
   const boreDiameter = bore.measurement.diameterMm!;
   const shaftDiameter = shaft.measurement.diameterMm!;
@@ -592,6 +823,7 @@ export function measureRevoluteFit(input: {
     clearanceMm,
     boreIdentity,
     boreContinuity,
+    continuousBoreClearance,
     radialEnclosure: {
       method: "sampled-mesh-radial-enclosure/v1",
       status: "NOT_RUN",

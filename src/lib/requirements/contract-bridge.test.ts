@@ -86,13 +86,15 @@ describe("contract to fit requirement", () => {
       id: "joint", type: "revolute", a: "bore-instance", b: "shaft-instance",
       frameA: axis, frameB: axis, range: null, pitchMm: null, ratio: null,
       boreInstanceId: "bore-instance", boreIdentityToleranceMm: 0.25,
-      boreContinuityMaxGapMm: 0.5, boreContinuityRadialSamples: 16, allowedContact: [],
+      boreContinuityMaxGapMm: 0.5, boreContinuityRadialSamples: 16,
+      boreContinuousClearanceRadiusFactor: 0.9, allowedContact: [],
     }]);
     expect(toFitRequirements(contract, declared)[0]).toMatchObject({
       boreInstanceId: "bore-instance",
       boreIdentityToleranceMm: 0.25,
       boreContinuityMaxGapMm: 0.5,
       boreContinuityRadialSamples: 16,
+      boreContinuousClearanceRadiusFactor: 0.9,
     });
   });
 });

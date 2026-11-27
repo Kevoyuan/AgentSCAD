@@ -265,8 +265,8 @@ certificate** mode. Both the one-shot evidence GET and the immutable snapshot PO
 `evidenceMode=continuous-translation`; omission keeps the sampled-only behavior. Reports
 record the selected mode on every operation with certified/tested interval counts, bounded
 unresolved intervals and minimum certified clearance. Snapshot checker versions are
-`assembly-evidence/v9-sampled` and `assembly-evidence/v9-continuous-translation`, so every
-pre-v9 record remains inspectable but historical.
+`assembly-evidence/v10-sampled` and `assembly-evidence/v10-continuous-translation`, so every
+pre-v10 record remains inspectable but historical.
 
 The duplicate legacy verification widget was removed. It posted to a route that no longer
 existed and could show a second, nonfunctional **Check assembly** action. The existing
@@ -329,7 +329,7 @@ A separate Three.js/Z-up viewer places the two exact STL geometries with `THREE.
 
 For each first sampled collision or undecidable BVH query, `rigid-pose-path` now captures the exact validated 4×4 row-major transforms of the **moving** and **obstacle** meshes used in that query, along with their actual rendered STL SHA-256 hashes. These values travel through the bounded A01 inspection and append-only A02 snapshots in `blockedAt.replayFrame` / `undecidedAt.replayFrame`. The UI provides expandable, selectable matrices. Regression tests re-run the independent triangle collision checker from the recorded matrices, including translated obstacles and an UNKNOWN mesh. Exact matrix output is evidence for a *single sampled pose*, not an exact contact point or sweep.
 
-**Viewport gap:** `ThreeDViewer` currently visualizes the single job STL; it is not a per-instance assembly renderer. Therefore A05.2 does NOT claim collision focus or drop a marker into unrelated geometry. A full assembly-scene renderer must load verified ZIP parts with instance placements and verify source/spec hashes before adding a 3D focus/highlight action. Existing readout is intentionally read-only. The mode-specific v9 evidence versions make earlier snapshot reports historical.
+**Viewport gap:** `ThreeDViewer` currently visualizes the single job STL; it is not a per-instance assembly renderer. Therefore A05.2 does NOT claim collision focus or drop a marker into unrelated geometry. A full assembly-scene renderer must load verified ZIP parts with instance placements and verify source/spec hashes before adding a 3D focus/highlight action. Existing readout is intentionally read-only. The mode-specific v10 evidence versions make earlier snapshot reports historical.
 
 ## A05.1 — collision pair evidence and undecided positions
 
@@ -389,17 +389,34 @@ samples and axial volume between stations remain unsampled. This is discrete pol
 sampling, not continuous full-diameter clearance, calibrated metrology, roundness,
 physical fit or user acceptance.
 
+## A04.7 — continuous cylindrical inner-channel certificate
+
+`boreContinuousClearanceRadiusFactor` accepts a value from 0.1 through 0.98 and requires
+`boreInstanceId`. For each adjacent measured station interval, every actual STL triangle
+whose axial extent overlaps the interval is transformed into axis/tangent coordinates,
+clipped by the two station planes, projected to 2D and tested against the guarded circular
+disk. Any intersection fails with a triangle index and interval. Every interval midpoint
+must classify as void. A final `PASS` also requires exact edge-connectivity as one closed
+surface. The cumulative triangle-slice budget is 2,000,000.
+
+The guarded radius is the measured inscribed radius times the requested factor minus
+`max(1e-5 mm, factorRadius * 1e-4)`. This proves a continuous inner cylindrical channel for
+that guarded radius and finite station span in the stored triangulation. The numerical
+annulus outside the factor, axial regions outside the first/last station, self-intersections
+elsewhere, source semantics, roundness, calibrated tolerance, manufacture, physical fit and
+user acceptance remain outside scope.
+
 ## A04.3 — sampled radial enclosure guard against false nominal clearance PASS
 
 A nominal diametral interval may match the frozen requirement even if the shaft is too far off-axis to fit the bore. The deterministic `fit-measurement` module now transforms **measured** local section centres on both generated meshes into assembly coordinates. For each matching sampled axial station it measures their lateral offset and computes a conservative local radial margin: bore inscribed radius − shaft circumscribed radius − lateral offset. The report includes `radialEnclosure.stations[]` with station position, offset, and margin, plus the worst observed margin and a 0.001 mm *numerical safety reserve*. This reserve is a software guard, **not** a calibrated error bar or a claim about print shrinkage or physical tolerances.
 
-If the worst observed margin cannot exceed the reserve, `assessFit` returns NOT_RUN, not PASS. An off-axis condition is not itself an observed triangle collision, so FAIL is not invented. Independently asserted offset/angle limits and out-of-band diameter requirements continue to yield FAIL. With fewer than two stations, the radial enclosure is NOT_RUN. This A04-era change introduced checker v4; current snapshots use the mode-specific v9 versions. This work reduces false positives but does not establish intended bore/shaft identity, independent centre uncertainty, continuous clearance, or an all-geometry contact guarantee; parent A04 is still open.
+If the worst observed margin cannot exceed the reserve, `assessFit` returns NOT_RUN, not PASS. An off-axis condition is not itself an observed triangle collision, so FAIL is not invented. Independently asserted offset/angle limits and out-of-band diameter requirements continue to yield FAIL. With fewer than two stations, the radial enclosure is NOT_RUN. This A04-era change introduced checker v4; current snapshots use the mode-specific v10 versions. This work reduces false positives but does not establish intended bore/shaft identity, independent centre uncertainty, continuous clearance, or an all-geometry contact guarantee; parent A04 is still open.
 
 ## A04.2 — observed section topology of actual candidate features
 
 The deterministic `observeSectionFeatureRole` tool observes the STL at 2–16 specified axial stations. It requires cut contours made of closed degree-two edge loops and samples 29 non-tangent rays from the candidate centre per station. Odd nonzero ray crossing parity suggests local solid, even nonzero parity suggests local void. A real hinge's outer arm can add pairs of crossings along some rays without changing void classification. A solid insert inside a tube changes the centre to solid. Open cuts, vertex/grazing rays, offset seeds and inconsistent parity/stations return `NOT_RUN`. The result appears on each fit as `boreRoleCheck` and `shaftRoleCheck` in the manifest and bounded A01/A02 evidence report, with a warning in the UI if the declared bore/shaft label contradicts the geometry.
 
-The check alone cannot establish that the local void is the user's *intended* bore, that a hole is free of material between sparse sampling planes or that the full mesh is watertight/manifold. A04.5/A04.6 add bounded axial and polar sampling, not continuous full-diameter proof. The role check does not calibrate feature-centre or ray-sampling uncertainty. No automatic fit is promoted to PASS; even explicitly supplied fit checks cannot return PASS if observed topology contradicts the role or is undecidable, although the raw candidate diameter comparison remains inspectable. This A04-era change introduced checker v2; current snapshots use the mode-specific v9 versions. The A04 parent task still requires calibration and broader hidden/decoy validation.
+The check alone cannot establish that the local void is the user's *intended* bore, that a hole is free of material between sparse sampling planes or that the full mesh is watertight/manifold. A04.5/A04.6 add bounded axial and polar sampling, and A04.7 adds a triangle-vs-cylinder inner-channel certificate. The role check does not calibrate feature-centre or ray-sampling uncertainty. No automatic fit is promoted to PASS; even explicitly supplied fit checks cannot return PASS if observed topology contradicts the role or is undecidable, although the raw candidate diameter comparison remains inspectable. This A04-era change introduced checker v2; current snapshots use the mode-specific v10 versions. The A04 parent task still requires calibration and broader hidden/decoy validation.
 
 ## A04.1 — candidate bore/shaft fit from the frozen requirement contract
 

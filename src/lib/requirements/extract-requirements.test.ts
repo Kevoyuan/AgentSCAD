@@ -217,6 +217,7 @@ describe("requirement extraction for a crank-slider", () => {
     expect(contract.assumptions.join(" ")).toContain("boreIdentityToleranceMm");
     expect(contract.assumptions.join(" ")).toContain("boreContinuityMaxGapMm");
     expect(contract.assumptions.join(" ")).toContain("boreContinuityRadialSamples");
+    expect(contract.assumptions.join(" ")).toContain("boreContinuousClearanceRadiusFactor");
   });
 
   test("missing dimensions stay an explicit unknown", () => {

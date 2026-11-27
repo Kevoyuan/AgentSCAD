@@ -91,6 +91,11 @@ const connection = z.object({
    * Zero or omission keeps centre-line-only sampling.
    */
   boreContinuityRadialSamples: z.number().int().min(0).max(64).optional(),
+  /**
+   * Fraction of the measured inscribed radius to certify as a continuously
+   * empty cylindrical channel between measured stations.
+   */
+  boreContinuousClearanceRadiusFactor: finite.min(0.1).max(0.98).optional(),
   /** Signed millimetre offsets along frameA's axis, not world Z or frameB.
    * Proposed measurement scope, never proof of the whole mating surface. */
   fitStationsMm: z.array(finite).min(2).max(16)
@@ -219,6 +224,9 @@ export const AssemblySpecSchema = z.object({
     if (c.boreContinuityRadialSamples !== undefined &&
         (c.boreInstanceId === undefined || c.boreContinuityMaxGapMm === undefined)) {
       issue(["connections", i, "boreContinuityRadialSamples"], "Bore radial continuity samples require boreInstanceId and boreContinuityMaxGapMm");
+    }
+    if (c.boreContinuousClearanceRadiusFactor !== undefined && c.boreInstanceId === undefined) {
+      issue(["connections", i, "boreContinuousClearanceRadiusFactor"], "A continuous bore clearance certificate requires boreInstanceId");
     }
   });
   spec.motions.forEach((m, i) => {

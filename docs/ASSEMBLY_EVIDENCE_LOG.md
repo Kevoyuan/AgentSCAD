@@ -4667,3 +4667,44 @@ No paid model call, browser acceptance, deployment, full native OpenSCAD suite, 
 or V8 run occurred. This does not prove continuous full-diameter clearance, directions
 between probes, ring coverage beyond 90% of the measured inscribed radius, calibrated
 uncertainty, non-circular feature identity, roundness, physical fit or user acceptance.
+
+## 2026-11-27 · A04.7 continuous cylindrical inner-channel certificate (English log)
+
+`boreContinuousClearanceRadiusFactor` now provides an opt-in continuous inner-channel
+certificate from 0.1 through 0.98 of the measured inscribed bore radius. Every adjacent
+station interval is evaluated independently. Each actual STL triangle is transformed into
+axis/tangent coordinates, clipped to the finite slab, and tested against the guarded disk.
+The certificate subtracts `max(1e-5 mm, targetRadius * 1e-4)` as a numerical guard.
+
+A triangle entering the guarded cylinder returns `FAIL` with its triangle index and station
+interval. An inside-material midpoint also fails. If every triangle remains outside, the
+midpoint is void, and the part passes exact edge-connectivity as one closed surface, the
+interval is certified. Triangle-slice work is capped at 2,000,000 and exhaustion remains
+`NOT_RUN`.
+
+The report preserves factor, measured inscribed radius, guarded radius, numerical guard,
+requested/certified intervals, tested triangle slices, budget and first intersection.
+Assembly evidence includes the certificate status, so a triangle entering the declared
+inner channel cannot coexist with an overall PASS.
+
+Tests cover a clear cylindrical channel, an off-centre bridge entering the guarded channel,
+invalid radius factors, topology gating, and integration into prepared assembly evidence.
+Evidence snapshots advance to:
+
+- `assembly-evidence/v10-sampled`
+- `assembly-evidence/v10-continuous-translation`
+
+Verified behavior:
+
+- Full unit suite: **1355 pass / 3 skip / 0 fail** across 1358 tests and 206 files.
+- Focused fit, prepare, contract bridge, extraction, snapshot, UI and skill tests pass.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; all API routes remain
+  present.
+
+This proves only the recorded guarded-radius triangulated channel between the first and last
+measured stations. It does not cover the outer numerical annulus, before/after those
+stations, self-intersections elsewhere, OpenSCAD parameter semantics between poses,
+roundness, calibrated metrology, manufacture, physical fit or user acceptance. No paid
+model call, browser acceptance, deployment, full native OpenSCAD suite, `bench:all` or V8
+run occurred.

@@ -13,6 +13,7 @@ function spec(options: {
   boreIdentityToleranceMm?: number;
   boreContinuityMaxGapMm?: number;
   boreContinuityRadialSamples?: number;
+  boreContinuousClearanceRadiusFactor?: number;
 } = {}) {
   return {
     schemaVersion: 1, units: "mm", coordinateSystem: "right-handed",
@@ -46,6 +47,12 @@ function spec(options: {
             boreInstanceId: "bore-instance",
             boreContinuityMaxGapMm: options.boreContinuityMaxGapMm ?? 0.25,
             boreContinuityRadialSamples: options.boreContinuityRadialSamples,
+          }
+        : {}),
+      ...(options.boreContinuousClearanceRadiusFactor !== undefined
+        ? {
+            boreInstanceId: "bore-instance",
+            boreContinuousClearanceRadiusFactor: options.boreContinuousClearanceRadiusFactor,
           }
         : {}),
     }],
@@ -119,6 +126,12 @@ describe("revolute fit measurement", () => {
       })) };
       expect(validateAssemblySpec(declared).success).toBe(false);
     }
+    for (const boreContinuousClearanceRadiusFactor of [0.09, 0.99, Number.NaN]) {
+      const declared = { ...base, connections: base.connections.map(connection => ({
+        ...connection, boreInstanceId: "bore-instance", boreContinuousClearanceRadiusFactor,
+      })) };
+      expect(validateAssemblySpec(declared).success).toBe(false);
+    }
     const missingRole = { ...base, connections: base.connections.map(connection => ({
       ...connection, boreIdentityToleranceMm: 0.25,
     })) };
@@ -131,6 +144,10 @@ describe("revolute fit measurement", () => {
       ...connection, boreInstanceId: "bore-instance", boreContinuityRadialSamples: 16,
     })) };
     expect(validateAssemblySpec(radialWithoutGap).success).toBe(false);
+    const factorWithoutRole = { ...base, connections: base.connections.map(connection => ({
+      ...connection, boreContinuousClearanceRadiusFactor: 0.9,
+    })) };
+    expect(validateAssemblySpec(factorWithoutRole).success).toBe(false);
     const outside = { ...base, connections: base.connections.map(connection => ({ ...connection, fitStationsMm: [100,101] })) };
     const result = measureRevoluteFit({ spec: outside, connectionId: "joint", meshes, boreInstanceId: "bore-instance" });
     expect(result.status).toBe("ERROR");
@@ -158,6 +175,11 @@ describe("revolute fit measurement", () => {
       status: "NOT_RUN",
       maxGapMm: null,
       probeCount: 0,
+    });
+    expect(result.continuousBoreClearance).toMatchObject({
+      status: "NOT_RUN",
+      radiusFactor: null,
+      guardRadiusMm: null,
     });
   });
 
@@ -277,6 +299,36 @@ describe("revolute fit measurement", () => {
     expect(radial.boreContinuity.interruptedRingRadiusMm).toBeGreaterThan(0);
     expect(radial.boreContinuity.interruptedAtMm?.[2]).toBeCloseTo(1.4, 4);
     expect(radial.boreContinuity.reason).toContain("radial bore probe");
+  });
+
+  test("triangle-cylinder certificates cover a continuous inner channel and reject entering triangles", () => {
+    const tube = tubeStl({ innerRadius: 0.2, outerRadius: 0.5, height: 8, segments: 64 });
+    const shaft = prismStl({ radius: 0.15, height: 8, segments: 64, z0: 0 });
+    const clear = measureRevoluteFit({
+      spec: spec({ boreContinuousClearanceRadiusFactor: 0.9 }),
+      connectionId: "joint",
+      meshes: { bore: tube, shaft },
+      boreInstanceId: "bore-instance",
+      stationsMm: [1, 7],
+    });
+    expect(clear.status).toBe("MEASURED");
+    expect(clear.continuousBoreClearance.status).toBe("PASS");
+    expect(clear.continuousBoreClearance.intervalsCertified).toBe(1);
+    expect(clear.continuousBoreClearance.triangleSlicesTested).toBeGreaterThan(0);
+    expect(clear.continuousBoreClearance.guardRadiusMm).toBeGreaterThan(0.17);
+    expect(clear.continuousBoreClearance.guardRadiusMm).toBeLessThan(0.18);
+
+    const obstructed = mergeStl(tube, boxStl([0.05, -0.1, 3], [0.19, 0.1, 4]));
+    const failed = measureRevoluteFit({
+      spec: spec({ boreContinuousClearanceRadiusFactor: 0.9 }),
+      connectionId: "joint",
+      meshes: { bore: obstructed, shaft },
+      boreInstanceId: "bore-instance",
+      stationsMm: [1, 7],
+    });
+    expect(failed.status).toBe("MEASURED");
+    expect(failed.continuousBoreClearance.status).toBe("FAIL");
+    expect(failed.continuousBoreClearance.intersection?.triangleIndex).toBeGreaterThanOrEqual(0);
   });
 
   test("a frozen band that the geometry does not meet fails, and a wider documented band passes", () => {
