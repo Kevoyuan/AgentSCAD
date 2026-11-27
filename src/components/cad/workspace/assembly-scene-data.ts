@@ -44,11 +44,25 @@ export type AssemblyScenePoseFocus = {
   }>;
 };
 
+export type AssemblyScenePoseSequence = {
+  label: string;
+  protocolSha256: string;
+  bindingSha256: string;
+  cases: Array<{
+    id: string;
+    angleDeg: number;
+    status: string;
+    reason: string;
+    transforms: Record<string, number[]>;
+  }>;
+};
+
 export type AssemblyScene = {
   parts: AssemblyScenePart[];
   instances: AssemblySceneInstance[];
   allowedContacts: AssemblySceneAllowedContact[];
   focus?: AssemblyScenePoseFocus;
+  poseSequence?: AssemblyScenePoseSequence;
   sourceSha256: string;
   specificationSha256: string;
   archiveSha256: string;
@@ -119,6 +133,7 @@ export async function prepareAssemblyScene(
   sourceSha256: string,
   specificationSha256: string,
   focus?: AssemblyScenePoseFocus,
+  poseSequence?: AssemblyScenePoseSequence,
 ): Promise<AssemblyScene> {
   requireScene(SHA.test(sourceSha256) && SHA.test(specificationSha256), "Missing current source/specification hashes.");
   requireScene(archive.length > 0 && archive.length <= MAX_ARCHIVE_BYTES,
@@ -280,6 +295,40 @@ export async function prepareAssemblyScene(
       })),
     };
   }
+  let normalizedPoseSequence: AssemblyScenePoseSequence | undefined;
+  if (poseSequence) {
+    requireScene(SHA.test(poseSequence.protocolSha256) && SHA.test(poseSequence.bindingSha256),
+      "Pose sequence lacks a valid protocol or binding hash.");
+    requireScene(Array.isArray(poseSequence.cases) && poseSequence.cases.length >= 2 &&
+      poseSequence.cases.length <= 32, "Pose sequence must contain 2 to 32 sampled cases.");
+    requireScene(new Set(poseSequence.cases.map(item => item.id)).size === poseSequence.cases.length,
+      "Pose sequence contains duplicate case IDs.");
+    const instanceIds = new Set(sceneInstances.map(instance => instance.instanceId));
+    normalizedPoseSequence = {
+      label: poseSequence.label.normalize("NFKC").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200)
+        || "Sampled source poses",
+      protocolSha256: poseSequence.protocolSha256,
+      bindingSha256: poseSequence.bindingSha256,
+      cases: poseSequence.cases.map(item => {
+        requireScene(Number.isFinite(item.angleDeg), "Pose sequence contains an invalid angle.");
+        requireScene(Object.keys(item.transforms).length === instanceIds.size &&
+          Object.keys(item.transforms).every(id => instanceIds.has(id)),
+          "Pose sequence does not transform every assembly instance.");
+        const transforms = Object.fromEntries(Object.entries(item.transforms).map(([id, matrix]) => {
+          const parsedTransform = validateRigidTransform(matrix);
+          requireScene(parsedTransform.success, "Pose sequence contains an invalid rigid transform.");
+          return [id, Array.from(parsedTransform.data)];
+        }));
+        return {
+          id: item.id.slice(0, 100),
+          angleDeg: item.angleDeg,
+          status: item.status.slice(0, 32),
+          reason: item.reason.normalize("NFKC").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 500),
+          transforms,
+        };
+      }),
+    };
+  }
   const instanceCountByPart = new Map<string, number>();
   for (const instance of sceneInstances) {
     instanceCountByPart.set(instance.partId, (instanceCountByPart.get(instance.partId) ?? 0) + 1);
@@ -303,6 +352,7 @@ export async function prepareAssemblyScene(
         allowedContact: [...connection.allowedContact],
       })),
     ...(normalizedFocus ? { focus: normalizedFocus } : {}),
+    ...(normalizedPoseSequence ? { poseSequence: normalizedPoseSequence } : {}),
     sourceSha256,
     specificationSha256,
     archiveSha256: await sha256(archive),
@@ -320,6 +370,7 @@ export async function fetchAssemblyScene(
   options?: {
     focus?: AssemblyScenePoseFocus;
     savedReplay?: { snapshotId: string; archiveSha256: string };
+    poseSequence?: AssemblyScenePoseSequence;
   },
 ): Promise<AssemblyScene> {
   requireScene(SHA.test(sourceSha256) && SHA.test(specificationSha256),
@@ -348,5 +399,11 @@ export async function fetchAssemblyScene(
     requireScene(actualHash === options.savedReplay.archiveSha256,
       "Assembly ZIP bytes do not match the saved collision evidence.");
   }
-  return prepareAssemblyScene(bytes, sourceSha256, specificationSha256, options?.focus);
+  return prepareAssemblyScene(
+    bytes,
+    sourceSha256,
+    specificationSha256,
+    options?.focus,
+    options?.poseSequence,
+  );
 }

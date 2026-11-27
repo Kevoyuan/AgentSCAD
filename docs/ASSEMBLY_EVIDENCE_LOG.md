@@ -4807,8 +4807,8 @@ continuous clearance, motion or physical fit.
 
 Verified behavior:
 
-- Full unit suite: **1365 pass / 3 skip / 0 fail** across 1368 tests and 207 files.
-- Focused scene-data and Assembly UI tests: **28 pass / 0 fail**, 164 expectations.
+- Full unit suite: **1367 pass / 3 skip / 0 fail** across 1370 tests and 207 files.
+- Focused scene, source-pose and Assembly UI tests: **36 pass / 0 fail**, 211 expectations.
 - Tampered STL bytes, stale source/specification, unexpected ZIP entries and purchased
   instance geometry are rejected.
 - The explicit fetch uses the authenticated bundle route, sends no download flag and
@@ -4843,3 +4843,40 @@ and Checks sheets for a purchased-instance fixture. It displayed the explicit �
 unavailable” message and exposed no full-scene button, with no page error or failed
 response. Motion playback, contact-depth measurement, additional device sizes and other
 browsers remain pending. No `bench:all` or V8 run occurred.
+
+## 2026-11-27 · A08 discrete nine-pose scene selector
+
+The authenticated slider-crank source-pose response now carries the nine server-derived
+pose cases as bounded evidence: case ID, input angle, measured status/reason and one rigid
+4×4 transform per declared instance. The client rejects incomplete responses, duplicate or
+mismatched case IDs, angle drift and malformed matrices. These transforms remain sampled
+expectations from the declared analytic slider-crank construction, not continuous source
+motion approval.
+
+A completed nine-pose report now offers “View sampled poses in full assembly.” The action
+loads the current authenticated part bundle, verifies the bundle and pose-sequence hashes,
+then exposes one selector with the nine exact input angles. Selecting a pose replaces only
+the instance matrices in the already verified scene. It does not start a timer, simulate
+between samples, export artifacts or promote `productMotionApproval` or
+`physicalFunctionApproval`.
+
+Verified behavior:
+
+- The real source-pose endpoint returned HTTP 200, an 82,996-byte response and nine PASS
+  cases in 106.96 seconds.
+- The response contained angles `0/40/80/120/160/200/240/280/320°` and four 16-value rigid
+  transforms per case.
+- A production browser rejected/validated the response, fetched the real 4-part bundle and
+  displayed all nine selectable PASS cases.
+- Selecting `0°` then `40°` changed the canvas screenshot SHA-256 from
+  `54b5cbd7…` to `0f6fa0d0…`.
+- The browser produced no page exception or failed bundle response. No model call or
+  Outcome was recorded.
+- Full unit suite: **1367 pass / 3 skip / 0 fail**.
+- Focused source-pose, scene-data and Assembly UI tests: **36 pass / 0 fail**.
+- Typecheck, lint and production build pass.
+
+The browser scene test used the captured real source-pose JSON to avoid repeating the
+106.96-second render while the bundle request and all scene parsing/rendering were real.
+Continuous motion, joint clearance, load, manufacturing tolerance, physical function and
+user acceptance remain `NOT_RUN`.

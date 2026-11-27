@@ -122,6 +122,16 @@ export async function POST(request: NextRequest, { params }: Context) {
           roles: binding.roles,
           crankRadiusMm: binding.crankRadiusMm,
           rodLengthMm: binding.rodLengthMm,
+          poses: binding.protocol.cases.map((pose, index) => {
+            const result = report.results.find(item => item.id === pose.id);
+            return {
+              id: pose.id,
+              angleDeg: binding.anglesDeg[index],
+              status: result?.status ?? "NOT_RUN",
+              reason: result?.reason ?? "No result was recorded for this pose.",
+              transforms: pose.transforms,
+            };
+          }),
           userConfirmed: true,
           independentParameterSemanticsVerified: false,
         },
