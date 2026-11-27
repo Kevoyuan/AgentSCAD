@@ -8,6 +8,7 @@ import type { AssemblyEvidenceMode } from '@/lib/assembly/evidence-mode'
 import { CollisionReplayAction } from './CollisionReplayAction'
 import { SourcePoseCheck } from './SourcePoseCheck'
 import { AssemblyRepairPanel } from './AssemblyRepairPanel'
+import { AssemblySceneAction } from './AssemblySceneAction'
 import { selectCollisionWitness, type CollisionRepairSelection } from '@/lib/assembly/collision-repair-selection'
 import type { StoredAssemblyEvidence } from '@/lib/assembly/evidence-snapshot-record'
 
@@ -376,6 +377,14 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
           : <p className="text-[var(--shell-text-label)]">{t('Layout STL unavailable: purchased instances have no geometry. Download the ZIP instead.')}</p>}
         <p className="mt-1 text-[var(--shell-text-label)]">{t('Layout STL positions part instances for viewing only. It is not a printable union or proof of fit, motion or physical function.')}</p>
       </div>}
+      {canDownload && jobId && data.sourceSha256 && data.specSha256 && !hasPurchasedInstances &&
+        <AssemblySceneAction
+          jobId={jobId}
+          sourceSha256={data.sourceSha256}
+          specSha256={data.specSha256}
+        />}
+      {canDownload && hasPurchasedInstances &&
+        <p className="mt-2 text-[var(--shell-text-label)]">{t('Full assembly scene unavailable: at least one placed instance has no modeled geometry.')}</p>}
       {canDownload && generatedParts.length > 0 && <div className="mt-3 border-t border-[color:var(--shell-hairline)] pt-2">
         {hasDisassembly && <div className="mb-2">
           <label className="flex items-start gap-2">

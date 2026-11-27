@@ -1,0 +1,189 @@
+'use client'
+
+import * as React from 'react'
+import { useI18n } from '@/components/i18n-provider'
+import type { BufferGeometry, MeshStandardMaterial, Object3D } from 'three'
+import type { AssemblyScene } from './assembly-scene-data'
+
+const PART_COLORS = [0x48a5eb, 0xffb45c, 0x7bd88f, 0xd58cff, 0xf06c7f, 0x6fd6c7, 0xd4d77a, 0xa7a9ff]
+
+/**
+ * Read-only placement of every generated instance from one authenticated
+ * bundle. It does not claim continuous clearance, contact depth or physical fit.
+ */
+export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
+  const { t } = useI18n()
+  const mount = React.useRef<HTMLDivElement>(null)
+  const [error, setError] = React.useState('')
+
+  React.useEffect(() => {
+    let disposed = false
+    let cleanup = () => {}
+    setError('')
+    const setup = async () => {
+      const [THREE, { STLLoader }, { OrbitControls }] = await Promise.all([
+        import('three'),
+        import('three/examples/jsm/loaders/STLLoader.js'),
+        import('three/examples/jsm/controls/OrbitControls.js'),
+      ])
+      if (disposed || !mount.current) return
+      const host = mount.current
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+      renderer.setClearColor(0x171b22, 1)
+      renderer.outputColorSpace = THREE.SRGBColorSpace
+      renderer.domElement.style.width = '100%'
+      renderer.domElement.style.height = '100%'
+      host.appendChild(renderer.domElement)
+
+      const viewScene = new THREE.Scene()
+      viewScene.background = new THREE.Color(0x171b22)
+      const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 5000)
+      camera.up.set(0, 0, 1)
+      const controls = new OrbitControls(camera, renderer.domElement)
+      controls.enableDamping = true
+      controls.enablePan = true
+      viewScene.add(new THREE.AmbientLight(0xffffff, 1.15))
+      const keyLight = new THREE.DirectionalLight(0xffffff, 2.1)
+      keyLight.position.set(30, -24, 48)
+      viewScene.add(keyLight)
+      const fillLight = new THREE.DirectionalLight(0x9fd5ff, 0.65)
+      fillLight.position.set(-28, 20, 12)
+      viewScene.add(fillLight)
+
+      const loader = new STLLoader()
+      const objects: Object3D[] = []
+      const geometries: BufferGeometry[] = []
+      const materials: MeshStandardMaterial[] = []
+      const geometryByPart = new Map<string, BufferGeometry>()
+      const materialByPart = new Map<string, MeshStandardMaterial>()
+
+      scene.parts.forEach((part, index) => {
+        const bytes = new Uint8Array(part.stl.length)
+        bytes.set(part.stl)
+        const geometry = loader.parse(bytes.buffer)
+        geometries.push(geometry)
+        geometryByPart.set(part.partId, geometry)
+        const material = new THREE.MeshStandardMaterial({
+          color: PART_COLORS[index % PART_COLORS.length],
+          roughness: 0.62,
+          metalness: 0.08,
+          side: THREE.DoubleSide,
+        })
+        materials.push(material)
+        materialByPart.set(part.partId, material)
+      })
+
+      for (const instance of scene.instances) {
+        const geometry = geometryByPart.get(instance.partId)
+        const material = materialByPart.get(instance.partId)
+        if (!geometry || !material) throw new Error('Assembly instance references missing geometry.')
+        const mesh = new THREE.Mesh(geometry, material)
+        mesh.matrixAutoUpdate = false
+        mesh.matrix.set(
+          instance.matrix[0], instance.matrix[1], instance.matrix[2], instance.matrix[3],
+          instance.matrix[4], instance.matrix[5], instance.matrix[6], instance.matrix[7],
+          instance.matrix[8], instance.matrix[9], instance.matrix[10], instance.matrix[11],
+          instance.matrix[12], instance.matrix[13], instance.matrix[14], instance.matrix[15],
+        )
+        mesh.matrixWorldNeedsUpdate = true
+        viewScene.add(mesh)
+        objects.push(mesh)
+      }
+
+      const bounds = new THREE.Box3()
+      for (const object of objects) bounds.expandByObject(object)
+      if (bounds.isEmpty()) throw new Error('Assembly scene contains no placed geometry.')
+      const center = bounds.getCenter(new THREE.Vector3())
+      const span = Math.max(bounds.getSize(new THREE.Vector3()).length(), 2)
+      viewScene.add(new THREE.AxesHelper(Math.max(3, span * 0.1)))
+      camera.near = Math.max(0.001, span / 5000)
+      camera.far = Math.max(1000, span * 30)
+      camera.position.copy(center).add(new THREE.Vector3(span * 0.82, -span * 0.82, span * 0.65))
+      camera.updateProjectionMatrix()
+      controls.target.copy(center)
+      controls.update()
+
+      const resize = () => {
+        const width = Math.max(1, host.clientWidth)
+        const height = Math.max(1, host.clientHeight)
+        camera.aspect = width / height
+        camera.updateProjectionMatrix()
+        renderer.setSize(width, height, false)
+      }
+      const observer = new ResizeObserver(resize)
+      observer.observe(host)
+      resize()
+
+      let frame = 0
+      const animate = () => {
+        if (disposed) return
+        controls.update()
+        renderer.render(viewScene, camera)
+        frame = requestAnimationFrame(animate)
+      }
+      animate()
+      cleanup = () => {
+        cancelAnimationFrame(frame)
+        observer.disconnect()
+        controls.dispose()
+        for (const geometry of geometries) geometry.dispose()
+        for (const material of materials) material.dispose()
+        renderer.dispose()
+        renderer.domElement.remove()
+      }
+    }
+    void setup().catch(cause => {
+      if (!disposed) setError(cause instanceof Error ? cause.message : 'Assembly scene unavailable.')
+    })
+    return () => {
+      disposed = true
+      cleanup()
+    }
+  }, [scene])
+
+  return <div className="mt-2">
+    <p className="font-medium">{t('Full generated-part assembly scene')}</p>
+    <p className="mt-1 text-[var(--shell-text-label)]">
+      {t('{0} part design(s), {1} placed instance(s). This is the current authenticated bundle.', {
+        0: scene.parts.length,
+        1: scene.instances.length,
+      })}
+    </p>
+    <div
+      ref={mount}
+      className="relative mt-2 h-[360px] w-full overflow-hidden rounded border border-[color:var(--shell-hairline)]"
+      role="img"
+      aria-label={t('Full assembly scene with all generated part instances')}
+    />
+    {error && <p role="alert" className="mt-1 text-[var(--shell-fail)]">
+      {t('Assembly scene unavailable')}: {error}
+    </p>}
+    <ul className="mt-2 space-y-1 text-[var(--shell-text-label)]" aria-label={t('Assembly scene parts')}>
+      {scene.parts.map((part, index) => <li key={part.partId}>
+        <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{
+          backgroundColor: '#' + PART_COLORS[index % PART_COLORS.length].toString(16).padStart(6, '0'),
+        }} />
+        {part.name} ({part.partId}) · {t('{0} instance(s)', {
+          0: scene.instances.filter(instance => instance.partId === part.partId).length,
+        })}
+      </li>)}
+    </ul>
+    <section className="mt-2 rounded border border-[color:var(--shell-hairline)] p-2" aria-label={t('Declared allowed contacts')}>
+      <p className="font-medium">{t('Declared allowed contacts')}</p>
+      {scene.allowedContacts.length === 0
+        ? <p className="mt-1 text-[var(--shell-text-label)]">{t('No allowed contacts are declared. This does not prove separation.')}</p>
+        : <ul className="mt-1 space-y-1 text-[var(--shell-text-label)]">
+          {scene.allowedContacts.map(contact => <li key={contact.connectionId}>
+            {contact.connectionId}: {contact.a} ↔ {contact.b} · {contact.allowedContact.join(', ')}
+          </li>)}
+        </ul>}
+      <p className="mt-1 text-[var(--shell-text-label)]">
+        {t('Allowed contact is a declaration for review. Contact depth, force, continuous clearance and physical fit remain unverified.')}
+      </p>
+    </section>
+    <p className="mt-2 text-[var(--shell-text-label)]">
+      {t('Drag to rotate and scroll to zoom. The scene places every generated instance from the ZIP bytes at its declared matrix. It does not simulate motion or export the assembly.')}
+    </p>
+  </div>
+}
