@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nContext } from '@/components/i18n-provider'
 import { createTranslator } from '@/lib/i18n'
 import { CollisionReplayAction } from '../CollisionReplayAction'
+import { AssemblySceneAction } from '../AssemblySceneAction'
 import { AssemblySceneViewer } from '../AssemblySceneViewer'
 import { CollisionReplayDetails, AssemblyDetails, AssemblyRevisions, fetchAssemblyBundle, fetchAssemblyLayout, fetchAssemblyEvidence, fetchAssemblyEvidenceHistory, recordAssemblyEvidenceSnapshot, fetchAssemblyPart, parseAssemblyDraft, saveAssemblyDraft } from '../AssemblyDetails'
 
@@ -69,6 +70,33 @@ test('a collision witness offers an explicit, lazy 3D replay without claiming co
   expect(html).toContain('on demand')
   expect(html).not.toContain('<canvas')
   expect(html).not.toContain('Collision pair 3D replay —')
+})
+
+test('a saved collision offers an explicit full-scene focus without loading on render', () => {
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: 'en', setLocale() {}, t: createTranslator('en') }}>
+      <AssemblySceneAction
+        jobId="job"
+        sourceSha256={'a'.repeat(64)}
+        specSha256={'b'.repeat(64)}
+        savedReplay={{ snapshotId: 'snapshot-1', archiveSha256: 'c'.repeat(64) }}
+        poseFocus={{
+          label: 'remove_pin · sampled collision pose #7',
+          collision: 'INTERSECT',
+          instanceIds: ['pin1', 'base1'],
+          witnessCentroidPointMm: [1, 2, 3],
+          overrides: [
+            { instanceId: 'pin1', matrix: identity, expectedMeshSha256: 'd'.repeat(64) },
+            { instanceId: 'base1', matrix: identity, expectedMeshSha256: 'e'.repeat(64) },
+          ],
+        }}
+      />
+    </I18nContext.Provider>,
+  )
+  expect(html).toContain('View collision in full assembly')
+  expect(html).toContain('verifies both witness mesh hashes')
+  expect(html).toContain('No export or model call')
+  expect(html).not.toContain('<canvas')
 })
 
 test('stale evidence cannot appear current; Chinese labels are available', () => {
@@ -234,6 +262,16 @@ test('full assembly scene labels placed instances and declared allowed contacts 
           b: 'base2',
           allowedContact: ['base1', 'base2'],
         }],
+        focus: {
+          label: 'remove_pin · sampled collision pose #7',
+          collision: 'INTERSECT',
+          instanceIds: ['base1', 'base2'],
+          witnessCentroidPointMm: [1, 2, 3],
+          overrides: [
+            { instanceId: 'base1', matrix: identity, expectedMeshSha256: 'a'.repeat(64) },
+            { instanceId: 'base2', matrix: identity, expectedMeshSha256: 'a'.repeat(64) },
+          ],
+        },
         sourceSha256: 'b'.repeat(64),
         specificationSha256: 'c'.repeat(64),
         archiveSha256: 'd'.repeat(64),
@@ -244,6 +282,9 @@ test('full assembly scene labels placed instances and declared allowed contacts 
   expect(html).toContain('1 part design(s), 2 placed instance(s)')
   expect(html).toContain('joint: base1 ↔ base2')
   expect(html).toContain('Contact depth, force, continuous clearance and physical fit remain unverified.')
+  expect(html).toContain('remove_pin · sampled collision pose #7')
+  expect(html).toContain('Highlighted instances')
+  expect(html).toContain('Cyan marker')
   expect(html).not.toContain('<canvas')
 })
 
