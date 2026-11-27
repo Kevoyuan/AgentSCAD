@@ -53,6 +53,9 @@ export function toFitRequirements(
     ...(connection.boreContinuityMaxGapMm !== undefined
       ? { boreContinuityMaxGapMm: connection.boreContinuityMaxGapMm }
       : {}),
+    ...(connection.boreContinuityRadialSamples !== undefined
+      ? { boreContinuityRadialSamples: connection.boreContinuityRadialSamples }
+      : {}),
   }];
 }
 

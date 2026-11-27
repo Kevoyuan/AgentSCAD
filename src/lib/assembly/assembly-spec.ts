@@ -86,6 +86,11 @@ const connection = z.object({
    * Omission keeps continuity between stations NOT_RUN.
    */
   boreContinuityMaxGapMm: finite.positive().max(5).optional(),
+  /**
+   * Optional angular samples on two interior-radius rings at each axial probe.
+   * Zero or omission keeps centre-line-only sampling.
+   */
+  boreContinuityRadialSamples: z.number().int().min(0).max(64).optional(),
   /** Signed millimetre offsets along frameA's axis, not world Z or frameB.
    * Proposed measurement scope, never proof of the whole mating surface. */
   fitStationsMm: z.array(finite).min(2).max(16)
@@ -210,6 +215,10 @@ export const AssemblySpecSchema = z.object({
     }
     if (c.boreContinuityMaxGapMm !== undefined && c.boreInstanceId === undefined) {
       issue(["connections", i, "boreContinuityMaxGapMm"], "A bore continuity gap requires boreInstanceId");
+    }
+    if (c.boreContinuityRadialSamples !== undefined &&
+        (c.boreInstanceId === undefined || c.boreContinuityMaxGapMm === undefined)) {
+      issue(["connections", i, "boreContinuityRadialSamples"], "Bore radial continuity samples require boreInstanceId and boreContinuityMaxGapMm");
     }
   });
   spec.motions.forEach((m, i) => {

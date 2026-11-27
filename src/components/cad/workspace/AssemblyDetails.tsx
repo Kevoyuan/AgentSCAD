@@ -487,8 +487,8 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
                 </details>}
                 <p>{t('Axial bore continuity')}: {fit.boreContinuity.status}</p>
                 <p>{fit.boreContinuity.reason}</p>
-                {fit.boreContinuity.maxGapMm !== null && <p>{t('Declared maximum continuity gap')}: {fit.boreContinuity.maxGapMm.toFixed(3)} mm · {t('Centre probes')}: {fit.boreContinuity.probeCount}/{fit.boreContinuity.maxProbes}{fit.boreContinuity.maximumProbeSpacingMm !== null ? ` · ${t('Actual maximum probe spacing')}: ${fit.boreContinuity.maximumProbeSpacingMm.toFixed(3)} mm` : ''}</p>}
-                {fit.boreContinuity.interruptedAtMm && <p className="text-[var(--shell-fail)]">{t('Solid interruption')}: {fit.boreContinuity.interruptedAtMm.map(value => value.toFixed(3)).join(', ')} mm</p>}
+                {fit.boreContinuity.maxGapMm !== null && <p>{t('Declared maximum continuity gap')}: {fit.boreContinuity.maxGapMm.toFixed(3)} mm · {t('Centre probes')}: {fit.boreContinuity.probeCount}/{fit.boreContinuity.maxProbes}{fit.boreContinuity.maximumProbeSpacingMm !== null ? ` · ${t('Actual maximum probe spacing')}: ${fit.boreContinuity.maximumProbeSpacingMm.toFixed(3)} mm` : ''}{fit.boreContinuity.radialSamples > 0 ? ` · ${t('Radial samples per ring')}: ${fit.boreContinuity.radialSamples} · ${t('Maximum sampled radius')}: ${fit.boreContinuity.maximumSampledRadiusMm?.toFixed(3)} mm` : ''}</p>}
+                {fit.boreContinuity.interruptedAtMm && <p className="text-[var(--shell-fail)]">{t('Solid interruption')}: {fit.boreContinuity.interruptedAtMm.map(value => value.toFixed(3)).join(', ')} mm{fit.boreContinuity.interruptedRingRadiusMm !== null ? ` · ${t('Ring radius')}: ${fit.boreContinuity.interruptedRingRadiusMm.toFixed(3)} mm` : ''}</p>}
               </div>
               {fit.radialEnclosure && <div className="text-[var(--shell-text-label)]">
                 <p>{t("Sampled radial clearance margin")}: {fit.radialEnclosure.status}

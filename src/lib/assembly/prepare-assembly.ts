@@ -229,6 +229,7 @@ export async function prepareAssembly(input: {
       boreInstanceId: requirement.boreInstanceId, stationsMm: requirement.stationsMm,
       boreIdentityToleranceMm: requirement.boreIdentityToleranceMm,
       boreContinuityMaxGapMm: requirement.boreContinuityMaxGapMm,
+      boreContinuityRadialSamples: requirement.boreContinuityRadialSamples,
     });
     const assessment = assessFit(measurement, requirement);
     const gated = applyContractGate(assessment.status, assessment.reason, gateReason);

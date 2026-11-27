@@ -216,6 +216,7 @@ describe("requirement extraction for a crank-slider", () => {
     expect(contract.assumptions.join(" ")).toContain("所有带 boreInstanceId 的可测 revolute");
     expect(contract.assumptions.join(" ")).toContain("boreIdentityToleranceMm");
     expect(contract.assumptions.join(" ")).toContain("boreContinuityMaxGapMm");
+    expect(contract.assumptions.join(" ")).toContain("boreContinuityRadialSamples");
   });
 
   test("missing dimensions stay an explicit unknown", () => {

@@ -4629,3 +4629,41 @@ throughout each interval, continuous volume separation, non-circular feature ide
 thread engagement, roundness, calibrated uncertainty, physical fit or user acceptance. No
 paid model call, browser acceptance, deployment, full native OpenSCAD suite, `bench:all` or
 V8 run occurred.
+
+## 2026-11-27 · A04.6 bounded radial bore-continuity probes (English log)
+
+A fit can now set `boreContinuityRadialSamples` from 0 through 64 when both `boreInstanceId`
+and `boreContinuityMaxGapMm` are declared. Zero preserves centre-line-only sampling. A
+positive value extends every axial subinterval midpoint to deterministic angular probes on
+two rings at 50% and 90% of the measured inscribed bore radius. The centre, both rings and
+all angular samples share the existing cumulative 4096-point budget.
+
+The report retains angular count, sampled radii, maximum sampled radius, interrupting ring
+radius, probe count and total budget. An off-centre solid bridge now returns `FAIL` even
+when the exact axis remains open. The outer numerical annulus, directions between angular
+samples and volume between axial probes remain unsampled, so the result remains bounded
+polar sampling rather than continuous full-diameter clearance.
+
+Tests cover:
+
+- an off-centre bridge missed by centre-line-only sampling;
+- the same bridge detected by 16 angular samples on the two interior-radius rings;
+- exact sampled-radius reporting based on the measured inscribed bore radius;
+- schema rejection for invalid angular counts or radial sampling without an axial gap;
+- existing axial bridge, budget and assembly-evidence failure paths.
+
+This semantics change advances evidence snapshots to
+`assembly-evidence/v9-sampled` and `assembly-evidence/v9-continuous-translation`.
+
+Verified behavior:
+
+- Full unit suite: **1354 pass / 3 skip / 0 fail** across 1357 tests and 206 files.
+- Focused fit, prepare, contract bridge, extraction, snapshot, UI and skill tests pass.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; all API routes remain
+  present.
+
+No paid model call, browser acceptance, deployment, full native OpenSCAD suite, `bench:all`
+or V8 run occurred. This does not prove continuous full-diameter clearance, directions
+between probes, ring coverage beyond 90% of the measured inscribed radius, calibrated
+uncertainty, non-circular feature identity, roundness, physical fit or user acceptance.

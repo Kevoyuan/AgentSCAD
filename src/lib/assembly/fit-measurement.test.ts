@@ -12,6 +12,7 @@ function spec(options: {
   frameB?: typeof axisFrame | null;
   boreIdentityToleranceMm?: number;
   boreContinuityMaxGapMm?: number;
+  boreContinuityRadialSamples?: number;
 } = {}) {
   return {
     schemaVersion: 1, units: "mm", coordinateSystem: "right-handed",
@@ -38,6 +39,13 @@ function spec(options: {
         ? {
             boreInstanceId: "bore-instance",
             boreContinuityMaxGapMm: options.boreContinuityMaxGapMm,
+          }
+        : {}),
+      ...(options.boreContinuityRadialSamples !== undefined
+        ? {
+            boreInstanceId: "bore-instance",
+            boreContinuityMaxGapMm: options.boreContinuityMaxGapMm ?? 0.25,
+            boreContinuityRadialSamples: options.boreContinuityRadialSamples,
           }
         : {}),
     }],
@@ -104,6 +112,13 @@ describe("revolute fit measurement", () => {
       })) };
       expect(validateAssemblySpec(declared).success).toBe(false);
     }
+    for (const boreContinuityRadialSamples of [-1, 65, 1.5]) {
+      const declared = { ...base, connections: base.connections.map(connection => ({
+        ...connection, boreInstanceId: "bore-instance", boreContinuityMaxGapMm: 0.25,
+        boreContinuityRadialSamples,
+      })) };
+      expect(validateAssemblySpec(declared).success).toBe(false);
+    }
     const missingRole = { ...base, connections: base.connections.map(connection => ({
       ...connection, boreIdentityToleranceMm: 0.25,
     })) };
@@ -112,6 +127,10 @@ describe("revolute fit measurement", () => {
       ...connection, boreContinuityMaxGapMm: 0.25,
     })) };
     expect(validateAssemblySpec(missingRoleForGap).success).toBe(false);
+    const radialWithoutGap = { ...base, connections: base.connections.map(connection => ({
+      ...connection, boreInstanceId: "bore-instance", boreContinuityRadialSamples: 16,
+    })) };
+    expect(validateAssemblySpec(radialWithoutGap).success).toBe(false);
     const outside = { ...base, connections: base.connections.map(connection => ({ ...connection, fitStationsMm: [100,101] })) };
     const result = measureRevoluteFit({ spec: outside, connectionId: "joint", meshes, boreInstanceId: "bore-instance" });
     expect(result.status).toBe("ERROR");
@@ -230,6 +249,34 @@ describe("revolute fit measurement", () => {
     expect(overBudget.status).toBe("MEASURED");
     expect(overBudget.boreContinuity.status).toBe("NOT_RUN");
     expect(overBudget.boreContinuity.reason).toContain("4096-probe budget");
+  });
+
+  test("radial continuity probes detect an off-centre bridge missed by the axis", () => {
+    const tube = tubeStl({ innerRadius: 0.2, outerRadius: 0.5, height: 4, segments: 32 });
+    const shaft = prismStl({ radius: 0.15, height: 4, segments: 32, z0: 0 });
+    const offCentreBridge = boxStl([0.05, -0.1, 1.35], [0.19, 0.1, 1.45]);
+    const obstructed = mergeStl(tube, offCentreBridge);
+    const centreOnly = measureRevoluteFit({
+      spec: spec({ boreContinuityMaxGapMm: 0.25 }),
+      connectionId: "joint",
+      meshes: { bore: obstructed, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(centreOnly.boreContinuity.status).toBe("PASS");
+
+    const radial = measureRevoluteFit({
+      spec: spec({ boreContinuityMaxGapMm: 0.25, boreContinuityRadialSamples: 16 }),
+      connectionId: "joint",
+      meshes: { bore: obstructed, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(radial.status).toBe("MEASURED");
+    expect(radial.boreContinuity.status).toBe("FAIL");
+    expect(radial.boreContinuity.radialSamples).toBe(16);
+    expect(radial.boreContinuity.maximumSampledRadiusMm).toBeCloseTo(0.1791, 3);
+    expect(radial.boreContinuity.interruptedRingRadiusMm).toBeGreaterThan(0);
+    expect(radial.boreContinuity.interruptedAtMm?.[2]).toBeCloseTo(1.4, 4);
+    expect(radial.boreContinuity.reason).toContain("radial bore probe");
   });
 
   test("a frozen band that the geometry does not meet fails, and a wider documented band passes", () => {
