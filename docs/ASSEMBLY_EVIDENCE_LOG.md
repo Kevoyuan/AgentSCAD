@@ -4753,17 +4753,25 @@ still match. The selected pose reaches the bounded paid-repair prompt, and a cor
 candidate is re-measured rather than accepted from model output.
 
 The first roadmap parameter case now has a native two-hole hinge fixture with four frozen
-variants. The test measures the target bore, fixed locating bore and pin independently. It
-also exercises a unique declared bore identity, bounded axial continuity and the guarded
-continuous cylindrical channel. The default, normal pin edit, hardcoded target bore and
-enlarged locating bore all produce the expected measured result.
+variants plus a same-part identity decoy. The test writes parameters into the persisted
+source form before rendering, measures the target bore, fixed locating bore and pin
+independently, and exercises a unique declared bore identity, bounded axial continuity and
+the guarded continuous cylindrical channel. The default, normal pin edit, hardcoded target
+bore and enlarged locating bore all produce the expected measured result. With a 5 mm
+identity window, the decoy creates two circular-void candidates and returns `AMBIGUOUS`.
+
+The authenticated parameter route now also has a two-hole hinge regression. Numeric
+`pin_diameter` and boolean `identity_decoy` values are written into the Job source, the
+derived target-hole expression remains intact, the values enter the parameter record and
+the outcome ledger receives one `user_edited` event. No model call or render occurs during
+the `NEW`-state route test.
 
 Verified behavior:
 
 - Full unit suite: **1355 pass / 3 skip / 0 fail** across 1358 tests and 206 files.
 - Typecheck and full lint pass.
 - Focused native hinge and renderer suite: **11 pass / 0 fail**.
-- Two-hole hinge native regression: **1 pass / 0 fail**, 53 expectations.
+- Two-hole hinge native regression: **2 pass / 0 fail**, 62 expectations.
 - Native collision handoff regression passes after its obstructed candidate and corrected
   proposal are measured through `runProductionAssemblyRepair`.
 - Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; visual-review and
