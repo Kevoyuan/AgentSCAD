@@ -4807,8 +4807,8 @@ continuous clearance, motion or physical fit.
 
 Verified behavior:
 
-- Full unit suite: **1361 pass / 3 skip / 0 fail** across 1364 tests and 207 files.
-- Focused scene-data and Assembly UI tests: **24 pass / 0 fail**, 147 expectations.
+- Full unit suite: **1362 pass / 3 skip / 0 fail** across 1365 tests and 207 files.
+- Focused scene-data and Assembly UI tests: **25 pass / 0 fail**, 149 expectations.
 - Tampered STL bytes, stale source/specification, unexpected ZIP entries and purchased
   instance geometry are rejected.
 - The explicit fetch uses the authenticated bundle route, sends no download flag and

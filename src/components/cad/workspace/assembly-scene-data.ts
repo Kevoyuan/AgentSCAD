@@ -151,7 +151,7 @@ export async function prepareAssemblyScene(
   requireScene(unavailable.length === 0,
     "Complete assembly scene requires generated geometry for every instance.");
   const placedPartIds = new Set(parsed.data.instances.map(instance => instance.partId));
-  const sceneDeclarations = parsed.data.parts.filter(part => placedPartIds.has(part.id));
+  const generatedDeclarations = parsed.data.parts.filter(part => part.source === "generated");
 
   const inventory = Array.isArray(manifest.parts) ? manifest.parts : [];
   requireScene(inventory.length === parsed.data.parts.length,
@@ -165,8 +165,7 @@ export async function prepareAssemblyScene(
   }
 
   const expectedStlFiles = new Set<string>();
-  const sceneParts: AssemblyScenePart[] = [];
-  for (const part of sceneDeclarations) {
+  for (const part of generatedDeclarations) {
     const record = inventoryById.get(part.id);
     requireScene(record, "Declared part is absent from the ZIP inventory.");
     requireScene(record.fileName === part.id + ".stl", "Part inventory filename does not match its declaration.");
@@ -189,7 +188,8 @@ export async function prepareAssemblyScene(
   }
   extracted = { ...extracted, ...stlEntries };
 
-  for (const part of sceneDeclarations) {
+  const sceneParts: AssemblyScenePart[] = [];
+  for (const part of generatedDeclarations) {
     const record = inventoryById.get(part.id)!;
     const bytes = extracted[part.id + ".stl"];
     requireScene(bytes !== undefined, "Generated part STL is missing.");
@@ -200,13 +200,15 @@ export async function prepareAssemblyScene(
       "Generated part STL is invalid.");
     requireScene(triangleCount <= MAX_PART_TRIANGLES,
       "Generated part exceeds the full-scene triangle limit.");
-    sceneParts.push({
-      partId: part.id,
-      name: part.name,
-      stl: bytes,
-      sha256: record.artifactSha256 as string,
-      triangleCount,
-    });
+    if (placedPartIds.has(part.id)) {
+      sceneParts.push({
+        partId: part.id,
+        name: part.name,
+        stl: bytes,
+        sha256: record.artifactSha256 as string,
+        triangleCount,
+      });
+    }
   }
 
   const sceneInstances: AssemblySceneInstance[] = parsed.data.instances.map(instance => {
