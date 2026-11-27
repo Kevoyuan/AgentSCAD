@@ -343,6 +343,7 @@ export async function prepareAssembly(input: {
     schemaVersion: 1 as const,
     sourceSha256,
     specificationSha256,
+    evidenceMode: input.requireContinuousTranslation ? "continuous-translation" as const : "sampled" as const,
     units: spec.units,
     coordinateSystem: spec.coordinateSystem,
     parts: spec.parts.map((part) => ({

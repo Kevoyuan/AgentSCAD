@@ -69,6 +69,7 @@ describe("assembly part bundle", () => {
     expect(Buffer.from(entries["base.stl"]).equals(meshes.base)).toBe(true);
     const manifest = JSON.parse(strFromU8(entries["manifest.json"]));
     expect(manifest.sourceSha256).toBe(createHash("sha256").update("cube(1);").digest("hex"));
+    expect(manifest.evidenceMode).toBe("sampled");
     expect(manifest.parts.map((part: { id: string }) => part.id)).toEqual(["base", "lid"]);
     expect(manifest.parts[0].fileName).toBe("base.stl");
     expect(manifest.parts[0].artifactSha256).toBe(createHash("sha256").update(meshes.base).digest("hex"));
@@ -86,6 +87,7 @@ describe("assembly part bundle", () => {
     expect(readme).toContain("Each PASS covers its recorded method and sampled conditions");
     expect(readme).toContain("physical operation");
     expect(readme).toContain("Digital evidence only");
+    expect(readme).toContain("Evidence mode: sampled");
     expect(readme).toContain("exact UTF-8 model.scad bytes hash to sourceSha256");
     expect(readme).toContain("reconstruction timeout is an execution budget");
     expect(readme).toContain("- sourceMotion: NOT_RUN");
@@ -273,6 +275,7 @@ describe("declared disassembly in the archive", () => {
     // later spec edit cannot silently inherit this verdict.
     expect(manifest.declaredDisassembly.specificationSha256).toBe(manifest.specificationSha256);
     expect(strFromU8(entries["README.txt"])).toContain("- disassembly: PASS");
+    expect(strFromU8(entries["README.txt"])).toContain("Evidence mode: sampled");
 
     const unconfirmed = await buildAssemblyBundle({ scadSource: "cube(1);", spec: spec(), render: renderWith(meshes), contractGate: { evidenceCurrent: false, reason: "Not confirmed." } });
     const gatedEntries = unzipSync(new Uint8Array(unconfirmed.zip));

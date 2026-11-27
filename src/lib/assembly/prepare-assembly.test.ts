@@ -445,6 +445,7 @@ describe("declared disassembly evidence", () => {
 
   test("a confirmed contract reports the measured removal path as a pass", async () => {
     const result = await prepareAssembly({ scadSource: "cube(1);", spec: lidSpec(), render: renderWith(plate), contractGate: { evidenceCurrent: true } });
+    expect(result.manifest.evidenceMode).toBe("sampled");
     expect(result.manifest.evidence.disassembly.status).toBe("PASS");
     expect(result.manifest.declaredDisassembly.status).toBe("PASS");
     expect(result.manifest.declaredDisassembly.measuredStatus).toBe("PASS");
@@ -460,6 +461,7 @@ describe("declared disassembly evidence", () => {
       requireContinuousTranslation: true,
     });
     expect(result.manifest.evidence.disassembly.status).toBe("PASS");
+    expect(result.manifest.evidenceMode).toBe("continuous-translation");
     expect(result.manifest.declaredDisassembly.results[0].path?.continuousTranslation).toMatchObject({
       status: "PASS",
       method: "segment-translation-swept-aabb/v1",

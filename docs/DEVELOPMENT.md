@@ -245,7 +245,7 @@ matching a reference derived from the ZIP itself is circular evidence.
 
 ## Functional assembly roadmap and measured evidence UI
 
-The ordered, evidence-gated task breakdown is [`ASSEMBLY_EXECUTION_BACKLOG.md`](./ASSEMBLY_EXECUTION_BACKLOG.md) (A01–A14). The UI's **Run assembly geometry checks** button calls `GET /api/jobs/{id}/assembly/evidence?sourceSha256=<64hex>&specSha256=<64hex>` only on user demand. The authenticated route takes the same execution lease as the ZIP export; it renders original generated parts, runs the declared sampled disassembly check, checks the job/source/spec and confirmed requirement contract again, and returns a bounded JSON report. No LLM call or background polling is involved.
+The ordered, evidence-gated task breakdown is [`ASSEMBLY_EXECUTION_BACKLOG.md`](./ASSEMBLY_EXECUTION_BACKLOG.md) (A01–A14). The UI's **Run assembly geometry checks** button calls `GET /api/jobs/{id}/assembly/evidence?sourceSha256=<64hex>&specSha256=<64hex>` only on user demand. When the user explicitly selects **Require continuous translation certificate**, it adds `evidenceMode=continuous-translation`. The authenticated route takes the same execution lease as the ZIP export; it renders original generated parts, runs the selected disassembly mode, checks the job/source/spec and confirmed requirement contract again, and returns a bounded JSON report. No LLM call or background polling is involved.
 
 The response carries source/spec/archive hashes, `evidence` statuses and reasons, contract confirmation, raw/gated disassembly results, sampled pose counts/steps, first blocking instance and optional fit measurements. **No result is persisted in A01**, and no `accepted`, `validated`, or `exported` outcome is recorded. On confirmation or source changes the user must run the check again; A02 explicitly covers durable snapshots and invalidation. A printed `PASS` only applies to its exact sampled method, artifact versions and requirements; a raw PASS under an unconfirmed contract is exposed but not promoted. No browser preview, simulation or physical test is silently inferred.
 
@@ -260,13 +260,20 @@ depth, interval-count and wall-clock budget. Rotation, unresolved overlap and bu
 exhaustion remain `NOT_RUN`; a witnessed sampled collision remains `FAIL`.
 
 The same option is propagated through declared disassembly, reversed declared assembly and
-`prepareAssembly`. Default product preparation remains sampled-only. When enabled, the
-report records certified/tested interval counts, bounded unresolved intervals and minimum
-certified clearance. This is a conservative broad-phase certificate for translation only.
-It does not resolve a through-hole whose AABB crosses the obstacle envelope, and it proves
-nothing about force, friction, deformation, tools, tolerances or physical function. A
-production requirement or snapshotted evidence must bump the relevant checker version and
-keep every unresolved status visible.
+`prepareAssembly`. The Assembly panel now has an explicit **Require continuous translation
+certificate** mode. Both the one-shot evidence GET and the immutable snapshot POST accept
+`evidenceMode=continuous-translation`; omission keeps the sampled-only behavior. Reports
+record the selected mode on every operation with certified/tested interval counts, bounded
+unresolved intervals and minimum certified clearance. Snapshot checker versions are
+`assembly-evidence/v6-sampled` and `assembly-evidence/v6-continuous-translation`, so every
+pre-v6 record remains inspectable but historical.
+
+The duplicate legacy verification widget was removed. It posted to a route that no longer
+existed and could show a second, nonfunctional **Check assembly** action. The existing
+**Run assembly geometry checks** action is now the only product entry point. This is a
+conservative broad-phase certificate for translation only. It does not resolve a through-hole
+whose AABB crosses the obstacle envelope, and it proves nothing about force, friction,
+deformation, tools, tolerances or physical function. Keep every unresolved status visible.
 
 
 
@@ -322,7 +329,7 @@ A separate Three.js/Z-up viewer places the two exact STL geometries with `THREE.
 
 For each first sampled collision or undecidable BVH query, `rigid-pose-path` now captures the exact validated 4×4 row-major transforms of the **moving** and **obstacle** meshes used in that query, along with their actual rendered STL SHA-256 hashes. These values travel through the bounded A01 inspection and append-only A02 snapshots in `blockedAt.replayFrame` / `undecidedAt.replayFrame`. The UI provides expandable, selectable matrices. Regression tests re-run the independent triangle collision checker from the recorded matrices, including translated obstacles and an UNKNOWN mesh. Exact matrix output is evidence for a *single sampled pose*, not an exact contact point or sweep.
 
-**Viewport gap:** `ThreeDViewer` currently visualizes the single job STL; it is not a per-instance assembly renderer. Therefore A05.2 does NOT claim collision focus or drop a marker into unrelated geometry. A full assembly-scene renderer must load verified ZIP parts with instance placements and verify source/spec hashes before adding a 3D focus/highlight action. Existing readout is intentionally read-only. Evidence checker v5 makes earlier snapshot reports historical.
+**Viewport gap:** `ThreeDViewer` currently visualizes the single job STL; it is not a per-instance assembly renderer. Therefore A05.2 does NOT claim collision focus or drop a marker into unrelated geometry. A full assembly-scene renderer must load verified ZIP parts with instance placements and verify source/spec hashes before adding a 3D focus/highlight action. Existing readout is intentionally read-only. The mode-specific v6 evidence versions make earlier snapshot reports historical.
 
 ## A05.1 — collision pair evidence and undecided positions
 
@@ -351,9 +358,9 @@ The check cannot establish that the local void is the user's *intended* bore, th
 
 ## A02 — retained assembly evidence snapshots
 
-An explicit **Save new evidence snapshot** action performs a fresh authenticated, current-source/spec-guarded server render and deterministic measurement (not a client upload). It saves an immutable `JobVersion` row (`field = __assembly_evidence_snapshot`); the row includes the full bounded A01 summary, the archive SHA-256, source/specification hashes, the exact requirement confirmation fingerprint, a checker version, a check timestamp and a canonical JSON digest. There is no schema migration, no job acceptance event and no automatic model call.
+An explicit **Save new evidence snapshot** action performs a fresh authenticated, current-source/spec-guarded server render and deterministic measurement (not a client upload). It saves an immutable `JobVersion` row (`field = __assembly_evidence_snapshot`); the row includes the full bounded A01 summary, the archive SHA-256, source/specification hashes, the exact requirement confirmation fingerprint, a mode-specific checker version, a check timestamp and a canonical JSON digest. The snapshot POST receives the same optional continuous-translation mode as the one-shot check. There is no schema migration, no job acceptance event and no automatic model call.
 
-`GET /api/jobs/{id}/assembly/evidence/snapshots` reads the latest ten records, optionally with `limit` (max 20) and `cursor` for older records, and returns `{ snapshots, nextCursor }`. Session authorization is mandatory. Every read recomputes the current source/spec/requirements/DELIVERED binding. Historic reports remain accessible but return `bindingCurrent: false` with reasons; malformed or modified rows return `integrity: ERROR` and `snapshot: null`. A newer checker version makes older reports historical. UI offers history inspection and JSON export; unapproved raw measurements are not elevated to PASS.
+`GET /api/jobs/{id}/assembly/evidence/snapshots` reads the latest ten records, optionally with `limit` (max 20) and `cursor` for older records, and returns `{ snapshots, nextCursor }`. Session authorization is mandatory. Every read recomputes the current source/spec/requirements/DELIVERED binding and accepts both current mode-specific checker versions. A sampled and a continuous-translation snapshot may both be current for the same artifact because each labels its own method. Historic reports remain accessible but return `bindingCurrent: false` with reasons; malformed or modified rows return `integrity: ERROR` and `snapshot: null`. UI offers history inspection and JSON export; unapproved raw measurements are not elevated to PASS.
 
 **Limits:** the SHA-256 record digest detects accidental mutation, not malicious substitution by someone with DB write access. Stored results attest only the measured artifacts and method at the capture instant, not future source revisions, hidden geometric contacts, continuous clearance or physical function. No source ZIP is re-rendered on history GET; always re-measure to get a new current observation. Each record is size-bounded (512 kB), history pages are size-bounded (20 records); records remain append-only and available by pagination. Production backup and external attestation still belong to future tasks.
 

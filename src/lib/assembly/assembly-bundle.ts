@@ -75,6 +75,7 @@ function readme(
     sourceSha256: string;
     parts: Array<{ id: string; source: string; quantity: number }>;
     specificationSha256: string;
+    evidenceMode: "sampled" | "continuous-translation";
     contract?: { evidenceCurrent: boolean | null; reason: string; binding?: { sha256: string; revision: number; requestSha256: string } | null };
     evidence: Record<string, { status: string; reason?: string }>;
     sourcePoseArchive?: { status: string; reason: string; files?: Array<{ path: string }> };
@@ -100,6 +101,8 @@ function readme(
     "One STL represents one part design; manufacture the stated quantity.",
     "Root-level part STLs are the manufacturing files. Evidence meshes retain validation poses.",
     ...mechanismDimensionLines(manifest.mechanismDimensions),
+    "",
+    `Evidence mode: ${manifest.evidenceMode}`,
     "",
     "Requirement contract:",
     `- ${standing}`,
@@ -147,6 +150,10 @@ export async function buildAssemblyBundle(input: {
   /** Frozen fit requirements; without them the assembly layer stays NOT_RUN. */
   fitRequirements?: AssemblyFitRequirement[];
   kinematics?:Parameters<typeof prepareAssembly>[0]["kinematics"];
+  /** Explicitly require whole-interval certificates for pure translations. */
+  requireContinuousTranslation?: boolean;
+  continuousMaxDepth?: number;
+  maxContinuousIntervals?: number;
   /** Confirmation state of the contract the results are judged against. */
   contractGate?: { evidenceCurrent: boolean; reason?: string | null };
   contractSnapshot?: Parameters<typeof prepareAssembly>[0]["contractSnapshot"];

@@ -5,8 +5,9 @@ import { readAssemblySpecification } from "@/lib/pipeline/assembly-spec-record";
 import { readRequirementContract } from "@/lib/requirements/requirement-contract-record";
 import { AssemblyIdentityError, buildAssemblyBundle } from "@/lib/assembly/assembly-bundle";
 import { summarizeAssemblyEvidence } from "@/lib/assembly/assembly-evidence-report";
+import { parseAssemblyEvidenceMode, requiresContinuousTranslation } from "@/lib/assembly/evidence-mode";
 import {
-  ASSEMBLY_EVIDENCE_CHECKER_VERSION,
+  assemblyEvidenceCheckerVersion,
   appendEvidenceSnapshot, createEvidenceSnapshot, fingerprintRequirementState, InvalidEvidenceCursor,
   readEvidenceSnapshots,
 } from "@/lib/assembly/evidence-snapshot-record";
@@ -35,7 +36,10 @@ export async function GET(request: NextRequest, { params }: Context) {
       sourceSha256: current.currentSourceSha256,
       specificationSha256: current.specSha256,
       requirementFingerprint: fingerprintRequirementState(requirements),
-      checkerVersion: ASSEMBLY_EVIDENCE_CHECKER_VERSION,
+      checkerVersion: [
+        assemblyEvidenceCheckerVersion("sampled"),
+        assemblyEvidenceCheckerVersion("continuous-translation"),
+      ],
       isDelivered: job.state === "DELIVERED",
     }, requestedLimit, beforeId);
     return NextResponse.json(page, { headers: { "Cache-Control": "no-store" } });
@@ -56,8 +60,12 @@ export async function POST(request: NextRequest, { params }: Context) {
   const query = new URL(request.url).searchParams;
   const sourceSha256 = query.get("sourceSha256");
   const specSha256 = query.get("specSha256");
+  const evidenceMode = parseAssemblyEvidenceMode(query.get("evidenceMode"));
   if (!sourceSha256 || !SHA.test(sourceSha256) || !specSha256 || !SHA.test(specSha256)) {
     return NextResponse.json({ error: "Valid source and specification hashes required" }, { status: 400 });
+  }
+  if (!evidenceMode) {
+    return NextResponse.json({ error: "Unknown assembly evidence mode" }, { status: 400 });
   }
   let lease: Awaited<ReturnType<typeof lockAssemblyExport>> | undefined;
   try {
@@ -76,6 +84,7 @@ export async function POST(request: NextRequest, { params }: Context) {
         modifiedAt: lease.job.updatedAt,
         contractSnapshot: { contract: lease.requirements.contract, request: lease.job.inputRequest },
         contractGate: { evidenceCurrent: lease.requirements.evidenceCurrent, reason: lease.requirements.reason },
+        requireContinuousTranslation: requiresContinuousTranslation(evidenceMode),
       });
     } catch (error) {
       if (error instanceof AssemblyIdentityError) {

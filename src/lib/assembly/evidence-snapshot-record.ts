@@ -4,6 +4,7 @@ import { canonicalJson } from "../canonical-json";
 import { db } from "../db";
 import type { AssemblyEvidenceReport } from "./assembly-evidence-report";
 import type { RequirementContractRecord } from "../requirements/requirement-contract-record";
+import { ASSEMBLY_EVIDENCE_MODES, type AssemblyEvidenceMode } from "./evidence-mode";
 
 /**
  * Versioned evidence snapshot. This is an immutable *observation record*,
@@ -13,7 +14,9 @@ import type { RequirementContractRecord } from "../requirements/requirement-cont
  * Existing records then become historical even if SCAD and requirements match.
  */
 export const ASSEMBLY_EVIDENCE_FIELD = "__assembly_evidence_snapshot";
-export const ASSEMBLY_EVIDENCE_CHECKER_VERSION = "assembly-evidence/v5";
+export const ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION = "assembly-evidence/v6-sampled";
+export const ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION = "assembly-evidence/v6-continuous-translation";
+export const ASSEMBLY_EVIDENCE_CHECKER_VERSION = ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION;
 const MAX_SNAPSHOT_BYTES = 512_000;
 const MAX_HISTORY_PAGE = 20;
 const SHA = /^[0-9a-f]{64}$/;
@@ -23,7 +26,7 @@ export type EvidenceVersionContext = {
   sourceSha256: string | null;
   specificationSha256: string | null;
   requirementFingerprint: string;
-  checkerVersion: string;
+  checkerVersion: string | readonly string[];
   isDelivered?: boolean;
 };
 
@@ -53,18 +56,25 @@ type SnapshotData = {
 
 export type StoredAssemblyEvidence = SnapshotData & { snapshotSha256: string };
 
+export function assemblyEvidenceCheckerVersion(mode: AssemblyEvidenceMode): string {
+  return mode === "continuous-translation"
+    ? ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION
+    : ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION;
+}
+
 /** The hash is for detecting accidental corruption, not authenticating an origin. */
 export function createEvidenceSnapshot(report: AssemblyEvidenceReport, requirements: RequirementContractRecord, checkedAt = new Date().toISOString()): StoredAssemblyEvidence {
   if (report.reportSchemaVersion !== 1 ||
       !SHA.test(report.sourceSha256) ||
       !SHA.test(report.specificationSha256) ||
       !SHA.test(report.archiveSha256) ||
+      !ASSEMBLY_EVIDENCE_MODES.includes(report.evidenceMode) ||
       !Number.isFinite(Date.parse(checkedAt))) {
-    throw new Error("Cannot store a snapshot without valid source, specification and archive binding");
+    throw new Error("Cannot store a snapshot without valid source, specification, archive and evidence-mode binding");
   }
   const base: SnapshotData = {
     schemaVersion: 1,
-    checkerVersion: ASSEMBLY_EVIDENCE_CHECKER_VERSION,
+    checkerVersion: assemblyEvidenceCheckerVersion(report.evidenceMode ?? "sampled"),
     checkedAt,
     requirementFingerprint: fingerprintRequirementState(requirements),
     report,
@@ -91,6 +101,9 @@ export function parseEvidenceSnapshot(value: unknown): StoredAssemblyEvidence | 
       typeof record.report.sourceSha256 !== "string" || !SHA.test(record.report.sourceSha256) ||
       typeof record.report.specificationSha256 !== "string" || !SHA.test(record.report.specificationSha256) ||
       typeof record.report.archiveSha256 !== "string" || !SHA.test(record.report.archiveSha256)) return null;
+  const reportMode = record.report.evidenceMode;
+  if (reportMode !== undefined && !ASSEMBLY_EVIDENCE_MODES.includes(reportMode)) return null;
+  if (reportMode !== undefined && record.checkerVersion !== assemblyEvidenceCheckerVersion(reportMode)) return null;
   const base: SnapshotData = {
     schemaVersion: 1,
     checkerVersion: record.checkerVersion,
@@ -108,7 +121,10 @@ export function evidenceSnapshotStanding(snapshot: StoredAssemblyEvidence, conte
   if (snapshot.report.sourceSha256 !== context.sourceSha256) reasons.push("Source geometry changed");
   if (snapshot.report.specificationSha256 !== context.specificationSha256) reasons.push("Assembly specification changed");
   if (snapshot.requirementFingerprint !== context.requirementFingerprint) reasons.push("Requirement confirmation changed");
-  if (snapshot.checkerVersion !== context.checkerVersion) reasons.push("Evidence checker version changed");
+  const currentCheckerVersions = typeof context.checkerVersion === "string"
+    ? [context.checkerVersion]
+    : context.checkerVersion;
+  if (!currentCheckerVersions.includes(snapshot.checkerVersion)) reasons.push("Evidence checker version changed");
   return { bindingCurrent: reasons.length === 0, reasons };
 }
 

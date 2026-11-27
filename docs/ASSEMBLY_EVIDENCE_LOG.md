@@ -4501,3 +4501,46 @@ occurred. The feature is a conservative broad-phase certificate for unchanged-or
 translation only. It does not prove rotation clearance, a through-hole when the AABBs
 overlap, tool force, friction, deformation, manufacturing tolerance, physical function or
 user acceptance.
+
+## 2026-11-27 · A08.2 product evidence mode and broken verification-widget removal
+
+The Assembly panel had two check interfaces. The primary one used the documented evidence
+GET and immutable snapshot POST. A second legacy `AssemblyVerification` widget posted to
+`/api/jobs/{id}/assembly/evidence`, but that route currently exports only GET, so its
+**Check assembly** action could return HTTP 405. The duplicate widget and its static test
+were removed. The primary **Run assembly geometry checks** action is now the single product
+entry point.
+
+The primary path now supports an explicit `continuous-translation` evidence mode. The mode
+is available only when the declaration has a disassembly operation. Selecting it adds
+`evidenceMode=continuous-translation` to both the one-shot evidence GET and snapshot POST.
+Omitted mode remains sampled-only. The report and downloadable archive manifest record the
+mode, and each summarized operation includes bounded certified/tested interval counts,
+minimum certified AABB clearance and at most eight unresolved interval witnesses.
+
+Snapshot checker versions are now:
+
+- `assembly-evidence/v6-sampled`
+- `assembly-evidence/v6-continuous-translation`
+
+Parser checks require a v6 report's mode to match its checker version. Legacy records
+without an evidence mode remain readable and historical. History evaluation accepts both
+current modes because each record explicitly labels its method. The UI shows whether a
+current or historical record used sampled poses or continuous translation.
+
+Verified behavior:
+
+- Focused assembly bundle, snapshot, prepare, path and Assembly panel tests:
+  **70 pass / 0 fail**.
+- Full unit suite: **1347 pass / 3 skip / 0 fail** across 1350 tests and 206 files.
+- The isolated route/DB/OpenSCAD-adapter test covers default sampled evidence, explicit
+  continuous evidence, invalid modes, both snapshot versions, current history and the
+  original export/evidence guards.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; both evidence routes and
+  all other API routes remain present.
+
+No browser acceptance, paid model call, deployment, full native OpenSCAD suite, `bench:all`
+or V8 run occurred. The continuous mode remains a conservative translation-only certificate.
+Rotation, AABB overlap, budget exhaustion, through-hole conservatism, tool force, physical
+function and user acceptance stay outside its claim.

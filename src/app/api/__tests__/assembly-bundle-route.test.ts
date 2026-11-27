@@ -61,7 +61,11 @@ fs.writeFileSync(out, buffer);
   const { POST: POST_ASSEMBLY_REPAIR, GET: GET_ASSEMBLY_REPAIR } = await import("@/app/api/jobs/[id]/assembly/repair/route");
   const { ASSEMBLY_REPAIR_LEDGER_FIELD, createRepairEvent, appendRepairEvent } = await import("@/lib/assembly/repair-ledger");
   const { GET: GET_SNAPSHOTS, POST: POST_SNAPSHOT } = await import("@/app/api/jobs/[id]/assembly/evidence/snapshots/route");
-  const { ASSEMBLY_EVIDENCE_FIELD } = await import("@/lib/assembly/evidence-snapshot-record");
+  const {
+    ASSEMBLY_EVIDENCE_FIELD,
+    ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION,
+    ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION,
+  } = await import("@/lib/assembly/evidence-snapshot-record");
   const { readBinaryStl, meshBounds } = await import("@/lib/geometry/stl-mesh");
   const { assemblySpecificationHash } = await import("@/lib/pipeline/assembly-spec-record");
   const { AssemblySpecSchema } = await import("@/lib/assembly/assembly-spec");
@@ -230,6 +234,7 @@ fs.writeFileSync(out, buffer);
     expect(report.reportSchemaVersion).toBe(1);
     expect(report.sourceSha256).toBe(sourceHash);
     expect(report.specificationSha256).toBe(contractHash);
+    expect(report.evidenceMode).toBe("sampled");
     expect(report.archiveSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(report.contract.evidenceCurrent).toBe(false);
     expect(report.disassembly.status).toBe("NOT_RUN");
@@ -240,6 +245,7 @@ fs.writeFileSync(out, buffer);
     expect((await GET_EVIDENCE(new Request(url(sourceHash, contractHash)) as never, context(job.id))).status).toBe(401);
     expect((await GET_EVIDENCE(admin(url("0".repeat(64), contractHash)), context(job.id))).status).toBe(409);
     expect((await GET_EVIDENCE(admin(url(sourceHash, "0".repeat(64))), context(job.id))).status).toBe(409);
+    expect((await GET_EVIDENCE(admin(url(sourceHash, contractHash) + "&evidenceMode=unknown"), context(job.id))).status).toBe(400);
   });
 
   test("evidence exposes raw sampled PASS separately from unconfirmed gated NOT_RUN", async () => {
@@ -263,6 +269,19 @@ fs.writeFileSync(out, buffer);
     expect(unconfirmed.disassembly.operations[0].path.posesEvaluated).toBeGreaterThan(2);
     expect(unconfirmed.disassembly.operations[0].path.declaredPoseCount).toBeGreaterThan(2);
     expect(unconfirmed.disassembly.operations[0].path.blockedAt).toBeNull();
+    expect(unconfirmed.disassembly.operations[0].path.continuousTranslation).toBeNull();
+    const continuous = await GET_EVIDENCE(
+      admin(url(sourceHash, contractHash) + "&evidenceMode=continuous-translation"),
+      context(job.id),
+    );
+    expect(continuous.status).toBe(200);
+    const continuousReport = await continuous.json();
+    expect(continuousReport.evidenceMode).toBe("continuous-translation");
+    expect(continuousReport.disassembly.measuredStatus).toBe("PASS");
+    expect(continuousReport.disassembly.operations[0].path.continuousTranslation).toMatchObject({
+      status: "PASS",
+      method: "segment-translation-swept-aabb/v1",
+    });
 
     const derived = await readRequirementContract(job.id, job.inputRequest);
     await saveRequirementContract({ job, contract: derived.contract, expectedContractSha256: null });
@@ -322,6 +341,7 @@ fs.writeFileSync(out, buffer);
     expect((await GET_SNAPSHOTS(new Request(target) as never, context(job.id))).status).toBe(401);
     expect((await POST_SNAPSHOT(new Request(target, { method: "POST" }) as never, context(job.id))).status).toBe(401);
     expect((await POST_SNAPSHOT(admin(url("0".repeat(64), contractHash), "POST"), context(job.id))).status).toBe(409);
+    expect((await POST_SNAPSHOT(admin(url(sourceHash, contractHash) + "&evidenceMode=unknown", "POST"), context(job.id))).status).toBe(400);
     const response = await POST_SNAPSHOT(admin(target, "POST", {
       evidence: { physical: { status: "PASS" } }, report: { reportSchemaVersion: 1 },
     }), context(job.id));
@@ -333,6 +353,8 @@ fs.writeFileSync(out, buffer);
     expect(stored.snapshot.report.evidence.physical.status).toBe("NOT_RUN");
     expect(stored.snapshot.report.disassembly.measuredStatus).toBe("NOT_RUN");
     expect(stored.snapshot.snapshotSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(stored.snapshot.checkerVersion).toBe(ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION);
+    expect(stored.snapshot.report.evidenceMode).toBe("sampled");
     const history = await GET_SNAPSHOTS(admin(target), context(job.id));
     expect(history.status).toBe(200);
     expect(history.headers.get("Cache-Control")).toBe("no-store");
@@ -342,6 +364,28 @@ fs.writeFileSync(out, buffer);
     expect(list[0].bindingCurrent).toBe(true);
     expect(list[0].snapshot.snapshotSha256).toBe(stored.snapshot.snapshotSha256);
     expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
+  });
+
+  test("continuous evidence snapshots use their own current checker version", async () => {
+    const lift = [...pose]; lift[11] = 2.5;
+    const end = [...pose]; end[11] = 22.5;
+    const removable = {
+      ...spec,
+      parts: spec.parts.filter(part => part.source !== "purchased"),
+      instances: [spec.instances[0], { ...spec.instances[1], transform: lift }],
+      operations: [{ id: "remove_lid", action: "disassemble", instanceId: "lid1", tools: [], waypoints: [lift, end] }],
+    };
+    const { job, sourceHash, specHash: contractHash } = await create(source, removable);
+    const target = url(sourceHash, contractHash) + "&evidenceMode=continuous-translation";
+    const response = await POST_SNAPSHOT(admin(target, "POST"), context(job.id));
+    expect(response.status).toBe(201);
+    const stored = await response.json();
+    expect(stored.snapshot.checkerVersion).toBe(ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION);
+    expect(stored.snapshot.report.evidenceMode).toBe("continuous-translation");
+    expect(stored.snapshot.report.disassembly.operations[0].path.continuousTranslation.status).toBe("PASS");
+    const history = await GET_SNAPSHOTS(admin(url(sourceHash, contractHash)), context(job.id));
+    expect(history.status).toBe(200);
+    expect((await history.json()).snapshots[0].bindingCurrent).toBe(true);
   });
 
   test("saved evidence is immutable; same hash with a new confirmation becomes history", async () => {

@@ -214,6 +214,19 @@ test('user-triggered evidence check appears only when source and spec are curren
   expect(render(data, 'en', 'job', false)).not.toContain('Run assembly geometry checks')
 })
 
+test('continuous translation is an explicit evidence mode with one check action', () => {
+  const h = 'a'.repeat(64)
+  const removable = {
+    ...spec,
+    operations: [{ id: 'remove_pin', action: 'disassemble', instanceId: 'pin1', tools: [], waypoints: [identity, [...identity.slice(0, 11), 10, 0, 0, 0, 1]] }],
+  }
+  const html = render({ spec: removable, stale: false, sourceSha256: h, currentSourceSha256: h, specSha256: 'c'.repeat(64), evidence }, 'en', 'job')
+  expect(html).toContain('Require continuous translation certificate')
+  expect(html).toContain('Rotating paths, swept-envelope overlap and budget exhaustion remain NOT_RUN.')
+  expect(html.match(/Run assembly geometry checks/g)?.length).toBe(1)
+  expect(html).not.toContain('Check assembly')
+})
+
 test('evidence request is version-bound and refuses a mismatched report', async () => {
   const sourceSha256 = 'b'.repeat(64)
   const specSha256 = 'c'.repeat(64)
@@ -235,6 +248,16 @@ test('evidence request is version-bound and refuses a mismatched report', async 
   expect(conflict.error).toContain('changed')
   const invalid = await fetchAssemblyEvidence('job', '', specSha256, request)
   expect(invalid.error).toContain('unavailable')
+
+  let continuousUrl = ''
+  const continuous = await fetchAssemblyEvidence('job id', sourceSha256, specSha256, async input => {
+    continuousUrl = String(input)
+    return Response.json({ ...report, evidenceMode: 'continuous-translation' })
+  }, 'continuous-translation')
+  expect(continuous.report?.evidenceMode).toBe('continuous-translation')
+  expect(continuousUrl).toBe('/api/jobs/job%20id/assembly/evidence?sourceSha256=' + sourceSha256 + '&specSha256=' + specSha256 + '&evidenceMode=continuous-translation')
+  const missingMode = await fetchAssemblyEvidence('job', sourceSha256, specSha256, async () => Response.json(report), 'continuous-translation')
+  expect(missingMode.error).toContain('does not match')
 })
 
 test('evidence archive actions are explicit and do not claim verified functionality on page load', () => {
@@ -279,6 +302,20 @@ test('snapshot history loading and saving are authenticated and reject mismatche
   expect(conflict.error).toContain('changed')
   const missing = await fetchAssemblyEvidenceHistory('job', async () => Response.json({ snapshots: null }))
   expect(missing.error).toContain('could not be loaded')
+
+  let continuousUrl = ''
+  const continuous = await recordAssemblyEvidenceSnapshot('job id', sourceSha256, specSha256, async input => {
+    continuousUrl = String(input)
+    return Response.json({
+      id: 'stored-continuous',
+      snapshot: {
+        ...snapshot,
+        report: { ...snapshot.report, evidenceMode: 'continuous-translation' },
+      },
+    }, { status: 201 })
+  }, 'continuous-translation')
+  expect(continuous.id).toBe('stored-continuous')
+  expect(continuousUrl).toBe('/api/jobs/job%20id/assembly/evidence/snapshots?sourceSha256=' + sourceSha256 + '&specSha256=' + specSha256 + '&evidenceMode=continuous-translation')
 })
 
 test('saved versions distinguish the current declaration from an earlier source', () => {
