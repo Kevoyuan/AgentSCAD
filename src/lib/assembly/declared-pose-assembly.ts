@@ -2,6 +2,22 @@ import { validateAssemblySpec } from "./assembly-spec";
 import { assemblySpecificationHash } from "./spec-hash";
 import { checkDeclaredPoseDisassembly } from "./declared-pose-disassembly";
 
+interface DeclaredAssemblyResult {
+  method: string;
+  specificationSha256: string;
+  declaredOperationOrder: string[];
+  declaredRigidTrajectories: Array<{
+    operationId: string;
+    declaration: unknown;
+  }>;
+  evaluationOrder: string;
+  coverage: string;
+  status: "PASS" | "FAIL" | "NOT_RUN" | "ERROR";
+  reason: string;
+  elapsedMs?: number;
+  reversedEvaluation?: ReturnType<typeof checkDeclaredPoseDisassembly>;
+}
+
 /**
  * Check the explicitly declared rigid assembly sequence, using its reverse as
  * a collision-equivalent removal sequence. Before an insertion, only the base
@@ -9,7 +25,9 @@ import { checkDeclaredPoseDisassembly } from "./declared-pose-disassembly";
  * operation order and each path gives exactly that same obstacle inventory.
  * This proves sampled rigid geometric feasibility, never physical reversibility.
  */
-export function checkDeclaredPoseAssembly(input: Parameters<typeof checkDeclaredPoseDisassembly>[0]) {
+export function checkDeclaredPoseAssembly(
+  input: Parameters<typeof checkDeclaredPoseDisassembly>[0],
+): DeclaredAssemblyResult {
   const started = performance.now();
   const parsed = validateAssemblySpec(input.spec);
   if (!parsed.success) throw new Error("Invalid assembly specification");

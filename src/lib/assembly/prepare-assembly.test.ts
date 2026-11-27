@@ -451,6 +451,22 @@ describe("declared disassembly evidence", () => {
     expect(result.manifest.declaredDisassembly.results).toHaveLength(1);
   });
 
+  test("continuous removal is explicit and carries its whole-interval certificate", async () => {
+    const result = await prepareAssembly({
+      scadSource: "cube(1);",
+      spec: lidSpec(),
+      render: renderWith(plate),
+      contractGate: { evidenceCurrent: true },
+      requireContinuousTranslation: true,
+    });
+    expect(result.manifest.evidence.disassembly.status).toBe("PASS");
+    expect(result.manifest.declaredDisassembly.results[0].path?.continuousTranslation).toMatchObject({
+      status: "PASS",
+      method: "segment-translation-swept-aabb/v1",
+      unresolvedIntervals: [],
+    });
+  });
+
   test("an unconfirmed contract cannot present the same measurement as a verdict", async () => {
     const result = await prepareAssembly({ scadSource: "cube(1);", spec: lidSpec(), render: renderWith(plate), contractGate: { evidenceCurrent: false, reason: "Not confirmed." } });
     expect(result.manifest.evidence.disassembly.status).toBe("NOT_RUN");

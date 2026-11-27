@@ -42,7 +42,7 @@ function stableDisassemblyRecord<T extends { results: RemovalResult[]; elapsedMs
 
 function stableAssemblyRecord(record: Awaited<ReturnType<typeof prepareAssembly>>["manifest"]["declaredAssembly"]) {
   const { elapsedMs: _elapsedMs, ...stable } = record as typeof record & { elapsedMs?: number };
-  return "reversedEvaluation" in stable
+  return stable.reversedEvaluation
     ? { ...stable, reversedEvaluation: stableDisassemblyRecord(stable.reversedEvaluation) }
     : stable;
 }

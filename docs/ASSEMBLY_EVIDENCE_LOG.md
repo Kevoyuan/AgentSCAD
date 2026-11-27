@@ -4462,3 +4462,42 @@ Database state, `updatedAt`, `llmCallCount` and the stored visual report were id
 before and after the GET. The selected-job console contained only Three.js WebGL context
 errors from the headless host. The ignored local evidence is in
 `.gstack/browse-reports/2026-11-27-visual-review/`.
+
+## 2026-11-27 · A08.1 continuous-translation disassembly certificates (English log)
+
+`checkRigidPosePath` now has an explicit `requireContinuousTranslation` mode. For each
+consecutive pair of explicit poses with unchanged orientation, it sweeps the moving
+mesh's world AABB from the first endpoint to the second. The interval is certified only
+when this envelope is separated from every stationary obstacle AABB by more than
+`1e-6 mm`. Overlapping envelopes are recursively subdivided at conservative midpoint
+fractions under explicit depth, interval-count and wall-clock budgets. A sampled
+collision remains `FAIL`; rotation, unresolved overlap and budget exhaustion remain
+`NOT_RUN`.
+
+The declared disassembly checker, reversed assembly checker and `prepareAssembly` expose
+the option explicitly. The default product path remains sampled-only, so an existing
+report does not acquire a stronger claim merely because this checker exists. The opt-in
+report carries the method, tested/certified interval counts, bounded unresolved intervals,
+minimum certified AABB clearance and the configured depth/interval bounds.
+
+Negative regressions cover a one-degree explicit rotation that samples successfully but
+remains `NOT_RUN`, a ten-degree two-endpoint rotation rejected as insufficiently dense,
+interval-budget exhaustion, zero subdivision depth, and a through-hole whose sampled posed
+meshes are clear while its swept AABB crosses the obstacle envelope. A clear translated
+removal and its reversed insertion order pass the opt-in certificate.
+
+Verified behavior:
+
+- Focused path/disassembly/assembly/prepare tests: **58 pass / 0 fail**.
+- Full unit suite: **1348 pass / 3 skip / 0 fail** across 1351 tests and 207 files.
+- Targeted native OpenSCAD slider/key/quarter-turn suite: **14 pass / 0 fail** in
+  160.41 seconds, run serially.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; all existing routes,
+  including the visual-review and assembly routes, are present.
+
+No paid model call, deployment, `bench:all`, V8 run, or new persistence-version activation
+occurred. The feature is a conservative broad-phase certificate for unchanged-orientation
+translation only. It does not prove rotation clearance, a through-hole when the AABBs
+overlap, tool force, friction, deformation, manufacturing tolerance, physical function or
+user acceptance.

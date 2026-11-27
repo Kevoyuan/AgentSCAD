@@ -23,6 +23,10 @@ export function checkDeclaredPoseDisassembly(input: {
   maxPairTestsPerPose?: number;
   /** Offline evaluation may declare a longer deadline. Product callers leave it unset. */
   offlineEvaluation?: boolean;
+  /** Require conservative whole-interval proof for unchanged-orientation translations. */
+  requireContinuousTranslation?: boolean;
+  continuousMaxDepth?: number;
+  maxContinuousIntervals?: number;
 }) {
   const started=performance.now();
   const parsed=validateAssemblySpec(input.spec);
@@ -33,7 +37,9 @@ export function checkDeclaredPoseDisassembly(input: {
   const trajectoryExpansions:Array<{operationId:string;expansion:Omit<ReturnType<typeof sampleRigidTrajectory>,"poses">}>=[];
   const base={method:"declared-dense-pose-disassembly/v1",specificationSha256:assemblySpecificationHash(spec),
     maxPairTestsPerPose,offlineEvaluation:offline,trajectoryExpansions,
-    coverage:"Declared instances and explicit, staged rigid or ideal screw sampled poses only. Removed parts are taken to external storage; transport, support, continuous clearance, thread engagement, tools and physical function are not checked."};
+    coverage:input.requireContinuousTranslation
+      ?"Declared instances and explicit staged rigid or ideal-screw poses. Unchanged-orientation translation intervals additionally require disjoint conservative swept-AABB certificates. Rotating or unresolved intervals remain NOT_RUN. Transport, support, force, friction, thread engagement, tools and physical function are not checked."
+      :"Declared instances and explicit, staged rigid or ideal screw sampled poses only. Removed parts are taken to external storage; transport, support, continuous clearance, thread engagement, tools and physical function are not checked."};
   if(!spec.groundedInstanceId)return {...base,status:"NOT_RUN" as const,reason:"No grounded instance was declared",results:[]};
   const operations=spec.operations.filter(o=>o.action==='disassemble');
   if(!operations.length)return {...base,status:"NOT_RUN" as const,reason:"No disassembly operations were declared",results:[]};
@@ -135,7 +141,11 @@ export function checkDeclaredPoseDisassembly(input: {
         obstacles:Object.fromEntries(others.map(i=>[i.id,input.meshes[i.partId]])),
         obstacleTransforms:Object.fromEntries(others.map(i=>[i.id,i.transform])),
         poses:op.waypoints,maxTranslationStepMm,maxRotationStepDeg,requireSeparatedEnd:true,budgetMs:remainingMs,
-        maxPairTestsPerPose,offlineEvaluation:offline});
+        maxPairTestsPerPose,offlineEvaluation:offline,
+        requireContinuousTranslation:input.requireContinuousTranslation,
+        continuousMaxDepth:input.continuousMaxDepth,
+        maxContinuousIntervals:input.maxContinuousIntervals,
+      });
       status=path.status;
       if(status==="PASS" && performance.now()-started>budgetMs) {
         status="NOT_RUN";results.push({...entry,status,reason:`Declared sequence exceeded its ${budgetMs} ms evaluation budget`,path});continue;

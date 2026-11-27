@@ -239,7 +239,7 @@ test("seated quarter-turn capture requires lift, rotation and translation in ord
   for(const poses of [quarterTurnPath(0),quarterTurnPath(-90),quarterTurnPath(-45,1)]) {
     const result=checkRigidPosePath({...options,poses,requireSeparatedEnd:true});
     expect(result.status).toBe("FAIL");
-    expect("blockedAt" in result && result.blockedAt.poseIndex).toBeGreaterThan(0);
+    expect(result.blockedAt?.poseIndex).toBeGreaterThan(0);
   }
 },120000);
 

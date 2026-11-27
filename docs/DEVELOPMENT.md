@@ -249,8 +249,24 @@ The ordered, evidence-gated task breakdown is [`ASSEMBLY_EXECUTION_BACKLOG.md`](
 
 The response carries source/spec/archive hashes, `evidence` statuses and reasons, contract confirmation, raw/gated disassembly results, sampled pose counts/steps, first blocking instance and optional fit measurements. **No result is persisted in A01**, and no `accepted`, `validated`, or `exported` outcome is recorded. On confirmation or source changes the user must run the check again; A02 explicitly covers durable snapshots and invalidation. A printed `PASS` only applies to its exact sampled method, artifact versions and requirements; a raw PASS under an unconfirmed contract is exposed but not promoted. No browser preview, simulation or physical test is silently inferred.
 
+## A08.1 — explicit continuous-translation removal certificates
 
+`checkRigidPosePath` accepts an opt-in `requireContinuousTranslation` mode for paths
+made from explicit poses. Consecutive poses with unchanged orientation are evaluated as
+translation intervals. The moving mesh's endpoint world AABBs define a swept AABB. A gap
+greater than `1e-6 mm` from every stationary obstacle AABB certifies that interval without
+sampling assumptions. An overlapping envelope is recursively subdivided under an explicit
+depth, interval-count and wall-clock budget. Rotation, unresolved overlap and budget
+exhaustion remain `NOT_RUN`; a witnessed sampled collision remains `FAIL`.
 
+The same option is propagated through declared disassembly, reversed declared assembly and
+`prepareAssembly`. Default product preparation remains sampled-only. When enabled, the
+report records certified/tested interval counts, bounded unresolved intervals and minimum
+certified clearance. This is a conservative broad-phase certificate for translation only.
+It does not resolve a through-hole whose AABB crosses the obstacle envelope, and it proves
+nothing about force, friction, deformation, tools, tolerances or physical function. A
+production requirement or snapshotted evidence must bump the relevant checker version and
+keep every unresolved status visible.
 
 
 
