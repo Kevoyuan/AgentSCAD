@@ -8,6 +8,9 @@ hinge_length = 50;
 hinge_width = 20;
 hinge_thickness = 6;
 hole_spacing = 30;
+identity_decoy = false;
+identity_decoy_offset = 4.9;
+identity_decoy_diameter = 1.0;
 agentscad_part = "all";
 
 module fitting_hole(diameter, height) {
@@ -22,6 +25,9 @@ module hinge_body() {
       fitting_hole(target_hole_diameter, hinge_thickness);
     translate([hole_spacing / 2, 0, 0])
       fitting_hole(locating_hole_diameter, hinge_thickness);
+    if (identity_decoy)
+      translate([-hole_spacing / 2 + identity_decoy_offset, 0, 0])
+        fitting_hole(identity_decoy_diameter, hinge_thickness);
   }
 }
 

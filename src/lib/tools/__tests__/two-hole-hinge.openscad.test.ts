@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "bun:test";
 import { renderAssemblyParts } from "../assembly-part-renderer";
+import { writeScadParameters } from "../scad-parameter-writer";
 import { measureCylindricalFeature } from "../../geometry/cylindrical-feature";
 import { measureRevoluteFit } from "../../assembly/fit-measurement";
 
@@ -83,9 +84,9 @@ test("parameterized two-hole hinge follows its independent target and locating-h
   const scadSource = await readFile(sourcePath, "utf8");
 
   for (const testCase of cases) {
+    const parameterizedSource = writeScadParameters(scadSource, testCase.parameters);
     const rendered = await renderAssemblyParts({
-      scadSource,
-      parameters: testCase.parameters,
+      scadSource: parameterizedSource,
       parts: [{ partId: "body", selector: "body" }, { partId: "pin", selector: "pin" }],
     });
     const body = rendered.find(part => part.partId === "body")!;
@@ -149,4 +150,42 @@ test("parameterized two-hole hinge follows its independent target and locating-h
       expect(target.diameterMm!.max, testCase.id).toBeCloseTo(8.3, 3);
     }
   }
+}, 300000);
+
+test("two-hole hinge keeps a decoy bore ambiguous beyond the declared target window", async () => {
+  const scadSource = await readFile(sourcePath, "utf8");
+  const rendered = await renderAssemblyParts({
+    scadSource: writeScadParameters(scadSource, {
+      pin_diameter: 8,
+      identity_decoy: true,
+    }),
+    parts: [{ partId: "body", selector: "body" }, { partId: "pin", selector: "pin" }],
+  });
+  const body = rendered.find(part => part.partId === "body")!;
+  const pin = rendered.find(part => part.partId === "pin")!;
+
+  const narrow = measureRevoluteFit({
+    spec: spec(),
+    connectionId: "hinge",
+    meshes: { body: body.stl, pin: pin.stl },
+    boreInstanceId: "body1",
+  });
+  expect(narrow.status).toBe("MEASURED");
+  expect(narrow.boreIdentity.status).toBe("BOUND");
+  expect(narrow.boreIdentity.candidateCounts).toEqual([1, 1]);
+
+  const broadSpec = spec();
+  broadSpec.connections[0].boreIdentityToleranceMm = 5;
+  const broad = measureRevoluteFit({
+    spec: broadSpec,
+    connectionId: "hinge",
+    meshes: { body: body.stl, pin: pin.stl },
+    boreInstanceId: "body1",
+  });
+  expect(broad.status).toBe("MEASURED");
+  expect(broad.boreIdentity.status).toBe("AMBIGUOUS");
+  expect(broad.boreIdentity.candidateCounts).toEqual([2]);
+  expect(broad.boreIdentity.candidateOffsetsMm[0][0]).toBeLessThan(1e-4);
+  expect(broad.boreIdentity.candidateOffsetsMm[0][1]).toBeCloseTo(4.9, 2);
+  expect(broad.boreIdentity.reason).toContain("2 circular void candidates");
 }, 300000);
