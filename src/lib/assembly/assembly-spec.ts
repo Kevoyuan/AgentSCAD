@@ -76,6 +76,11 @@ const connection = z.object({
    * their exact hash; without it a fit measurement must be told the role.
    */
   boreInstanceId: id.optional(),
+  /**
+   * Explicit lateral tolerance for independently binding the bore axis to one
+   * circular void contour. Omission keeps intended-feature identity NOT_RUN.
+   */
+  boreIdentityToleranceMm: finite.positive().max(5).optional(),
   /** Signed millimetre offsets along frameA's axis, not world Z or frameB.
    * Proposed measurement scope, never proof of the whole mating surface. */
   fitStationsMm: z.array(finite).min(2).max(16)
@@ -194,6 +199,9 @@ export const AssemblySpecSchema = z.object({
     if (c.a === c.b) issue(["connections", i], "A connection requires two distinct instances");
     if (c.boreInstanceId !== undefined && c.boreInstanceId !== c.a && c.boreInstanceId !== c.b) {
       issue(["connections", i, "boreInstanceId"], "Bore instance must be one of the connection's instances");
+    }
+    if (c.boreIdentityToleranceMm !== undefined && c.boreInstanceId === undefined) {
+      issue(["connections", i, "boreIdentityToleranceMm"], "A bore identity tolerance requires boreInstanceId");
     }
   });
   spec.motions.forEach((m, i) => {

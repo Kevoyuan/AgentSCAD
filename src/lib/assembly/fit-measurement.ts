@@ -9,7 +9,9 @@
 import { validateAssemblySpec } from "./assembly-spec";
 import { measureCylindricalFeature, type CylindricalFeatureMeasurement } from "../geometry/cylindrical-feature";
 import { extentAlongAxis, normalize, readBinaryStl, type Vec3 } from "../geometry/stl-mesh";
-import type { SectionRoleEvidence } from "../geometry/section-feature-role";
+import { observeSectionFeatureRole, type SectionRoleEvidence } from "../geometry/section-feature-role";
+import { measureCircularSections } from "../geometry/circular-section";
+import { buildBvh, classifyClosedSolidPoint, placeBvh } from "../geometry/mesh-collision";
 
 export interface FitSide {
   instanceId: string;
@@ -35,6 +37,21 @@ export interface SampledRadialEnclosure {
   coverage: string;
 }
 
+export interface BoreIdentityEvidence {
+  method: "declared-axis-circular-void-binding/v1";
+  status: "BOUND" | "AMBIGUOUS" | "NOT_RUN";
+  reason: string;
+  targetToleranceMm: number | null;
+  stationsRequested: number;
+  stationsBound: number;
+  candidateCounts: number[];
+  candidateOffsetsMm: number[][];
+  omittedCandidatesPerStation: number[];
+  maximumCenterOffsetMm: number | null;
+  centerClusterToleranceMm: number;
+  coverage: string;
+}
+
 export interface RevoluteFitMeasurement {
   status: "MEASURED" | "ERROR" | "NOT_RUN";
   reason: string;
@@ -45,6 +62,8 @@ export interface RevoluteFitMeasurement {
   clearanceMm: { min: number; max: number } | null;
   /** Compatibility field for the newer product readers; null when not measured. */
   radialEnclosure?: SampledRadialEnclosure | null;
+  /** Independently scanned circular-void candidates around the declared bore axis. */
+  boreIdentity: BoreIdentityEvidence;
   /** Alignment of the two measured axes in the assembly frame. */
   axis: { offsetMm: number; angleDeg: number } | null;
   stationsMm: number[];
@@ -58,6 +77,8 @@ export interface RevoluteFitMeasurement {
 export interface FitRequirement {
   connectionId: string;
   diametralClearanceMm: { min: number; max: number };
+  /** Explicit local tolerance for binding the declared bore axis to a unique void contour. */
+  boreIdentityToleranceMm?: number;
   /** Optional alignment limits. Omitted limits are not asserted, not assumed satisfied. */
   maxAxisOffsetMm?: number;
   maxAxisAngleDeg?: number;
@@ -70,6 +91,7 @@ export interface FitAssessment {
 }
 
 const MAX_MESH_BYTES = 64 * 1024 * 1024;
+const IDENTITY_CENTER_CLUSTER_MM = 1e-3;
 
 function applyPoint(matrix: number[], point: Vec3): Vec3 {
   return [
@@ -87,6 +109,102 @@ function applyDirection(matrix: number[], direction: Vec3): Vec3 {
   ]);
 }
 
+function lateralDistanceToAxis(point: Vec3, origin: Vec3, direction: Vec3): number {
+  const delta = [point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]];
+  const along = delta[0] * direction[0] + delta[1] * direction[1] + delta[2] * direction[2];
+  return Math.hypot(
+    delta[0] - direction[0] * along,
+    delta[1] - direction[1] * along,
+    delta[2] - direction[2] * along,
+  );
+}
+
+function bindBoreIdentity(input: {
+  stl: Buffer;
+  axis: { origin: Vec3; direction: Vec3 };
+  stationsMm: number[];
+  targetToleranceMm: number;
+  maxRadiusMm: number;
+}): BoreIdentityEvidence {
+  const base: BoreIdentityEvidence = {
+    method: "declared-axis-circular-void-binding/v1",
+    status: "NOT_RUN",
+    reason: "",
+    targetToleranceMm: input.targetToleranceMm,
+    stationsRequested: input.stationsMm.length,
+    stationsBound: 0,
+    candidateCounts: [],
+    candidateOffsetsMm: [],
+    omittedCandidatesPerStation: [],
+    maximumCenterOffsetMm: null,
+    centerClusterToleranceMm: IDENTITY_CENTER_CLUSTER_MM,
+    coverage: "Closed circular void contours in the sampled planes. The declared frame supplies the target; contour identity is not inferred from names, colours or generation rationale.",
+  };
+  if (!Number.isFinite(input.targetToleranceMm) || input.targetToleranceMm <= 0 || input.targetToleranceMm > 5) {
+    return { ...base, reason: "The bore identity tolerance must be greater than 0 and at most 5 mm." };
+  }
+  try {
+    const mesh = readBinaryStl(input.stl);
+    const solid = placeBvh(buildBvh(mesh));
+    const direction = normalize(input.axis.direction);
+    let maximumCenterOffsetMm: number | null = null;
+    for (let index = 0; index < input.stationsMm.length; index++) {
+      const station = input.stationsMm[index];
+      const planeOrigin: Vec3 = [
+        input.axis.origin[0] + direction[0] * station,
+        input.axis.origin[1] + direction[1] * station,
+        input.axis.origin[2] + direction[2] * station,
+      ];
+      const section = measureCircularSections({
+        stl: input.stl,
+        origin: planeOrigin,
+        normal: direction,
+        radiusMm: { min: 1e-4, max: input.maxRadiusMm },
+      });
+      const voidCenters: Vec3[] = [];
+      for (const circle of section.circles) {
+        if (classifyClosedSolidPoint(circle.center, solid) !== "OUTSIDE") continue;
+        if (voidCenters.some(center => Math.hypot(
+          center[0] - circle.center[0],
+          center[1] - circle.center[1],
+          center[2] - circle.center[2],
+        ) <= IDENTITY_CENTER_CLUSTER_MM)) continue;
+        voidCenters.push(circle.center);
+      }
+      const offsets = voidCenters.map(center => lateralDistanceToAxis(center, input.axis.origin, direction));
+      const matching = offsets.filter(offset => offset <= input.targetToleranceMm).sort((a, b) => a - b);
+      base.candidateCounts.push(matching.length);
+      base.candidateOffsetsMm.push(matching.slice(0, 8));
+      base.omittedCandidatesPerStation.push(Math.max(0, matching.length - 8));
+      if (matching.length > 1) {
+        return {
+          ...base,
+          status: "AMBIGUOUS",
+          reason: `Station ${station.toFixed(3)} mm contains ${matching.length} circular void candidates within the ${input.targetToleranceMm} mm target tolerance.`,
+        };
+      }
+      if (matching.length === 0) {
+        return {
+          ...base,
+          reason: `Station ${station.toFixed(3)} mm contains no circular void candidate within the ${input.targetToleranceMm} mm target tolerance.`,
+        };
+      }
+      base.stationsBound++;
+      maximumCenterOffsetMm = maximumCenterOffsetMm === null
+        ? matching[0]
+        : Math.max(maximumCenterOffsetMm, matching[0]);
+    }
+    return {
+      ...base,
+      status: "BOUND",
+      maximumCenterOffsetMm,
+      reason: `Exactly one circular void centre was independently found within ${input.targetToleranceMm} mm of the declared bore axis at every sampled station.`,
+    };
+  } catch (error) {
+    return { ...base, reason: error instanceof Error ? error.message : "Circular bore identity could not be measured." };
+  }
+}
+
 /**
  * `boreInstanceId` must be supplied: the mesh alone cannot tell a bore from a
  * shaft, and inferring the role from the larger diameter would make every
@@ -98,17 +216,47 @@ export function measureRevoluteFit(input: {
   /** Part meshes in part-local coordinates, keyed by part ID. */
   meshes: Record<string, Buffer>;
   boreInstanceId: string;
+  boreIdentityToleranceMm?: number;
   stationsMm?: number[];
   rays?: number;
   maxRadiusMm?: number;
 }): RevoluteFitMeasurement {
   const unknowns = [
     "The caller selects the feature role; sampled centres are checked against closed-solid material, not semantic part identity.",
+    "Circular-void identity covers only the explicitly declared lateral tolerance and sampled planes.",
     "Only the sampled axial stations are measured; other stations are not covered.",
     "Radial clearance is measured, not assembly, motion or physical function.",
   ];
-  const base: RevoluteFitMeasurement = { status: "NOT_RUN", reason: "", connectionId: input.connectionId, bore: null, shaft: null, clearanceMm: null, axis: null, stationsMm: [], stationSource: "not-selected", unknowns };
   const parsed = validateAssemblySpec(input.spec);
+  const declaredIdentityToleranceMm = input.boreIdentityToleranceMm
+    ?? (parsed.success ? parsed.data.connections.find(item => item.id === input.connectionId)?.boreIdentityToleranceMm : undefined);
+  const identityBase: BoreIdentityEvidence = {
+    method: "declared-axis-circular-void-binding/v1",
+    status: "NOT_RUN",
+    reason: "No explicit bore identity tolerance was declared, so the intended circular void remains unbound.",
+    targetToleranceMm: declaredIdentityToleranceMm ?? null,
+    stationsRequested: 0,
+    stationsBound: 0,
+    candidateCounts: [],
+    candidateOffsetsMm: [],
+    omittedCandidatesPerStation: [],
+    maximumCenterOffsetMm: null,
+    centerClusterToleranceMm: IDENTITY_CENTER_CLUSTER_MM,
+    coverage: "Not measured. A numerical or visual label alone is not independent feature identity.",
+  };
+  const base: RevoluteFitMeasurement = {
+    status: "NOT_RUN",
+    reason: "",
+    connectionId: input.connectionId,
+    bore: null,
+    shaft: null,
+    clearanceMm: null,
+    axis: null,
+    boreIdentity: identityBase,
+    stationsMm: [],
+    stationSource: "not-selected",
+    unknowns,
+  };
   if (!parsed.success) return { ...base, status: "ERROR", reason: "Invalid assembly specification." };
   const spec = parsed.data;
   const connection = spec.connections.find((item) => item.id === input.connectionId);
@@ -193,7 +341,15 @@ export function measureRevoluteFit(input: {
       };
       seedOffsetMm = Math.max(...measurement.stations.map((station) => Math.hypot(station.center[0], station.center[1])));
     }
-    return { instanceId: side.id, partId, role, measurement, roleCheck: null, axisInAssembly, seedOffsetMm };
+    const roleCheck = measurement.status === "MEASURED"
+      ? observeSectionFeatureRole({
+          stl,
+          axis: frame,
+          stationsMm: localStations,
+          centers: measurement.stations.map(station => station.center),
+        })
+      : null;
+    return { instanceId: side.id, partId, role, measurement, roleCheck, axisInAssembly, seedOffsetMm };
   };
 
   const boreInstance = input.boreInstanceId === instanceA.id ? instanceA : instanceB;
@@ -211,6 +367,15 @@ export function measureRevoluteFit(input: {
   const shaft = measure(shaftInstance, shaftPart.id, shaftMesh, shaftFrame, "shaft", shaftStations);
   if (bore.measurement.status !== "MEASURED") return { ...base, bore, shaft, stationsMm: stations, status: "ERROR", reason: `The bore could not be measured: ${bore.measurement.reason}` };
   if (shaft.measurement.status !== "MEASURED") return { ...base, bore, shaft, stationsMm: stations, status: "ERROR", reason: `The shaft could not be measured: ${shaft.measurement.reason}` };
+  const boreIdentity = declaredIdentityToleranceMm === undefined
+    ? base.boreIdentity
+    : bindBoreIdentity({
+        stl: boreMesh,
+        axis: boreFrame,
+        stationsMm: boreStations,
+        targetToleranceMm: declaredIdentityToleranceMm,
+        maxRadiusMm: input.maxRadiusMm ?? 50,
+      });
 
   const boreDiameter = bore.measurement.diameterMm!;
   const shaftDiameter = shaft.measurement.diameterMm!;
@@ -242,6 +407,7 @@ export function measureRevoluteFit(input: {
     bore,
     shaft,
     clearanceMm,
+    boreIdentity,
     radialEnclosure: {
       method: "sampled-mesh-radial-enclosure/v1",
       status: "NOT_RUN",

@@ -474,6 +474,18 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
               <p>{fit.reason}</p>
               {fit.diametralClearanceMm && <p className="text-[var(--shell-text-label)]">{t('Candidate diametral clearance')}: {fit.diametralClearanceMm.min.toFixed(3)}–{fit.diametralClearanceMm.max.toFixed(3)} mm</p>}
               {fit.axisOffsetMm !== null && <p className="text-[var(--shell-text-label)]">{t('Candidate axis offset')}: {fit.axisOffsetMm.toFixed(3)} mm</p>}
+              <div className="text-[var(--shell-text-label)]">
+                <p>{t('Bore identity')}: {fit.boreIdentity.status}</p>
+                <p>{fit.boreIdentity.reason}</p>
+                {fit.boreIdentity.targetToleranceMm !== null && <p>{t('Target tolerance')}: {fit.boreIdentity.targetToleranceMm.toFixed(3)} mm · {t('Candidates per sampled station')}: {fit.boreIdentity.candidateCounts.join(', ') || t('not measured')}</p>}
+                {fit.boreIdentity.maximumCenterOffsetMm !== null && <p>{t('Maximum bound center offset')}: {fit.boreIdentity.maximumCenterOffsetMm.toFixed(6)} mm</p>}
+                {fit.boreIdentity.candidateOffsetsMm.some(offsets => offsets.length > 1) && <details>
+                  <summary className="cursor-pointer">{t('Candidate center offsets')}</summary>
+                  <ul className="mt-1 space-y-1">{fit.boreIdentity.candidateOffsetsMm.map((offsets, index) =>
+                    <li key={index}>{t('Sampled station')} {index + 1}: {offsets.map(offset => offset.toFixed(6)).join(', ')}{fit.boreIdentity.omittedCandidatesPerStation[index] ? ` +${fit.boreIdentity.omittedCandidatesPerStation[index]}` : ''} mm</li>,
+                  )}</ul>
+                </details>}
+              </div>
               {fit.radialEnclosure && <div className="text-[var(--shell-text-label)]">
                 <p>{t("Sampled radial clearance margin")}: {fit.radialEnclosure.status}
                   {fit.radialEnclosure.minimumMarginMm !== null ? " · " + fit.radialEnclosure.minimumMarginMm.toFixed(4) + " mm" : ""}

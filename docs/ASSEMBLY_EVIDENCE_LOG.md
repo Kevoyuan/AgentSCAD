@@ -4544,3 +4544,48 @@ No browser acceptance, paid model call, deployment, full native OpenSCAD suite, 
 or V8 run occurred. The continuous mode remains a conservative translation-only certificate.
 Rotation, AABB overlap, budget exhaustion, through-hole conservatism, tool force, physical
 function and user acceptance stay outside its claim.
+
+## 2026-11-27 · A04.4 explicit local bore identity binding (English log)
+
+A revolute or prismatic fit can now declare `boreIdentityToleranceMm` together with
+`boreInstanceId`. The tolerance is explicit, greater than zero and at most 5 mm. At every
+selected `frameA` station, the verifier scans actual mesh sections for closed circular
+contours, classifies each contour centre against the closed solid, collapses concentric
+inner/outer contours with a `1e-3 mm` numerical cluster tolerance, and counts distinct void
+centres within the declared lateral target tolerance.
+
+Exactly one candidate at every station yields `BOUND`. Multiple near-target circular voids
+yield `AMBIGUOUS`. No candidate, no declared tolerance, unsupported section topology or a
+scan failure yields `NOT_RUN`. Reports preserve per-station candidate counts, up to eight
+candidate centre offsets per station, omitted candidate counts and maximum bound-centre
+offset.
+
+Numeric fit measurement remains separate. A numeric `measuredStatus` may remain `PASS`,
+while assembly evidence cannot pass unless requested bore identity is `BOUND`.
+`manifest.fitBinding.featureIdentityStatus` now exposes the aggregate
+`BOUND|AMBIGUOUS|NOT_RUN` value. The schema field is optional, so legacy declarations keep
+their canonical hash and continue with identity `NOT_RUN`. Evidence snapshot versions move
+to `assembly-evidence/v7-sampled` and `assembly-evidence/v7-continuous-translation`.
+
+Tests use two equal-radius non-overlapping circular voids. A narrow target tolerance binds
+the intended centre only. A broad target tolerance containing both centres reports
+`AMBIGUOUS`, including measured offsets `0` and approximately `1.5 mm`. The obsolete
+no-tolerance path remains `NOT_RUN`. The fixture also verifies independent section-role
+classification reports the sampled target as a bore and that the skill/contract guidance
+preserves the new optional field.
+
+Verified behavior:
+
+- Focused fit, contract bridge, requirement extraction, prepare, bundle, route, snapshot,
+  UI and skill-registry tests pass.
+- Full unit suite: **1351 pass / 3 skip / 0 fail** across 1354 tests and 206 files.
+- Isolated API/DB/OpenSCAD-adapter assembly route integration passes.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; all API routes remain
+  present.
+
+This establishes only identity relative to an explicit local axis and tolerance. It does
+not infer the user's intended feature from names or prose, prove continuity between sampled
+planes, calibrate the tolerance, identify non-circular features, verify the complete bearing
+length, establish physical fit or record user acceptance. No paid model call, browser
+acceptance, deployment, full native OpenSCAD suite, `bench:all` or V8 run occurred.

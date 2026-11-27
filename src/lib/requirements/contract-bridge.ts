@@ -47,6 +47,9 @@ export function toFitRequirements(
     connectionId: connection.id,
     boreInstanceId,
     diametralClearanceMm: { min: clearance.expected.min, max: clearance.expected.max },
+    ...(connection.boreIdentityToleranceMm !== undefined
+      ? { boreIdentityToleranceMm: connection.boreIdentityToleranceMm }
+      : {}),
   }];
 }
 

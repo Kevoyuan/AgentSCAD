@@ -265,8 +265,8 @@ certificate** mode. Both the one-shot evidence GET and the immutable snapshot PO
 `evidenceMode=continuous-translation`; omission keeps the sampled-only behavior. Reports
 record the selected mode on every operation with certified/tested interval counts, bounded
 unresolved intervals and minimum certified clearance. Snapshot checker versions are
-`assembly-evidence/v6-sampled` and `assembly-evidence/v6-continuous-translation`, so every
-pre-v6 record remains inspectable but historical.
+`assembly-evidence/v7-sampled` and `assembly-evidence/v7-continuous-translation`, so every
+pre-v7 record remains inspectable but historical.
 
 The duplicate legacy verification widget was removed. It posted to a route that no longer
 existed and could show a second, nonfunctional **Check assembly** action. The existing
@@ -337,6 +337,26 @@ The deterministic `checkRigidPosePath` returns the first blocking (FAIL) sample 
 
 For `UNKNOWN`, the same checker returns a bounded `undecidedAt` with the specific zero-based pose, obstacle instance, reason, tested pairs, and whether the triangle-pair budget was exhausted. It records `testedTrianglePairs` across the evaluated sequence, plus the original sampling bounds. The A01/A02 evidence report and UI display these details; status remains NOT_RUN for undecided and FAIL for actual blocking observations. Checks are still only at discrete declared poses; no swept volume, minimum clearance, contact depth, tools, loading or physical assembly is established. Evidence checker v3 marks pre-v3 saved reports historical.
 
+
+## A04.4 — explicit local circular-void identity binding
+
+A connection can declare `boreIdentityToleranceMm` together with its existing
+`boreInstanceId`. The value must be greater than zero and no more than 5 mm. At each
+selected `frameA` station, the verifier extracts closed circular contours independently
+of the declared centre, classifies each candidate centre as solid or void, clusters
+concentric contours within `1e-3 mm`, and counts distinct void centres within the explicit
+target tolerance. Every station must have exactly one candidate for `BOUND`. A second
+near-target circular void produces `AMBIGUOUS`; no candidate, no declared tolerance,
+unsupported topology or unavailable section scan remains `NOT_RUN`.
+
+The fit report includes candidate counts, bounded candidate offsets, omitted candidate
+counts and the maximum bound-centre offset. Numeric fit remains separate: its raw
+`measuredStatus` may pass, while assembly evidence cannot pass without `BOUND` identity.
+`manifest.fitBinding.featureIdentityStatus` aggregates the result. This establishes
+identity relative to the declared local axis and tolerance only. It is not calibrated
+metrology, continuity between planes, whole-bearing coverage, physical fit or user
+intent inference. The mode-specific evidence versions advance to v7 because assembly
+identity semantics changed.
 
 ## A04.3 — sampled radial enclosure guard against false nominal clearance PASS
 

@@ -79,6 +79,19 @@ describe("contract to fit requirement", () => {
     expect(toFitRequirements(contract, declared)[0].boreInstanceId).toBe("bore-instance");
     expect(() => toFitRequirements(contract, spec())).toThrow("does not name which instance carries the bore");
   });
+
+  test("an explicit bore identity tolerance travels with the fit requirement", () => {
+    const contract = deriveRequirementContract({ request: "铰链，直径间隙 0.1 到 0.3 mm" });
+    const declared = spec([{
+      id: "joint", type: "revolute", a: "bore-instance", b: "shaft-instance",
+      frameA: axis, frameB: axis, range: null, pitchMm: null, ratio: null,
+      boreInstanceId: "bore-instance", boreIdentityToleranceMm: 0.25, allowedContact: [],
+    }]);
+    expect(toFitRequirements(contract, declared)[0]).toMatchObject({
+      boreInstanceId: "bore-instance",
+      boreIdentityToleranceMm: 0.25,
+    });
+  });
 });
 
 describe("request to measured evidence", () => {
