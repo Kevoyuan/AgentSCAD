@@ -4815,8 +4815,22 @@ Verified behavior:
   rejects a mismatched archive header.
 - UI tests confirm the action and allowed-contact readout render without creating a canvas
   or starting a request on panel load.
+- Turbopack is scoped to the repository root, so a parent lockfile no longer widens file
+  tracing.
+- The build/start scripts now copy and load standalone static assets from the selected
+  build directory, including `AGENTSCAD_BUILD_DIR=.next-build`.
 - Typecheck, full lint and production build pass with `AGENTSCAD_BUILD_DIR=.next-build`.
 
-No real browser WebGL screenshot, viewport resize confirmation, collision highlight,
-motion playback, contact measurement, `bench:all` or V8 run occurred. A05 remains partial
-until browser rendering evidence and the remaining interaction checks exist.
+The production standalone build was also exercised in headless Chromium with SwiftShader
+WebGL against an isolated SQLite database and the original two-piece hinge fixture. The
+real Job panel showed the explicit action and one canvas containing two placed parts. WebGL
+initialized, an orbit drag changed the canvas screenshot SHA-256 from
+`840dd0df…` to `8a698f56…`, and a resize from 1600×1000 to 1200×800 reflowed the canvas
+without losing it. The run produced no page exception, failed response or failed static
+asset. The Job retained zero outcomes, zero version rows and zero model calls.
+
+The local ignored evidence files are under
+`.agentscad/experiments/a05-full-scene-2026-11-27/`. Browser verification covers one
+two-generated-part desktop fixture. Collision highlight, motion playback, contact
+measurement, purchased-part negative browser flow, narrower form factors and other browsers
+remain pending. No `bench:all` or V8 run occurred.
