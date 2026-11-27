@@ -1,4 +1,6 @@
-import { mkdtemp, stat, writeFile } from "fs/promises";
+import { writeScadParameters } from "@/lib/tools/scad-parameter-writer";
+import { meshBounds, readBinaryStl } from "@/lib/geometry/stl-mesh";
+import { mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
 import os from "os";
 import path from "path";
 import { $ } from "bun";
@@ -32,6 +34,34 @@ if (!openscadAvailable) {
 const describeOpenScad = openscadAvailable ? describe : describe.skip;
 
 describeOpenScad("scad-renderer OpenSCAD integration", () => {
+  test("edited spacer variants preserve the two side allowances and fixed thickness", async () => {
+    const source = [
+      "span = 12;",
+      "allowance = 2;",
+      "cube([span + 2 * allowance, span, 4]);",
+    ].join("\n");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "agentscad-spacer-"));
+    async function measure(model: string, span: number, allowance: number) {
+      const input = path.join(dir, "variant.scad");
+      const output = path.join(dir, "variant.stl");
+      await writeFile(input, writeScadParameters(model, { span, allowance }));
+      await $`${process.env.OPENSCAD_BIN || "openscad"} --export-format binstl -o ${output} ${input}`.quiet();
+      const { min, max } = meshBounds(readBinaryStl(await readFile(output)));
+      return max.map((end, axis) => end - min[axis]);
+    }
+    try {
+      for (const [span, allowance] of [[12, 2], [8, 0], [20, 2], [20, 4]]) {
+        expect(await measure(source, span, allowance)).toEqual([span + 2 * allowance, span, 4]);
+      }
+      // A hardcoded width matches the default but fails the edited variant.
+      const frozen = source.replace("span + 2 * allowance", "16");
+      expect(await measure(frozen, 12, 2)).toEqual([16, 12, 4]);
+      expect(await measure(frozen, 20, 4)).toEqual([16, 20, 4]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("renders SCAD source to STL and PNG artifacts", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "agentscad-openscad-test-"));
     const scadPath = path.join(tempDir, "model.scad");
