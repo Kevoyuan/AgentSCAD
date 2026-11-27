@@ -1,7 +1,7 @@
 ---
 name: scad-coding
 description: Plan geometry from a persisted request-evidence contract and write valid editable OpenSCAD.
-version: 5
+version: 6
 when_to_use: A CAD request and request-evidence contract are ready for complete OpenSCAD generation.
 when_not_to_use: Intake is ambiguous, or the task is to repair an existing artifact.
 required_inputs: [user_request, request_evidence, editable_parameters]
@@ -37,7 +37,7 @@ Transforms are row-major, right-handed local-to-assembly rigid poses. A subassem
 
 For a revolute bore-and-shaft connection whose bore side is known, add optional `boreInstanceId` containing the actual instance ID stored in `a` or `b`. For example, if `a` is `"base1"` and the base carries the bore, use `"boreInstanceId":"base1"`, never the literal `"a"`. Omit it if unknown; it is not nullable. Declaring this role allows fit and hinge checks but does not prove geometry or fit.
 
-When the user has supplied a trustworthy local bore target and lateral tolerance, add `boreIdentityToleranceMm` with a finite value greater than 0 and at most 5. It requires `boreInstanceId`. The verifier scans circular void contours in the sampled `frameA` planes and reports `BOUND` only when exactly one centre lies within that tolerance at every station. Multiple near-target circular voids report `AMBIGUOUS`; omission or no candidate remains `NOT_RUN`. This binds geometry to the declared target but is not calibrated metrology or proof that the user intended that feature.
+When the user has supplied a trustworthy local bore target and lateral tolerance, add `boreIdentityToleranceMm` with a finite value greater than 0 and at most 5. It requires `boreInstanceId`. The verifier scans circular void contours in the sampled `frameA` planes and reports `BOUND` only when exactly one centre lies within that tolerance at every station. Multiple near-target circular voids report `AMBIGUOUS`. A second candidate within `max(1e-6 mm, tolerance × 1e-4)` outside the boundary also remains `AMBIGUOUS` as a numerical classification guard. Omission or no candidate remains `NOT_RUN`. This binds geometry to the declared target but is not calibrated metrology or proof that the user intended that feature.
 
 When an axial continuity sampling resolution is explicitly justified, add `boreContinuityMaxGapMm` with a finite value greater than 0 and at most 5. It requires `boreInstanceId`. The verifier samples centre-line midpoints within each interval between declared stations and reports sampled `PASS` only when every probe is outside solid material. A probe inside material reports `FAIL` and its coordinate. Ambiguous classification or omitted gap remains `NOT_RUN`. Do not describe this as continuous full-diameter clearance between probes.
 

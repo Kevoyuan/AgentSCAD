@@ -232,6 +232,28 @@ describe("revolute fit measurement", () => {
     expect(broad.boreIdentity.candidateOffsetsMm[0][0]).toBeLessThan(1e-4);
     expect(broad.boreIdentity.candidateOffsetsMm[0][1]).toBeCloseTo(1.5, 4);
     expect(broad.boreIdentity.reason).toContain("2 circular void candidates");
+
+    const boundaryDecoy = mergeStl(target, translateStl(target, 1.5001, 0));
+    const nearBoundary = measureRevoluteFit({
+      spec: spec({ boreIdentityToleranceMm: 1.5 }),
+      connectionId: "joint",
+      meshes: { bore: boundaryDecoy, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(nearBoundary.status).toBe("MEASURED");
+    expect(nearBoundary.boreIdentity.status).toBe("AMBIGUOUS");
+    expect(nearBoundary.boreIdentity.reason).toContain("classification guard");
+
+    const separatedDecoy = mergeStl(target, translateStl(target, 1.5003, 0));
+    const separated = measureRevoluteFit({
+      spec: spec({ boreIdentityToleranceMm: 1.5 }),
+      connectionId: "joint",
+      meshes: { bore: separatedDecoy, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(separated.boreIdentity.status).toBe("BOUND");
+    expect(separated.boreIdentity.nearestOutsideOffsetMm).toBeCloseTo(1.5003, 3);
+    expect(separated.boreIdentity.minimumOutsideMarginMm).toBeGreaterThan(separated.boreIdentity.classificationGuardMm);
   });
 
   test("between-station centre sampling detects a solid bridge and never claims full continuity", () => {

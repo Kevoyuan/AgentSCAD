@@ -479,6 +479,7 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
                 <p>{fit.boreIdentity.reason}</p>
                 {fit.boreIdentity.targetToleranceMm !== null && <p>{t('Target tolerance')}: {fit.boreIdentity.targetToleranceMm.toFixed(3)} mm · {t('Candidates per sampled station')}: {fit.boreIdentity.candidateCounts.join(', ') || t('not measured')}</p>}
                 {fit.boreIdentity.maximumCenterOffsetMm !== null && <p>{t('Maximum bound center offset')}: {fit.boreIdentity.maximumCenterOffsetMm.toFixed(6)} mm</p>}
+                {fit.boreIdentity.nearestOutsideOffsetMm !== null && <p>{t('Nearest outside candidate')}: {fit.boreIdentity.nearestOutsideOffsetMm.toFixed(6)} mm · {t('Classification guard')}: {fit.boreIdentity.classificationGuardMm.toFixed(6)} mm · {t('Outside margin')}: {fit.boreIdentity.minimumOutsideMarginMm?.toFixed(6)} mm</p>}
                 {fit.boreIdentity.candidateOffsetsMm.some(offsets => offsets.length > 1) && <details>
                   <summary className="cursor-pointer">{t('Candidate center offsets')}</summary>
                   <ul className="mt-1 space-y-1">{fit.boreIdentity.candidateOffsetsMm.map((offsets, index) =>

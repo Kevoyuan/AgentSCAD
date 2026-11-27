@@ -4708,3 +4708,37 @@ stations, self-intersections elsewhere, OpenSCAD parameter semantics between pos
 roundness, calibrated metrology, manufacture, physical fit or user acceptance. No paid
 model call, browser acceptance, deployment, full native OpenSCAD suite, `bench:all` or V8
 run occurred.
+
+## 2026-11-27 · A04.8 near-boundary bore identity classification guard (English log)
+
+Bore identity now applies a numerical guard of
+`max(1e-6 mm, declaredToleranceMm * 1e-4)`. If exactly one circular void lies inside the
+declared tolerance while another lies within that guard just outside the boundary, the
+result is `AMBIGUOUS` instead of `BOUND`. The report retains the nearest outside candidate,
+minimum outside margin and guard value.
+
+This addresses boundary instability from float32 STL coordinates and fitted contour-centre
+arithmetic. It does not calibrate the declared tolerance or turn the guard into a physical
+uncertainty statement.
+
+Tests use two equal circular voids separated by approximately 1.5001 mm. With a 1.5 mm
+tolerance, the near-boundary second candidate remains ambiguous because its outside margin
+falls within the guard. A candidate near 1.5003 mm is sufficiently separated and allows
+`BOUND`, with the nearest outside offset and margin retained.
+
+This semantics change advances evidence snapshots to:
+
+- `assembly-evidence/v11-sampled`
+- `assembly-evidence/v11-continuous-translation`
+
+Verified behavior:
+
+- Full unit suite: **1355 pass / 3 skip / 0 fail** across 1358 tests and 206 files.
+- Focused fit, prepare, contract bridge, extraction, snapshot, UI and skill tests pass.
+- Typecheck and full lint pass.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; all API routes remain
+  present.
+
+No paid model call, browser acceptance, deployment, full native OpenSCAD suite, `bench:all`
+or V8 run occurred. The guard is a deterministic numerical classification rule, not
+experimentally calibrated tolerance or physical inspection.

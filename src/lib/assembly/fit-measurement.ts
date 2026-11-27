@@ -49,6 +49,9 @@ export interface BoreIdentityEvidence {
   candidateOffsetsMm: number[][];
   omittedCandidatesPerStation: number[];
   maximumCenterOffsetMm: number | null;
+  nearestOutsideOffsetMm: number | null;
+  minimumOutsideMarginMm: number | null;
+  classificationGuardMm: number;
   centerClusterToleranceMm: number;
   coverage: string;
 }
@@ -176,6 +179,7 @@ function bindBoreIdentity(input: {
   targetToleranceMm: number;
   maxRadiusMm: number;
 }): BoreIdentityEvidence {
+  const classificationGuardMm = Math.max(1e-6, input.targetToleranceMm * 1e-4);
   const base: BoreIdentityEvidence = {
     method: "declared-axis-circular-void-binding/v1",
     status: "NOT_RUN",
@@ -187,6 +191,9 @@ function bindBoreIdentity(input: {
     candidateOffsetsMm: [],
     omittedCandidatesPerStation: [],
     maximumCenterOffsetMm: null,
+    nearestOutsideOffsetMm: null,
+    minimumOutsideMarginMm: null,
+    classificationGuardMm,
     centerClusterToleranceMm: IDENTITY_CENTER_CLUSTER_MM,
     coverage: "Closed circular void contours in the sampled planes. The declared frame supplies the target; contour identity is not inferred from names, colours or generation rationale.",
   };
@@ -198,6 +205,8 @@ function bindBoreIdentity(input: {
     const solid = placeBvh(buildBvh(mesh));
     const direction = normalize(input.axis.direction);
     let maximumCenterOffsetMm: number | null = null;
+    let nearestOutsideOffsetMm: number | null = null;
+    let minimumOutsideMarginMm: number | null = null;
     for (let index = 0; index < input.stationsMm.length; index++) {
       const station = input.stationsMm[index];
       const planeOrigin: Vec3 = [
@@ -223,6 +232,16 @@ function bindBoreIdentity(input: {
       }
       const offsets = voidCenters.map(center => lateralDistanceToAxis(center, input.axis.origin, direction));
       const matching = offsets.filter(offset => offset <= input.targetToleranceMm).sort((a, b) => a - b);
+      const outside = offsets.filter(offset => offset > input.targetToleranceMm).sort((a, b) => a - b);
+      if (outside.length > 0) {
+        nearestOutsideOffsetMm = nearestOutsideOffsetMm === null
+          ? outside[0]
+          : Math.min(nearestOutsideOffsetMm, outside[0]);
+        const margin = outside[0] - input.targetToleranceMm;
+        minimumOutsideMarginMm = minimumOutsideMarginMm === null
+          ? margin
+          : Math.min(minimumOutsideMarginMm, margin);
+      }
       base.candidateCounts.push(matching.length);
       base.candidateOffsetsMm.push(matching.slice(0, 8));
       base.omittedCandidatesPerStation.push(Math.max(0, matching.length - 8));
@@ -230,7 +249,19 @@ function bindBoreIdentity(input: {
         return {
           ...base,
           status: "AMBIGUOUS",
+          nearestOutsideOffsetMm,
+          minimumOutsideMarginMm,
           reason: `Station ${station.toFixed(3)} mm contains ${matching.length} circular void candidates within the ${input.targetToleranceMm} mm target tolerance.`,
+        };
+      }
+      if (matching.length === 1 && outside.length > 0 &&
+          outside[0] <= input.targetToleranceMm + classificationGuardMm) {
+        return {
+          ...base,
+          status: "AMBIGUOUS",
+          nearestOutsideOffsetMm,
+          minimumOutsideMarginMm,
+          reason: `Station ${station.toFixed(3)} mm has a second circular void ${outside[0].toFixed(6)} mm from the target, within the ${classificationGuardMm.toFixed(6)} mm classification guard outside the ${input.targetToleranceMm} mm tolerance.`,
         };
       }
       if (matching.length === 0) {
@@ -248,6 +279,8 @@ function bindBoreIdentity(input: {
       ...base,
       status: "BOUND",
       maximumCenterOffsetMm,
+      nearestOutsideOffsetMm,
+      minimumOutsideMarginMm,
       reason: `Exactly one circular void centre was independently found within ${input.targetToleranceMm} mm of the declared bore axis at every sampled station.`,
     };
   } catch (error) {
@@ -603,6 +636,9 @@ export function measureRevoluteFit(input: {
     candidateOffsetsMm: [],
     omittedCandidatesPerStation: [],
     maximumCenterOffsetMm: null,
+    nearestOutsideOffsetMm: null,
+    minimumOutsideMarginMm: null,
+    classificationGuardMm: Math.max(1e-6, (declaredIdentityToleranceMm ?? 0) * 1e-4),
     centerClusterToleranceMm: IDENTITY_CENTER_CLUSTER_MM,
     coverage: "Not measured. A numerical or visual label alone is not independent feature identity.",
   };
