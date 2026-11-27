@@ -9,6 +9,7 @@ import { CollisionReplayAction } from './CollisionReplayAction'
 import { SourcePoseCheck } from './SourcePoseCheck'
 import { AssemblyRepairPanel } from './AssemblyRepairPanel'
 import { AssemblySceneAction } from './AssemblySceneAction'
+import { ToolAccessPanel } from './ToolAccessPanel'
 import { selectCollisionWitness, type CollisionRepairSelection } from '@/lib/assembly/collision-repair-selection'
 import type { StoredAssemblyEvidence } from '@/lib/assembly/evidence-snapshot-record'
 
@@ -621,6 +622,14 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
         <SourcePoseCheck key={jobId + ':' + data.sourceSha256 + ':' + data.specSha256}
           jobId={jobId} sourceSha256={data.sourceSha256}
           specSha256={data.specSha256} spec={spec} />}
+      {canDownload && jobId && data.sourceSha256 && data.specSha256 && !hasPurchasedInstances && spec.toolAccess &&
+        <ToolAccessPanel
+          key={jobId + ':' + data.sourceSha256 + ':' + data.specSha256 + ':' + JSON.stringify(spec.toolAccess)}
+          jobId={jobId}
+          sourceSha256={data.sourceSha256}
+          specSha256={data.specSha256}
+          declaration={spec.toolAccess}
+        />}
       {canDownload && jobId && data.sourceSha256 && data.specSha256 &&
         data.embeddedStatus === 'valid' && !hasPurchasedInstances &&
         <div id={repairSectionId}>

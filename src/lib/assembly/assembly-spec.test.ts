@@ -69,6 +69,24 @@ describe("assembly specification", () => {
     value.motions[0].range.min = 361;
     expect(validateAssemblySpec(value).success).toBe(false);
   });
+  test("accepts a bounded tool-access declaration and rejects unknown targets", () => {
+    const value = {
+      ...fixture(),
+      toolAccess: {
+        toolRadiusMm: 0.5,
+        toolLengthMm: 8,
+        segments: 16,
+        fromMm: 12,
+        contactMm: 0.3,
+        contactToleranceMm: 0.5,
+        samples: 12,
+        approaches: [{ id: "guide_top", instanceId: "piston", direction: [0, 0, 1] }],
+      },
+    };
+    expect(validateAssemblySpec(value).success).toBe(true);
+    value.toolAccess.approaches[0].instanceId = "missing";
+    expect(validateAssemblySpec(value).success).toBe(false);
+  });
 });
 
 
