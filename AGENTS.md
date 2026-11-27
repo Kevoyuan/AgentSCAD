@@ -38,6 +38,10 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 Follow [`docs/DEVELOPMENT_RULES.md`](docs/DEVELOPMENT_RULES.md). It defines the required merge gate, evidence semantics, branch and worktree rules, benchmark rules, and the planned-run workflow for multi-step agent work.
 
+## AgentSCAD development roadmap
+
+Before planning or implementing changes to AI generation, visual feedback, parametric rebuild, assembly verification, repair, or CAD delivery, read [the unified development roadmap](docs/CAD_AS_CODE_MIGRATION_GOAL.md). Use its stage order and acceptance criteria to scope the work and select the relevant regression. For functional assembly, check the current A01–A14 status and record measured results in the evidence log after validation.
+
 ## Functional assembly task tracker
 
 Use [`docs/ASSEMBLY_EXECUTION_BACKLOG.md`](docs/ASSEMBLY_EXECUTION_BACKLOG.md) as the ordered A01–A14 execution ledger. Do not equate source completion with mechanical validation; update the ledger after CI and evidence checkpoints. The on-demand assembly inspection route is `/api/jobs/{id}/assembly/evidence` (source/spec hashes required), triggered only from the Assembly panel. It renders and measures; do not add it to background polling or implicitly mark the job accepted. The read-only result contains both current contract-gated verdicts and unapproved raw measured statuses.

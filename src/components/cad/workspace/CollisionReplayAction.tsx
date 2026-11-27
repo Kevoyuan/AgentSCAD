@@ -16,13 +16,14 @@ const CollisionPairViewer = dynamic(
 
 /** Never fetch or render on load: only after a user explicitly chooses a witness. */
 export function CollisionReplayAction({
-  jobId, sourceSha256, specSha256, evidenceArchiveSha256, target,
+  jobId, sourceSha256, specSha256, evidenceArchiveSha256, target, snapshotId,
 }: {
   jobId: string
   sourceSha256: string
   specSha256: string
   evidenceArchiveSha256: string
   target: CollisionReplayTarget
+  snapshotId?: string
 }) {
   const { t } = useI18n()
   const [loading, setLoading] = React.useState(false)
@@ -30,7 +31,7 @@ export function CollisionReplayAction({
   const [replay, setReplay] = React.useState<{ key: string; pair: CollisionReplayPair } | null>(null)
   // A later source/spec/measurement makes earlier replay data historical;
   // never display it under the current evidence header.
-  const key = [jobId, sourceSha256, specSha256, evidenceArchiveSha256,
+  const key = [jobId, sourceSha256, specSha256, evidenceArchiveSha256, snapshotId,
     target.movingInstanceId, target.obstacleInstanceId, target.poseIndex].join(':')
   const visible = replay?.key === key ? replay.pair : null
 
@@ -40,7 +41,8 @@ export function CollisionReplayAction({
     setError('')
     setReplay(null)
     try {
-      const pair = await fetchCollisionReplayPair(jobId, sourceSha256, specSha256, target)
+      const pair = await fetchCollisionReplayPair(jobId, sourceSha256, specSha256, target, fetch,
+        snapshotId ? { snapshotId, archiveSha256: evidenceArchiveSha256 } : undefined)
       setReplay({ key, pair })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Collision pair replay is unavailable.')

@@ -66,6 +66,7 @@ fs.writeFileSync(out, buffer);
     ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION,
     ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION,
   } = await import("@/lib/assembly/evidence-snapshot-record");
+  const { GET: GET_JOB_VERSIONS } = await import("@/app/api/jobs/[id]/versions/route");
   const { readBinaryStl, meshBounds } = await import("@/lib/geometry/stl-mesh");
   const { assemblySpecificationHash } = await import("@/lib/pipeline/assembly-spec-record");
   const { AssemblySpecSchema } = await import("@/lib/assembly/assembly-spec");
@@ -616,6 +617,100 @@ fs.writeFileSync(out, buffer);
     expect(historyUnauth.status).toBe(401);
     expect(await db.jobVersion.count({where:{jobId:job.id,field:ASSEMBLY_REPAIR_LEDGER_FIELD}})).toBe(0);
     expect(await db.jobOutcome.count({where:{jobId:job.id}})).toBe(0);
+  });
+
+  test("collision handoff refuses foreign snapshots, wrong poses and stale source before starting repair", async () => {
+    const end = [...pose]; end[11] = 20;
+    const blocked = {
+      ...spec,
+      parts: spec.parts.filter(part => part.source !== "purchased"),
+      instances: [spec.instances[0], spec.instances[1]],
+      operations: [{ id: "remove_lid", action: "disassemble", instanceId: "lid1", tools: [], waypoints: [pose, end] }],
+    };
+    const { job, sourceHash, specHash: currentSpecHash } = await create(source, blocked);
+    const derived = await readRequirementContract(job.id, job.inputRequest);
+    await saveRequirementContract({ job, contract: derived.contract, expectedContractSha256: null });
+    const target = url(sourceHash, currentSpecHash);
+    const response = await POST_SNAPSHOT(admin(target, "POST"), context(job.id));
+    expect(response.status).toBe(201);
+    const saved = await response.json();
+    expect(saved.snapshot.replayArchiveAvailable).toBe(true);
+    const replayTarget = target + "&replaySnapshotId=" + encodeURIComponent(saved.id);
+    const replay = await GET_SNAPSHOTS(admin(replayTarget), context(job.id));
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get("X-AgentSCAD-Bundle-SHA256")).toBe(saved.snapshot.report.archiveSha256);
+    expect(createHash("sha256").update(Buffer.from(await replay.arrayBuffer())).digest("hex"))
+      .toBe(saved.snapshot.report.archiveSha256);
+    expect((await GET_SNAPSHOTS(new Request(replayTarget) as never, context(job.id))).status).toBe(401);
+    const versions = await GET_JOB_VERSIONS(admin(target), context(job.id));
+    expect((await versions.json()).versions.some((row: { id: string }) => row.id === saved.id + ":replay")).toBe(false);
+    const payload = {
+      sourceSha256: sourceHash, specSha256: currentSpecHash,
+      confirmedPaidModelCalls: true, maxAttempts: 1,
+      collisionFeedback: {
+        snapshotId: saved.id, snapshotSha256: saved.snapshot.snapshotSha256,
+        operationId: "remove_lid", poseIndex: 0, note: "Inspect the lid clearance.",
+      },
+    };
+    const submit = (body: unknown, jobId = job.id) =>
+      POST_ASSEMBLY_REPAIR(admin(target, "POST", body), context(jobId));
+    const foreign = await create(source, blocked);
+    const foreignDerived = await readRequirementContract(foreign.job.id, foreign.job.inputRequest);
+    await saveRequirementContract({ job: foreign.job, contract: foreignDerived.contract, expectedContractSha256: null });
+    expect((await submit(payload, foreign.job.id)).status).toBe(409);
+    expect((await submit({ ...payload, collisionFeedback: { ...payload.collisionFeedback, poseIndex: 1 } })).status).toBe(422);
+    const editedSource = source + "\n// version change";
+    const editedHash = createHash("sha256").update(editedSource).digest("hex");
+    await db.job.update({ where: { id: job.id }, data: { scadSource: editedSource } });
+    const savedSpec = await PUT(admin(target, "PUT", {
+      spec: blocked, sourceSha256: editedHash, expectedSpecSha256: currentSpecHash,
+    }), context(job.id));
+    expect(savedSpec.status).toBe(200);
+    const stale = await submit({ ...payload, sourceSha256: editedHash });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error).toContain("Collision evidence changed");
+    expect((await GET_SNAPSHOTS(admin(url(editedHash, currentSpecHash) +
+      "&replaySnapshotId=" + encodeURIComponent(saved.id)), context(job.id))).status).toBe(409);
+    expect(await db.jobVersion.count({ where: {
+      jobId: { in: [job.id, foreign.job.id] }, field: ASSEMBLY_REPAIR_LEDGER_FIELD,
+    } })).toBe(0);
+  });
+
+  test("a selected collision records the exact server witness and authenticated reviewer", async () => {
+    const end = [...pose]; end[11] = 20;
+    const blocked = {
+      ...spec,
+      parts: spec.parts.filter(part => part.source !== "purchased"),
+      instances: [spec.instances[0], spec.instances[1]],
+      operations: [{ id: "remove_lid", action: "disassemble", instanceId: "lid1", tools: [], waypoints: [pose, end] }],
+    };
+    // Missing embedded declaration keeps this route test out of the model path.
+    const { job, sourceHash, specHash: currentSpecHash } = await create(source, blocked);
+    const derived = await readRequirementContract(job.id, job.inputRequest);
+    await saveRequirementContract({ job, contract: derived.contract, expectedContractSha256: null });
+    const target = url(sourceHash, currentSpecHash);
+    const response = await POST_SNAPSHOT(admin(target, "POST"), context(job.id));
+    expect(response.status).toBe(201);
+    const { id: snapshotId, snapshot } = await response.json();
+    const collision = snapshot.report.disassembly.operations[0].path.blockedAt;
+    const note = "Inspect the lid clearance.";
+    const repair = await POST_ASSEMBLY_REPAIR(admin(target, "POST", {
+      sourceSha256: sourceHash, specSha256: currentSpecHash, confirmedPaidModelCalls: true, maxAttempts: 1,
+      collisionFeedback: { snapshotId, snapshotSha256: snapshot.snapshotSha256, operationId: "remove_lid", poseIndex: 0, note },
+    }), context(job.id));
+    expect(repair.status).toBe(422);
+    const history = await GET_ASSEMBLY_REPAIR(admin(target), context(job.id));
+    const { events } = await history.json();
+    const started = events.find((row: { event?: { state: string } }) => row.event?.state === "STARTED");
+    expect(started?.event.collisionFeedback).toMatchObject({
+      snapshotId, note, reviewer: "admin", witness: {
+        snapshotSha256: snapshot.snapshotSha256, checkerVersion: snapshot.checkerVersion,
+        movingInstanceId: "lid1", obstacleInstanceId: "base1", operationId: "remove_lid", poseIndex: 0,
+        frame: collision.replayFrame,
+        finding: { collision: collision.collision, reason: collision.collisionReason, testedPairs: collision.testedPairs },
+      },
+    });
+    expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
   });
 
   test("A07 historical failed/aborted attempts survive and reject tampering, without a JobOutcome",async()=>{

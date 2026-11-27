@@ -76,7 +76,7 @@ export interface AssemblyEvidenceManifest {
 
 interface DeclaredPathResults {
   results: Array<{ operationId: string; instanceId: string; status: string; reason: string;
-    path?: { blockedAt?: { poseIndex: number; obstacleId: string }; poses: number[][] } }>;
+    path?: { blockedAt?: { poseIndex: number; obstacleId: string; replayFrame?: unknown; collision?: string; testedPairs?: number }; poses: number[][] } }>;
 }
 
 /**

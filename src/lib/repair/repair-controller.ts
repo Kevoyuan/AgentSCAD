@@ -57,6 +57,7 @@ export interface RepairInput {
    * sometimes delete the bore.
    */
   assemblyFindings?: AssemblyFinding[];
+  collisionFeedbackContext?: string;
 }
 
 export interface RepairResult {
@@ -162,6 +163,7 @@ export function buildRepairPrompt(input: RepairInput): string {
           "",
         ]
       : []),
+    ...(input.collisionFeedbackContext ? [input.collisionFeedbackContext, ""] : []),
     "## Repair Goal",
     ...(input.repairStrategy === "simplify"
       ? [

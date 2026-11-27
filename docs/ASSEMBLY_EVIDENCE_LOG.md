@@ -4742,3 +4742,34 @@ Verified behavior:
 No paid model call, browser acceptance, deployment, full native OpenSCAD suite, `bench:all`
 or V8 run occurred. The guard is a deterministic numerical classification rule, not
 experimentally calibrated tolerance or physical inspection.
+
+## 2026-11-27 · Visual review, collision handoff and two-hole parameter oracle integration
+
+The hash-bound contact-sheet visual review and the measured collision repair handoff were
+integrated on the same local tree. Snapshot records now retain both the sampled/continuous
+checker distinction and the optional exact replay archive. A saved collision can be
+selected only while its source, specification, confirmed requirements and checker version
+still match. The selected pose reaches the bounded paid-repair prompt, and a corrected
+candidate is re-measured rather than accepted from model output.
+
+The first roadmap parameter case now has a native two-hole hinge fixture with four frozen
+variants. The test measures the target bore, fixed locating bore and pin independently. It
+also exercises a unique declared bore identity, bounded axial continuity and the guarded
+continuous cylindrical channel. The default, normal pin edit, hardcoded target bore and
+enlarged locating bore all produce the expected measured result.
+
+Verified behavior:
+
+- Full unit suite: **1355 pass / 3 skip / 0 fail** across 1358 tests and 206 files.
+- Typecheck and full lint pass.
+- Focused native hinge and renderer suite: **11 pass / 0 fail**.
+- Two-hole hinge native regression: **1 pass / 0 fail**, 53 expectations.
+- Native collision handoff regression passes after its obstructed candidate and corrected
+  proposal are measured through `runProductionAssemblyRepair`.
+- Production build passes with `AGENTSCAD_BUILD_DIR=.next-build`; visual-review and
+  assembly-repair/snapshot routes remain present.
+
+The explicit user constraint deferred `bench:all` and V8. The full native suite was not
+rerun, so other native integration layers still require their normal merge gate. This
+record does not establish visual accuracy, complete feature identity, continuous motion,
+manufacturing tolerance, physical function or user acceptance.
