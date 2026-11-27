@@ -51,10 +51,21 @@ function fixture(options: {
   modifiedPin?: Uint8Array;
   purchasedPin?: boolean;
   unexpectedEntry?: boolean;
+  unusedPurchasedPart?: boolean;
 } = {}) {
-  const sourceSpec = options.purchasedPin
-    ? { ...spec, parts: spec.parts.map(part => part.id === 'pin' ? { ...part, source: 'purchased' } : part) }
-    : spec
+  const sourceParts = options.purchasedPin
+    ? spec.parts.map(part => part.id === 'pin' ? { ...part, source: 'purchased' } : part)
+    : [...spec.parts]
+  if (options.unusedPurchasedPart) {
+    sourceParts.push({
+      id: 'spare',
+      name: 'Unused purchased spare',
+      selector: 'spare',
+      source: 'purchased',
+      material: null,
+    })
+  }
+  const sourceSpec = { ...spec, parts: sourceParts }
   const specBytes = strToU8(canonicalJson(sourceSpec))
   const specSha256 = sha(specBytes)
   const manifest = {
@@ -78,6 +89,14 @@ function fixture(options: {
         triangleCount: options.purchasedPin ? null : pinStl.readUInt32LE(80),
         quantity: 2,
       },
+      ...(options.unusedPurchasedPart ? [{
+        id: 'spare',
+        source: 'purchased',
+        fileName: null,
+        artifactSha256: null,
+        triangleCount: null,
+        quantity: 0,
+      }] : []),
     ],
   }
   const files: Zippable = {
@@ -129,6 +148,13 @@ describe('hash-bound full assembly scene data', () => {
     const { archive, specSha256 } = fixture({ purchasedPin: true })
     await expect(prepareAssemblyScene(archive, sourceSha256, specSha256))
       .rejects.toThrow('generated geometry for every instance')
+  })
+
+  test('an uninstantiated purchased spare does not need invented geometry', async () => {
+    const { archive, specSha256 } = fixture({ unusedPurchasedPart: true })
+    const scene = await prepareAssemblyScene(archive, sourceSha256, specSha256)
+    expect(scene.parts.map(part => part.partId)).toEqual(['base', 'pin'])
+    expect(scene.instances).toHaveLength(3)
   })
 
   test('the explicit request is authenticated, version-bound and does not record an export', async () => {
