@@ -4781,3 +4781,42 @@ The explicit user constraint deferred `bench:all` and V8. The full native suite 
 rerun, so other native integration layers still require their normal merge gate. This
 record does not establish visual accuracy, complete feature identity, continuous motion,
 manufacturing tolerance, physical function or user acceptance.
+
+## 2026-11-27 · A05.4 full generated-part assembly scene
+
+The Assembly panel now has a user-triggered full-scene action separate from the single-job
+STL viewport and the two-mesh collision replay. Clicking it requests the current
+authenticated assembly bundle without `download=1`, so no export event or paid model call is
+recorded.
+
+The browser parser verifies the response bundle hash, the exact specification bytes and
+hash, the manifest source/specification binding, every declared root STL hash, binary STL
+length, triangle count and inventory filename. It then places every generated instance with
+its declared rigid matrix in a Z-up Three.js scene. Repeated instances share one part
+geometry. Purchased, missing or otherwise unmodeled placed instances fail closed rather
+than producing a partial scene labelled complete.
+
+Resource bounds are 128 MiB compressed archive, 64 MiB per entry, 256 MiB inflated total,
+512 entries, 500,000 triangles per part and 2,000,000 placed triangles. Only manifest and
+specification entries are inflated during discovery. Source-pose evidence may remain in the
+bundle and is not inflated for viewing.
+
+Declared `allowedContact` entries are displayed with their connection and instance IDs.
+They remain declaration text for review. The scene does not infer contact depth, force,
+continuous clearance, motion or physical fit.
+
+Verified behavior:
+
+- Full unit suite: **1361 pass / 3 skip / 0 fail** across 1364 tests and 207 files.
+- Focused scene-data and Assembly UI tests: **24 pass / 0 fail**, 147 expectations.
+- Tampered STL bytes, stale source/specification, unexpected ZIP entries and purchased
+  instance geometry are rejected.
+- The explicit fetch uses the authenticated bundle route, sends no download flag and
+  rejects a mismatched archive header.
+- UI tests confirm the action and allowed-contact readout render without creating a canvas
+  or starting a request on panel load.
+- Typecheck, full lint and production build pass with `AGENTSCAD_BUILD_DIR=.next-build`.
+
+No real browser WebGL screenshot, viewport resize confirmation, collision highlight,
+motion playback, contact measurement, `bench:all` or V8 run occurred. A05 remains partial
+until browser rendering evidence and the remaining interaction checks exist.

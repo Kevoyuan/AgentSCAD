@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nContext } from '@/components/i18n-provider'
 import { createTranslator } from '@/lib/i18n'
 import { CollisionReplayAction } from '../CollisionReplayAction'
+import { AssemblySceneViewer } from '../AssemblySceneViewer'
 import { CollisionReplayDetails, AssemblyDetails, AssemblyRevisions, fetchAssemblyBundle, fetchAssemblyLayout, fetchAssemblyEvidence, fetchAssemblyEvidenceHistory, recordAssemblyEvidenceSnapshot, fetchAssemblyPart, parseAssemblyDraft, saveAssemblyDraft } from '../AssemblyDetails'
 
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -181,6 +182,69 @@ test('layout download is shown only for a current fully generated assembly', () 
   expect(missingPurchased).toContain('Layout STL unavailable: purchased instances have no geometry')
   expect(missingPurchased).not.toContain('Download assembly layout (STL)')
   expect(missingPurchased).toContain('Download all parts (ZIP)')
+})
+
+test('full assembly 3D scene is explicit and unavailable when instance geometry is missing', () => {
+  const sha = 'a'.repeat(64)
+  const generated = {
+    ...spec,
+    parts: spec.parts.filter(part => part.source === 'generated'),
+    instances: spec.instances.filter(instance => instance.partId === 'base'),
+    connections: [],
+  }
+  const data = {
+    spec: generated,
+    stale: false,
+    sourceSha256: sha,
+    currentSourceSha256: sha,
+    specSha256: 'c'.repeat(64),
+    evidence,
+  }
+  const html = render(data, 'en', 'job')
+  expect(html).toContain('View full assembly in 3D')
+  expect(html).toContain('verifies every STL hash and places every generated instance')
+  expect(html).toContain('No export or model call')
+  expect(html).not.toContain('<canvas')
+  expect(render({ ...data, stale: true }, 'en', 'job')).not.toContain('View full assembly in 3D')
+  expect(render(data, 'en', 'job', false)).not.toContain('View full assembly in 3D')
+  expect(render(data, 'en', undefined)).not.toContain('View full assembly in 3D')
+  const missing = render({ ...data, spec }, 'en', 'job')
+  expect(missing).toContain('Full assembly scene unavailable')
+  expect(missing).not.toContain('View full assembly in 3D')
+})
+
+test('full assembly scene labels placed instances and declared allowed contacts without approval', () => {
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: 'en', setLocale() {}, t: createTranslator('en') }}>
+      <AssemblySceneViewer scene={{
+        parts: [{
+          partId: 'base',
+          name: 'Base',
+          stl: new Uint8Array(),
+          sha256: 'a'.repeat(64),
+          triangleCount: 12,
+        }],
+        instances: [
+          { instanceId: 'base1', partId: 'base', matrix: identity },
+          { instanceId: 'base2', partId: 'base', matrix: identity },
+        ],
+        allowedContacts: [{
+          connectionId: 'joint',
+          a: 'base1',
+          b: 'base2',
+          allowedContact: ['base1', 'base2'],
+        }],
+        sourceSha256: 'b'.repeat(64),
+        specificationSha256: 'c'.repeat(64),
+        archiveSha256: 'd'.repeat(64),
+      }} />
+    </I18nContext.Provider>,
+  )
+  expect(html).toContain('Full generated-part assembly scene')
+  expect(html).toContain('1 part design(s), 2 placed instance(s)')
+  expect(html).toContain('joint: base1 ↔ base2')
+  expect(html).toContain('Contact depth, force, continuous clearance and physical fit remain unverified.')
+  expect(html).not.toContain('<canvas')
 })
 
 test('layout request preserves hashes and reports conflicts and incomplete geometry', async () => {
