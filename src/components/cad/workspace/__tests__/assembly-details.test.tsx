@@ -321,6 +321,10 @@ test('full assembly scene labels placed instances and declared allowed contacts 
   expect(html).toContain('Cyan marker')
   expect(html).toContain('Sampled source pose')
   expect(html).toContain('0.000° · PASS')
+  expect(html).toContain('Play sampled sequence')
+  expect(html).toContain('Previous sample')
+  expect(html).toContain('Next sample')
+  expect(html).toContain('Sample 1 of 2')
   expect(html).not.toContain('<canvas')
 })
 

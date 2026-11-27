@@ -14,20 +14,48 @@ const PART_COLORS = [0x48a5eb, 0xffb45c, 0x7bd88f, 0xd58cff, 0xf06c7f, 0x6fd6c7,
 export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
   const { t } = useI18n()
   const mount = React.useRef<HTMLDivElement>(null)
+  const meshesByInstance = React.useRef(new Map<string, import('three').Mesh>())
   const [error, setError] = React.useState('')
   const [poseIndex, setPoseIndex] = React.useState(0)
+  const [playing, setPlaying] = React.useState(false)
   const selectedPose = scene.poseSequence?.cases[
     Math.min(poseIndex, (scene.poseSequence?.cases.length ?? 1) - 1)
   ]
-  const displayedScene = React.useMemo(() => selectedPose
-    ? {
-        ...scene,
-        instances: scene.instances.map(instance => ({
-          ...instance,
-          matrix: selectedPose.transforms[instance.instanceId] ?? instance.matrix,
-        })),
-      }
-    : scene, [scene, selectedPose])
+
+  React.useEffect(() => {
+    setPoseIndex(0)
+    setPlaying(false)
+  }, [scene])
+
+  React.useEffect(() => {
+    if (!playing || !scene.poseSequence) return
+    const timer = window.setInterval(() => {
+      setPoseIndex(current => {
+        if (current >= scene.poseSequence!.cases.length - 1) {
+          setPlaying(false)
+          return current
+        }
+        return current + 1
+      })
+    }, 800)
+    return () => window.clearInterval(timer)
+  }, [playing, scene.poseSequence])
+
+  React.useEffect(() => {
+    if (!selectedPose) return
+    for (const [instanceId, mesh] of meshesByInstance.current) {
+      const matrix = selectedPose.transforms[instanceId]
+      if (!matrix) continue
+      mesh.matrix.set(
+        matrix[0], matrix[1], matrix[2], matrix[3],
+        matrix[4], matrix[5], matrix[6], matrix[7],
+        matrix[8], matrix[9], matrix[10], matrix[11],
+        matrix[12], matrix[13], matrix[14], matrix[15],
+      )
+      mesh.matrixWorldNeedsUpdate = true
+      mesh.updateMatrixWorld(true)
+    }
+  }, [selectedPose])
 
   React.useEffect(() => {
     let disposed = false
@@ -70,9 +98,10 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       const materials: MeshStandardMaterial[] = []
       const geometryByPart = new Map<string, BufferGeometry>()
       const materialByPart = new Map<string, MeshStandardMaterial>()
-      const focusedInstances = new Set(displayedScene.focus?.instanceIds ?? [])
+      const focusedInstances = new Set(scene.focus?.instanceIds ?? [])
+      meshesByInstance.current.clear()
 
-      displayedScene.parts.forEach((part, index) => {
+      scene.parts.forEach((part, index) => {
         const bytes = new Uint8Array(part.stl.length)
         bytes.set(part.stl)
         const geometry = loader.parse(bytes.buffer)
@@ -88,7 +117,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         materialByPart.set(part.partId, material)
       })
 
-      for (const instance of displayedScene.instances) {
+      for (const instance of scene.instances) {
         const geometry = geometryByPart.get(instance.partId)
         const sharedMaterial = materialByPart.get(instance.partId)
         if (!geometry || !sharedMaterial) throw new Error('Assembly instance references missing geometry.')
@@ -112,17 +141,50 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         mesh.matrixWorldNeedsUpdate = true
         viewScene.add(mesh)
         objects.push(mesh)
+        meshesByInstance.current.set(instance.instanceId, mesh)
       }
 
       const bounds = new THREE.Box3()
-      for (const object of objects) bounds.expandByObject(object)
+      const poseCases = scene.poseSequence?.cases ?? [];
+      if (poseCases.length) {
+        for (const pose of poseCases) {
+          for (const instance of scene.instances) {
+            const mesh = meshesByInstance.current.get(instance.instanceId)
+            const matrix = pose.transforms[instance.instanceId]
+            if (!mesh || !matrix) continue
+            mesh.matrix.set(
+              matrix[0], matrix[1], matrix[2], matrix[3],
+              matrix[4], matrix[5], matrix[6], matrix[7],
+              matrix[8], matrix[9], matrix[10], matrix[11],
+              matrix[12], matrix[13], matrix[14], matrix[15],
+            )
+            mesh.updateMatrixWorld(true)
+            bounds.expandByObject(mesh)
+          }
+        }
+      } else {
+        for (const object of objects) bounds.expandByObject(object)
+      }
+      if (selectedPose) {
+        for (const [instanceId, mesh] of meshesByInstance.current) {
+          const matrix = selectedPose.transforms[instanceId]
+          if (!matrix) continue
+          mesh.matrix.set(
+            matrix[0], matrix[1], matrix[2], matrix[3],
+            matrix[4], matrix[5], matrix[6], matrix[7],
+            matrix[8], matrix[9], matrix[10], matrix[11],
+            matrix[12], matrix[13], matrix[14], matrix[15],
+          )
+          mesh.updateMatrixWorld(true)
+        }
+      }
       if (bounds.isEmpty()) throw new Error('Assembly scene contains no placed geometry.')
       const center = bounds.getCenter(new THREE.Vector3())
       const span = Math.max(bounds.getSize(new THREE.Vector3()).length(), 2)
       viewScene.add(new THREE.AxesHelper(Math.max(3, span * 0.1)))
       let markerGeometry: import('three').SphereGeometry | null = null
       let markerMaterial: import('three').MeshBasicMaterial | null = null
-      const witness = displayedScene.focus?.witnessCentroidPointMm
+      const witness = scene.focus?.witnessCentroidPointMm
       const focus = witness ? new THREE.Vector3(...witness) : center
       if (witness) {
         markerGeometry = new THREE.SphereGeometry(Math.max(0.08, span * 0.009), 16, 12)
@@ -168,6 +230,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         markerMaterial?.dispose()
         renderer.dispose()
         renderer.domElement.remove()
+        meshesByInstance.current.clear()
       }
     }
     void setup().catch(cause => {
@@ -177,7 +240,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       disposed = true
       cleanup()
     }
-  }, [displayedScene])
+  }, [scene])
 
   return <div className="mt-2">
     <p className="font-medium">{t('Full generated-part assembly scene')}</p>
@@ -205,7 +268,10 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         {t('Sampled source pose')}
         <select
           value={poseIndex}
-          onChange={event => setPoseIndex(Number(event.target.value))}
+          onChange={event => {
+            setPlaying(false)
+            setPoseIndex(Number(event.target.value))
+          }}
           className="rounded border border-[color:var(--shell-hairline)] bg-transparent p-1 text-[var(--shell-text-primary)]"
         >
           {scene.poseSequence.cases.map((pose, index) => <option key={pose.id} value={index}>
@@ -213,6 +279,27 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
           </option>)}
         </select>
       </label>
+      <div className="mt-2 flex flex-wrap gap-1">
+        <button type="button" disabled={poseIndex === 0} onClick={() => {
+          setPlaying(false)
+          setPoseIndex(current => Math.max(0, current - 1))
+        }} className="rounded border border-[color:var(--shell-hairline)] px-2 py-1">
+          {t('Previous sample')}
+        </button>
+        <button type="button" onClick={() => setPlaying(current => !current)}
+          className="rounded border border-[color:var(--shell-hairline)] px-2 py-1">
+          {playing ? t('Pause sampled sequence') : t('Play sampled sequence')}
+        </button>
+        <button type="button" disabled={poseIndex >= scene.poseSequence.cases.length - 1} onClick={() => {
+          setPlaying(false)
+          setPoseIndex(current => Math.min(scene.poseSequence!.cases.length - 1, current + 1))
+        }} className="rounded border border-[color:var(--shell-hairline)] px-2 py-1">
+          {t('Next sample')}
+        </button>
+      </div>
+      <p className="mt-1 text-[var(--shell-text-label)]">
+        {t('Sample {0} of {1}', { 0: poseIndex + 1, 1: scene.poseSequence.cases.length })}
+      </p>
       <p className="mt-1 text-[var(--shell-text-label)]">{selectedPose.reason}</p>
       <p className="mt-1 text-[var(--shell-text-label)]">
         {t('Protocol SHA-256')}: <code className="break-all">{scene.poseSequence.protocolSha256}</code>
@@ -221,7 +308,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
         {t('Binding SHA-256')}: <code className="break-all">{scene.poseSequence.bindingSha256}</code>
       </p>
       <p className="mt-1 text-[var(--shell-text-label)]">
-        {t('These are discrete server-derived sample poses. Changing the selector does not imply continuous motion or physical function.')}
+        {t('These are discrete server-derived sample poses. Playback advances only through recorded samples and does not interpolate or imply continuous motion or physical function.')}
       </p>
     </section>}
     <div
