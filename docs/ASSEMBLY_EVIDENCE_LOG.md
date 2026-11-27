@@ -4889,3 +4889,40 @@ The browser scene test used the captured real source-pose JSON to avoid repeatin
 106.96-second render while the bundle request and all scene parsing/rendering were real.
 Continuous motion, joint clearance, load, manufacturing tolerance, physical function and
 user acceptance remain `NOT_RUN`.
+
+## 2026-11-27 · A08 sampled cylindrical-tool access in the product path
+
+`toolAccess` is now an optional bounded assembly declaration containing tool radius,
+tool length, tessellation segments, start/contact distances, contact tolerance, sample count
+and up to eight target-instance approaches with world directions. The schema rejects
+duplicate approaches, unknown instances, invalid bounds and malformed vectors.
+
+The bench's private tool sweep was extracted into the shared deterministic checker. Every
+other complete generated instance is an obstacle at every sample. The final tool mesh must
+remain separated from the target and within the declared contact tolerance. Triangle-pair
+budget exhaustion or ambiguous mesh classification remains `NOT_RUN`; only a witnessed
+interference is `FAIL`.
+
+The authenticated `POST /api/jobs/{id}/assembly/tool-access` route requires current
+source/spec hashes and explicit declaration confirmation. It holds the existing assembly
+lease, renders unique generated part selectors, checks 2–20 complete generated instances,
+uses a 2,000,000-pair cumulative budget and a 120-second execution budget, rechecks the job
+version and stores no export or Outcome. The Assembly panel shows the declaration and makes
+the check user-triggered only.
+
+Verified behavior:
+
+- Full unit suite: **1375 pass / 3 skip / 0 fail** across 1378 tests and 209 files.
+- Focused tool-access, schema, panel, route and Assembly tests: **39 pass / 0 fail**.
+- A real six-part guided slider-crank Job returned HTTP 200 in 7.88 seconds.
+- The `guide_front` +Z approach completed **55 sampled instance-pair positions** and
+  **2,904 triangle-pair tests** within the 2,000,000 budget.
+- Final declared contact gap was **0.300 mm** with a **0.500 mm** tolerance; status PASS.
+- The browser displayed `Tool access: PASS` with no page error or failed request.
+- The Job retained zero outcomes, zero version rows and zero model calls.
+- Typecheck, lint and production build pass.
+
+This is sampled cylindrical-tool reachability only. It does not prove an empty path between
+samples, actual hand access, tool force, torque, chip clearance, tolerance stack,
+manufacturing or physical function. The result is currently an explicit live observation
+and is not persisted in the assembly evidence snapshot or archive.

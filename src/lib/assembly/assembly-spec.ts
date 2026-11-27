@@ -48,6 +48,31 @@ const part = z.object({
   material: text.nullable(),
 }).strict();
 const instance = z.object({ id, partId: id, subassemblyId: id.nullable(), transform }).strict();
+const toolApproach = z.object({
+  id,
+  instanceId: id,
+  /** World direction from outside the target toward its centre. */
+  direction: axis,
+}).strict();
+const toolAccess = z.object({
+  toolRadiusMm: finite.positive().max(100),
+  toolLengthMm: finite.positive().max(1000),
+  segments: z.number().int().min(8).max(64).optional(),
+  /** Distance from the target-face extreme to the tool tip at the first sample. */
+  fromMm: finite.nonnegative(),
+  /** Declared final tip offset from the target-face extreme. */
+  contactMm: finite.nonnegative(),
+  contactToleranceMm: finite.nonnegative().max(5).optional(),
+  samples: z.number().int().min(4).max(64).optional(),
+  approaches: z.array(toolApproach).min(1).max(8),
+}).strict().superRefine((value, ctx) => {
+  if (!(value.fromMm > value.contactMm)) {
+    ctx.addIssue({ code: "custom", path: ["fromMm"], message: "Tool start distance must exceed the final contact distance" });
+  }
+  if (new Set(value.approaches.map(item => item.id)).size !== value.approaches.length) {
+    ctx.addIssue({ code: "custom", path: ["approaches"], message: "Tool approach IDs must be unique" });
+  }
+});
 /** Rendering subset only. Passing it never validates connections or operations. */
 export const AssemblyDiagnosticLayoutSchema = z.object({
   schemaVersion:z.literal(1),units:z.literal("mm"),coordinateSystem:z.literal("right-handed"),
@@ -168,6 +193,8 @@ export const AssemblySpecSchema = z.object({
   operations: z.array(operation).max(1000),
   /** Optional declared geometric experiments, never load or physical qualification. */
   translationProbes: z.array(translationProbe).max(64).optional(),
+  /** Optional sampled cylindrical-tool reachability declaration. */
+  toolAccess: toolAccess.optional(),
   manufacturing: manufacturing.nullable(),
   assumptions: z.array(text).max(100),
   unknowns: z.array(text).max(100),
@@ -254,6 +281,9 @@ export const AssemblySpecSchema = z.object({
   spec.translationProbes?.forEach((probe, i) => {
     if (!instances.has(probe.instanceId)) issue(["translationProbes", i, "instanceId"], "Unknown instance ID");
     if (probe.instanceId === spec.groundedInstanceId) issue(["translationProbes", i, "instanceId"], "Cannot probe the grounded instance as moving");
+  });
+  spec.toolAccess?.approaches.forEach((approach, i) => {
+    if (!instances.has(approach.instanceId)) issue(["toolAccess", "approaches", i, "instanceId"], "Unknown instance ID");
   });
 });
 

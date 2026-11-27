@@ -266,6 +266,40 @@ test('full assembly 3D scene is explicit and unavailable when instance geometry 
   expect(missing).not.toContain('View full assembly in 3D')
 })
 
+test('declared tool access appears only for a current complete generated assembly', () => {
+  const sha = 'a'.repeat(64)
+  const toolSpec = {
+    ...spec,
+    parts: spec.parts.map(part => ({ ...part, source: 'generated' })),
+    toolAccess: {
+      toolRadiusMm: 0.5,
+      toolLengthMm: 8,
+      segments: 16,
+      fromMm: 12,
+      contactMm: 0.3,
+      contactToleranceMm: 0.5,
+      samples: 12,
+      approaches: [{ id: 'pin_top', instanceId: 'pin1', direction: [0, 0, 1] }],
+    },
+  }
+  const data = {
+    spec: toolSpec,
+    stale: false,
+    sourceSha256: sha,
+    currentSourceSha256: sha,
+    specSha256: 'c'.repeat(64),
+    evidence,
+  }
+  const html = render(data, 'en', 'job')
+  expect(html).toContain('Sampled tool access')
+  expect(html).toContain('Run sampled tool-access check')
+  expect(html).toContain('disabled=""')
+  expect(html).not.toContain('Tool access: PASS')
+  expect(render({ ...data, stale: true }, 'en', 'job')).not.toContain('Sampled tool access')
+  expect(render(data, 'en', 'job', false)).not.toContain('Sampled tool access')
+  expect(render({ ...data, spec }, 'en', 'job')).not.toContain('Sampled tool access')
+})
+
 test('full assembly scene labels placed instances and declared allowed contacts without approval', () => {
   const html = renderToStaticMarkup(
     <I18nContext.Provider value={{ locale: 'en', setLocale() {}, t: createTranslator('en') }}>

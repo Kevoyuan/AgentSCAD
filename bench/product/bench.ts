@@ -14,9 +14,7 @@ import { automaticSliderCrankKinematics } from "../../src/lib/assembly/automatic
 import { buildSliderCrankSourcePoseProtocolFromSpec } from "../../src/lib/tools/slider-crank-source-pose";
 import { verifySourcePoses } from "../../src/lib/tools/source-pose-verification";
 import { renderAssemblyParts } from "../../src/lib/tools/assembly-part-renderer";
-import { readBinaryStl, meshBounds, type TriangleMesh } from "../../src/lib/geometry/stl-mesh";
-import { meshesIntersect } from "../../src/lib/geometry/mesh-collision";
-import { applyMatrixPoint as applyMatrix, toolCylinderMesh as toolMeshAt } from "../geometry";
+import { checkSampledToolAccess, type ToolAccessMeshInstance } from "../../src/lib/assembly/tool-access";
 import { validateAssemblySpec } from "../../src/lib/assembly/assembly-spec";
 import { evaluateRequirement, type Observation, type Result } from "../../scripts/eval/assembly-evidence";
 import { scoreEvidence } from "../layers";
@@ -186,60 +184,29 @@ async function measureToolAccess(task: ProductTask, submission: Submission, spec
   } catch (error) {
     return { status: "ERROR", reason: error instanceof Error ? error.message : "Tool-access parts did not render.", sampled: 0, approaches: [] };
   }
-  const meshes = new Map<string, TriangleMesh>();
+  const instances: ToolAccessMeshInstance[] = [];
   for (const instance of instanceById.values()) {
     const part = rendered.find((entry) => entry.partId === instance.id);
-    if (part) meshes.set(instance.id, readBinaryStl(part.stl));
+    if (part) instances.push({
+      instanceId: instance.id,
+      partId: instance.id,
+      transform: instance.transform,
+      stl: part.stl,
+    });
   }
-  const approaches: NonNullable<ProductMeasurements["toolAccess"]>["approaches"] = [];
-  let sampled = 0, anyFailure = false;
-  for (const approach of task.toolAccess.approaches) {
-    const target = instanceById.get(approach.instanceId);
-    const targetMesh = target ? meshes.get(target.id) : undefined;
-    if (!target || !targetMesh) { anyFailure = true; approaches.push({ id: approach.id, instanceId: approach.instanceId, status: "NOT_RUN", gapMm: null, sampled: 0, firstFailure: `Instance ${approach.instanceId} is not rendered.` }); continue; }
-    const bounds = meshBounds(targetMesh);
-    let minProjection = Infinity, maxProjection = -Infinity;
-    const center: [number, number, number] = [0, 0, 0];
-    const vertexCount = targetMesh.triangleCount * 3;
-    for (let vertex = 0; vertex < vertexCount; vertex += 1) {
-      const base = vertex * 3;
-      const world = applyMatrix(target.transform, [targetMesh.coordinates[base], targetMesh.coordinates[base + 1], targetMesh.coordinates[base + 2]]);
-      const projection = world[0] * approach.direction[0] + world[1] * approach.direction[1] + world[2] * approach.direction[2];
-      if (projection < minProjection) minProjection = projection;
-      if (projection > maxProjection) maxProjection = projection;
-      center[0] += world[0] / vertexCount; center[1] += world[1] / vertexCount; center[2] += world[2] / vertexCount;
-    }
-    const centerProjection = center[0] * approach.direction[0] + center[1] * approach.direction[1] + center[2] * approach.direction[2];
-    const samples = task.toolAccess.samples ?? 12;
-    let firstFailure: string | null = null;
-    let targetSampled = 0;
-    for (let step = 0; step <= samples; step += 1) {
-      const contactOffset = task.toolAccess.fromMm - (task.toolAccess.fromMm - task.toolAccess.contactMm) * (step / samples);
-      const tipOffset = maxProjection + contactOffset - centerProjection;
-      const tip: [number, number, number] = [center[0] + approach.direction[0] * tipOffset, center[1] + approach.direction[1] * tipOffset, center[2] + approach.direction[2] * tipOffset];
-      const tool = toolMeshAt(tip, approach.direction, task.toolAccess.toolRadiusMm, 8);
-      for (const instance of instanceById.values()) {
-        if (instance.id === target.id) continue;
-        const mesh = meshes.get(instance.id);
-        if (!mesh) continue;
-        targetSampled += 1;
-        const result = meshesIntersect(tool, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], mesh, instance.transform as number[], { maxPairTests: 200_000 });
-        if (result.status !== "SEPARATED" && firstFailure === null) firstFailure = `step ${step}/${samples}: tool intersects ${instance.id} (${result.status}).`;
-      }
-      if (step === samples) {
-        const contactResult = meshesIntersect(tool, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], targetMesh, target.transform as number[], { maxPairTests: 200_000 });
-        if (contactResult.status !== "SEPARATED" && firstFailure === null) firstFailure = `final tool position intersects the target (${contactResult.status}).`;
-      }
-    }
-    const gapMm = task.toolAccess.contactMm;
-    const tolerance = task.toolAccess.contactToleranceMm ?? 0.5;
-    sampled += targetSampled;
-    if (firstFailure === null && gapMm > tolerance) firstFailure = `final tip gap ${gapMm.toFixed(3)} mm exceeds the contact tolerance ${tolerance} mm.`;
-    if (firstFailure) anyFailure = true;
-    approaches.push({ id: approach.id, instanceId: approach.instanceId, status: firstFailure ? "FAIL" : "PASS", gapMm, sampled: targetSampled, firstFailure });
-  }
+  const report = checkSampledToolAccess({
+    declaration: {
+      ...task.toolAccess,
+      toolLengthMm: 8,
+      segments: 8,
+    },
+    instances,
+  });
   return {
-    status: "PASS", reason: anyFailure ? "At least one declared tool approach is blocked." : "Every declared tool approach reaches its target without sampled collision.", sampled, approaches,
+    status: report.status,
+    reason: report.reason,
+    sampled: report.sampled,
+    approaches: report.approaches,
   };
 }
 

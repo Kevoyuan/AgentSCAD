@@ -61,6 +61,7 @@ fs.writeFileSync(out, buffer);
   const { POST: POST_ASSEMBLY_REPAIR, GET: GET_ASSEMBLY_REPAIR } = await import("@/app/api/jobs/[id]/assembly/repair/route");
   const { ASSEMBLY_REPAIR_LEDGER_FIELD, createRepairEvent, appendRepairEvent } = await import("@/lib/assembly/repair-ledger");
   const { GET: GET_SNAPSHOTS, POST: POST_SNAPSHOT } = await import("@/app/api/jobs/[id]/assembly/evidence/snapshots/route");
+  const { POST: POST_TOOL_ACCESS } = await import("@/app/api/jobs/[id]/assembly/tool-access/route");
   const {
     ASSEMBLY_EVIDENCE_FIELD,
     ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION,
@@ -125,6 +126,41 @@ fs.writeFileSync(out, buffer);
     expect(manifest.parts[0].artifactSha256).not.toBe(manifest.parts[1].artifactSha256);
     expect(manifest.parts[2]).toMatchObject({ id: "screw", source: "purchased", fileName: null });
     expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
+  });
+
+  test("records a sampled tool-access observation without an export or model call", async () => {
+    const lifted = [...pose];
+    lifted[3] = 20;
+    const toolSpec = {
+      ...spec,
+      parts: spec.parts.filter(part => part.source === "generated"),
+      instances: [spec.instances[0], { ...spec.instances[1], transform: lifted }],
+      toolAccess: {
+        toolRadiusMm: 0.4,
+        toolLengthMm: 0.1,
+        segments: 8,
+        fromMm: 5,
+        contactMm: 0.3,
+        contactToleranceMm: 0.5,
+        samples: 4,
+        approaches: [{ id: "lid_top", instanceId: "lid1", direction: [0, 0, 1] }],
+      },
+    };
+    const { job, sourceHash, specHash: currentSpecHash } = await create(source, toolSpec);
+    const response = await POST_TOOL_ACCESS(admin(url(sourceHash, currentSpecHash), "POST", {
+      sourceSha256: sourceHash,
+      specSha256: currentSpecHash,
+      confirmedDeclaration: true,
+    }), context(job.id));
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.checkerVersion).toBe("tool-access-sampled-cylinder/v1");
+    expect(report.status).toBe("PASS");
+    expect(report.approaches[0]).toMatchObject({ id: "lid_top", instanceId: "lid1", status: "PASS", sampled: 5 });
+    expect(report.productMotionApproval).toBe("NOT_RUN");
+    expect(report.physicalFunctionApproval).toBe("NOT_RUN");
+    expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
+    expect((await db.job.findUniqueOrThrow({ where: { id: job.id } })).llmCallCount).toBe(0);
   });
 
   test("records a deliberate bundle export against the matching artifact version", async () => {
