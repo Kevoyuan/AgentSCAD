@@ -32,7 +32,7 @@ test("A07 POST only sends explicit hashes and 1 or 2 authorized proposals",async
       confirmedPaidModelCalls:true,maxAttempts:2,
     });
     return Response.json({
-      schemaVersion:1,checkerVersion:"assembly-measured-repair/v1",
+      schemaVersion:1,checkerVersion:"assembly-measured-repair/v2",
       runId:"run-1",sourceSha256:hash,specSha256:specHash,
       stoppedBecause:"no-findings",reason:"repaired",evidenceComplete:true,
       attempts:[{attempt:0},{attempt:1}],
@@ -49,7 +49,7 @@ test("A07 POST only sends explicit hashes and 1 or 2 authorized proposals",async
 
 test("A07 client rejects forged applied/physical PASS and stale version",async()=>{
   const reply={
-    schemaVersion:1,checkerVersion:"assembly-measured-repair/v1",
+    schemaVersion:1,checkerVersion:"assembly-measured-repair/v2",
     runId:"run-1",sourceSha256:hash,specSha256:specHash,
     stoppedBecause:"no-findings",reason:"fixed",evidenceComplete:true,
     attempts:[{attempt:0}],

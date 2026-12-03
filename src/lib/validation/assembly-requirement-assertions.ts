@@ -1,5 +1,6 @@
 import type { AssemblySpec } from "../assembly/assembly-spec";
 import type { prepareContractAssembly } from "../assembly/prepare-contract-assembly";
+import type { SliderCrankDimensions } from "../assembly/slider-crank-dimensions";
 import { multiplyMatrices, rotationAboutAxis } from "../assembly/path-and-motion";
 import { sampleRigidTrajectory } from "../assembly/rigid-trajectory";
 import { requirementsInScope, type ContractRequirement, type RequirementContract } from "../requirements/requirement-contract";
@@ -9,6 +10,29 @@ export interface AssemblyRequirementAssertion {
   id: string;
   status: "PASS" | "FAIL" | "ERROR" | "NOT_RUN";
   reason: string;
+}
+export type MechanismDimensionCheck = AssemblyRequirementAssertion & {
+  measuredMm: number | null;
+  targetMm: { min: number; max: number } | null;
+};
+
+export const isMechanismDimensionRequirement = (id: string) => id === "crank-radius" || id === "rod-length";
+
+export function assessMechanismDimension(requirement: ContractRequirement, dimensions?: SliderCrankDimensions): MechanismDimensionCheck {
+  const { id, expected } = requirement;
+  const targetMm = expected.kind === "range" && expected.unit === "mm" ? { min: expected.min, max: expected.max } : null;
+  const result = (status: AssemblyRequirementAssertion["status"], reason: string, measuredMm: number | null = null) =>
+    ({ id, status, reason, measuredMm, targetMm });
+  if (!targetMm) return result("NOT_RUN", "Mechanism dimensions require a bounded millimetre range.");
+  if (!dimensions) return result("NOT_RUN", "No slider-crank dimension measurement was captured for this candidate.");
+  if (dimensions.status === "ERROR") return result("ERROR", dimensions.reason);
+  if (dimensions.status !== "MEASURED") return result("NOT_RUN", dimensions.reason);
+  const value = id === "crank-radius" ? dimensions.crankRadiusMm : dimensions.rodLengthMm;
+  if (value === null || !Number.isFinite(value)) return result("ERROR", "The measured mechanism dimension is missing or not finite.");
+  const { min, max } = targetMm;
+  if (value < min || value > max)
+    return result("FAIL", `Measured ${id} ${value.toFixed(6)} mm is outside the requested digital band ${min}–${max} mm. ${dimensions.coverage}`, value);
+  return result("PASS", `Measured ${id} ${value.toFixed(6)} mm within the requested digital band ${min}–${max} mm. The band is a mesh-resolution band from the request; manufacturing tolerance remains unverified. ${dimensions.coverage}`, value);
 }
 
 const handled = new Set(["distinct-exported-parts", "motion-range-deg", "motion-range-negative-end", "motion-range-positive-end", "diametral-clearance", "axial-retention", "crank-radius", "rod-length"]);
@@ -190,20 +214,8 @@ export function assessAssemblyRequirements(contract: RequirementContract, spec: 
   const compare = (requirement: ContractRequirement): AssemblyRequirementAssertion => {
     const result = (status: AssemblyRequirementAssertion["status"], reason: string) => ({ id: requirement.id, status, reason });
     if (requirement.id === "axial-retention") return assessAxialRetention(requirement, spec, prepared, contract);
-    if (requirement.id === "crank-radius" || requirement.id === "rod-length") {
-      if (requirement.expected.kind !== "range" || requirement.expected.unit !== "mm")
-        return result("NOT_RUN", "Mechanism dimensions are compared as a bounded millimetre range only.");
-      const dimensions = (prepared.manifest as { mechanismDimensions?: import("../assembly/slider-crank-dimensions").SliderCrankDimensions }).mechanismDimensions;
-      if (!dimensions) return result("NOT_RUN", "No slider-crank dimension measurement was captured for this candidate.");
-      if (dimensions.status === "ERROR") return result("ERROR", dimensions.reason);
-      if (dimensions.status !== "MEASURED") return result("NOT_RUN", dimensions.reason);
-      const value = requirement.id === "crank-radius" ? dimensions.crankRadiusMm : dimensions.rodLengthMm;
-      if (value === null || !Number.isFinite(value)) return result("ERROR", "The measured mechanism dimension is missing or not finite.");
-      const { min, max } = requirement.expected;
-      if (value < min || value > max)
-        return result("FAIL", `Measured ${requirement.id} ${value.toFixed(6)} mm is outside the requested digital band ${min}–${max} mm. ${dimensions.coverage}`);
-      return result("PASS", `Measured ${requirement.id} ${value.toFixed(6)} mm within the requested digital band ${min}–${max} mm. The band is a mesh-resolution band from the request; manufacturing tolerance remains unverified. ${dimensions.coverage}`);
-    }
+    if (isMechanismDimensionRequirement(requirement.id))
+      return assessMechanismDimension(requirement, prepared.manifest.mechanismDimensions);
     if (requirement.id === "distinct-exported-parts") {
       if (requirement.expected.kind !== "equals" || typeof requirement.expected.value !== "number"
           || !Number.isInteger(requirement.expected.value) || requirement.expected.value < 1)

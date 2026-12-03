@@ -56,7 +56,7 @@ export interface RepairLoopAttempt {
    */
   candidateByteLength?: number;
   findings: AssemblyFinding[];
-  evidence: { identity: string; assembly: string; motion: string };
+  evidence: { identity: string; assembly: string; motion: string; sourceMotion?: string; requiredDimensionChecks?: AssemblyEvidenceManifest["requiredDimensionChecks"] };
   /** Empty for the original, and for a repair that kept the declaration intact. */
   violations: RepairViolation[];
   /** False when the declaration was weakened; such an attempt is never measured. */
@@ -121,11 +121,13 @@ function returnedSource(scad: string) {
   };
 }
 
-function evidenceOf(manifest: AssemblyEvidenceManifest) {
+function evidenceOf(manifest: AssemblyEvidenceManifest, measuredCandidate = false) {
   return {
     identity: manifest.evidence.identity?.status ?? "NOT_RUN",
     assembly: manifest.evidence.assembly?.status ?? "NOT_RUN",
     motion: manifest.evidence.motion?.status ?? "NOT_RUN",
+    ...(manifest.sourceMotion && { sourceMotion: manifest.evidence.sourceMotion?.status ?? "NOT_RUN" }),
+    ...(measuredCandidate && manifest.requiredDimensionChecks && { requiredDimensionChecks: manifest.requiredDimensionChecks }),
   };
 }
 
@@ -168,7 +170,7 @@ export async function repairMeasuredFailures(input: {
   let currentScad = input.scad;
   await record({
     attempt: 0, scadSha256: sha256(currentScad), findings,
-    evidence: evidenceOf(measurement.manifest), violations: [], accepted: true, phase: "measured",
+    evidence: evidenceOf(measurement.manifest, true), violations: [], accepted: true, phase: "measured",
   });
 
   const finish = (stoppedBecause: RepairLoopStop, reason: string): RepairLoopResult =>
@@ -299,7 +301,7 @@ export async function repairMeasuredFailures(input: {
     });
     await record({
       attempt, scadSha256: sha256(proposed), findings: nextFindings,
-      evidence: evidenceOf(next.manifest), violations: [], accepted: true, phase: "measured",
+      evidence: evidenceOf(next.manifest, true), violations: [], accepted: true, phase: "measured",
       ...returnedSource(proposed),
       ...(modelExecution === undefined ? {} : { modelExecution }),
     });

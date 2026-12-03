@@ -18,8 +18,10 @@ import type { RequirementContract } from "../requirements/requirement-contract";
 import type { AssemblyFitRequirement } from "./prepare-assembly";
 import { canonicalJson } from "../canonical-json";
 import type { verifySourcePoses } from "../tools/source-pose-verification";
+import type { MechanismDimensionCheck } from "../validation/assembly-requirement-assertions";
+import type { SliderCrankDimensions } from "./slider-crank-dimensions";
 
-export type FindingKind = "connectivity" | "identity" | "reconstruction" | "joint-frame" | "fit" | "path" | "motion" | "translation-probe";
+export type FindingKind = "connectivity" | "identity" | "reconstruction" | "joint-frame" | "fit" | "path" | "motion" | "translation-probe" | "mechanism-dimension";
 
 export interface AssemblyFinding {
   kind: FindingKind;
@@ -57,6 +59,8 @@ const formatRange = (value: { min: number; max: number }, unit: string) => {
 export interface AssemblyEvidenceManifest {
   evidence: Record<string, { status: string; reason: string }>;
   contract?: { evidenceCurrent: boolean | null };
+  mechanismDimensions?: SliderCrankDimensions;
+  requiredDimensionChecks?: MechanismDimensionCheck[];
   sourceMotion?: Pick<Awaited<ReturnType<typeof verifySourcePoses>>, "protocol" | "results"> | null;
   fits: Array<{
     connectionId: string;
@@ -90,6 +94,25 @@ export function collectAssemblyFindings(input: {
   kinematics: { path: DisassemblyPathEvidence; motion: MotionRangeEvidence } | null;
 }): AssemblyFinding[] {
   const findings: AssemblyFinding[] = [];
+  for (const check of input.manifest.requiredDimensionChecks ?? []) {
+    if (check.status !== "FAIL") continue;
+    findings.push({
+      kind: "mechanism-dimension", layer: "motion", connectionId: null, instanceIds: [],
+      measured: check.measuredMm === null ? null : `${check.measuredMm.toFixed(6)} mm`,
+      required: check.targetMm ? `${check.targetMm.min}–${check.targetMm.max} mm` : null,
+      atMm: null, atDeg: null, message: check.reason,
+    });
+  }
+  const rigidMotion = input.manifest.evidence.rigidMotion;
+  if (!input.kinematics && rigidMotion?.status === "FAIL") {
+    findings.push({
+      kind: "motion", layer: "motion", connectionId: null, instanceIds: [],
+      measured: rigidMotion.reason,
+      required: "Every declared rigid-motion sample must be free of interference.",
+      atMm: null, atDeg: null,
+      message: `Multi-joint rigid motion failed. ${rigidMotion.reason} Preserve the declared motion and instances during repair.`,
+    });
+  }
   const sourceMotion = input.manifest.evidence.sourceMotion;
   if (sourceMotion?.status === "FAIL") {
     const report = input.manifest.sourceMotion;

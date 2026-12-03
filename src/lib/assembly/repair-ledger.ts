@@ -19,7 +19,8 @@ import type { RepairLoopAttempt, RepairLoopStop } from "./repair-loop";
 import type { CollisionRepairWitness } from "./collision-repair-selection";
 
 export const ASSEMBLY_REPAIR_LEDGER_FIELD = "__assembly_repair_event";
-export const ASSEMBLY_REPAIR_CHECKER_VERSION = "assembly-measured-repair/v1";
+export const ASSEMBLY_REPAIR_CHECKER_VERSION = "assembly-measured-repair/v2";
+const LEGACY_REPAIR_CHECKER_VERSION = "assembly-measured-repair/v1";
 const MAX_EVENT_BYTES = 400_000;
 /** Per-attempt hard bound for replayable candidate source, matching the repair loop. */
 const MAX_CANDIDATE_SOURCE_BYTES = 256 * 1024;
@@ -58,7 +59,7 @@ function candidateBindingError(attempt: RepairLoopAttempt): string | null {
 export type RepairEventState = "STARTED"|"ATTEMPT"|"FINISHED"|"ABORTED"|"ERROR";
 type StoredBase = {
   schemaVersion: 1;
-  checkerVersion: typeof ASSEMBLY_REPAIR_CHECKER_VERSION;
+  checkerVersion: typeof ASSEMBLY_REPAIR_CHECKER_VERSION | typeof LEGACY_REPAIR_CHECKER_VERSION;
   jobId:string;
   runId:string;
   eventIndex:number;
@@ -123,7 +124,7 @@ export function createRepairEvent(input: RepairLedgerBinding & {
 export function parseRepairEvent(value:unknown):StoredAssemblyRepairEvent|null {
   if(!value||typeof value!=="object"||Array.isArray(value))return null;
   const e=value as Partial<StoredAssemblyRepairEvent>;
-  if(e.schemaVersion!==1||e.checkerVersion!==ASSEMBLY_REPAIR_CHECKER_VERSION||
+  if(e.schemaVersion!==1||(e.checkerVersion!==ASSEMBLY_REPAIR_CHECKER_VERSION && e.checkerVersion!==LEGACY_REPAIR_CHECKER_VERSION)||
     typeof e.jobId!=="string"||typeof e.runId!=="string"||
     !Number.isSafeInteger(e.eventIndex)||typeof e.state!=="string"||
     typeof e.recordedAt!=="string"||!Number.isFinite(Date.parse(e.recordedAt))||
@@ -151,6 +152,11 @@ export async function appendRepairEvent(event:StoredAssemblyRepairEvent) {
     select:{id:true,createdAt:true},
   });
 }
+export function parseStoredRepairEvent(value: string | null | undefined) {
+  if (!value) return null;
+  try { return parseRepairEvent(JSON.parse(value)); }
+  catch { return null; }
+}
 /** Session authorization is the caller's responsibility; never expose to anonymous users. */
 export async function readRepairEvents(jobId:string, context:{
   sourceSha256:string;
@@ -164,12 +170,12 @@ export async function readRepairEvents(jobId:string, context:{
     orderBy:[{createdAt:"desc"},{id:"desc"}],take,
   });
   return rows.map(row=>{
-    let event:StoredAssemblyRepairEvent|null=null;
-    try{event=parseRepairEvent(JSON.parse(row.newValue??""));}catch{}
+    const event=parseStoredRepairEvent(row.newValue);
     if(!event||event.jobId!==jobId)return {id:row.id,integrity:"ERROR" as const,bindingCurrent:false,event:null};
     return {
       id:row.id,integrity:"PASS" as const,
-      bindingCurrent:event.sourceSha256===context.sourceSha256&&
+      bindingCurrent:event.checkerVersion===ASSEMBLY_REPAIR_CHECKER_VERSION&&
+        event.sourceSha256===context.sourceSha256&&
         event.specificationSha256===context.specificationSha256&&
         event.contractSha256===context.contractSha256&&
         event.requirementFingerprint===context.requirementFingerprint,

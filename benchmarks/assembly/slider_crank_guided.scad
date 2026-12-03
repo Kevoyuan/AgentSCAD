@@ -503,6 +503,21 @@ generated_part();
     {
       "id": "input_turn",
       "inputConnectionId": "main_shaft",
+      "sourceInput": {
+        "parameter": "motion_angle",
+        "poseSelectors": {
+          "frame": "frame",
+          "crank": "crank",
+          "rod": "rod",
+          "slider": "slider",
+          "eccentric_key": "eccentric_key",
+          "guide_front": "guide_front"
+        },
+        "workingPoseAttachments": {
+          "eccentric_key": "crank",
+          "guide_front": "frame"
+        }
+      },
       "range": {
         "min": 0,
         "max": 360,

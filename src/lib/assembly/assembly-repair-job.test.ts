@@ -35,6 +35,29 @@ const evidence=(status:"PASS"|"FAIL"|"NOT_RUN"):AssemblyMeasurement["manifest"]=
   }],
 });
 describe("A07 production closure with frozen original user requirements",()=>{
+  test("a missing required dimension blocks review without being reported as a measured failure", async () => {
+    const f = await fixture();
+    const derived = deriveRequirementContract({ request: "做一个曲柄滑块机构，曲柄半径 8 mm，连杆长度 28 mm" });
+    const radius = derived.requirements.find(item => item.id === "crank-radius");
+    if (!radius) throw new Error("Missing test dimension requirement");
+    const contract = { ...f.contract, requirements: [...f.contract.requirements, radius] };
+    const result = await runProductionAssemblyRepair({
+      originalRequest: userRequest, scadSource: f.source, spec: f.spec, contract,
+      maxAttempts: 1, signal: new AbortController().signal,
+      modelProposal: async () => ({ scad: f.source + "\n// resolved measured fit" }),
+      measureOverride: async source => ({
+        spec: f.spec, manifest: evidence(source === f.source ? "FAIL" : "PASS"),
+        kinematics: null, fitRequirements: frozenFit,
+      }),
+    });
+    expect(result.findings).toEqual([]);
+    expect(result.evidenceComplete).toBe(false);
+    expect(result.reviewBlockReason).toContain("crank-radius: NOT_RUN");
+    expect(result.attempts[1].evidence.requiredDimensionChecks).toMatchObject([
+      { id: "crank-radius", status: "NOT_RUN", measuredMm: null },
+    ]);
+  });
+
   test("a measured failure is fed to one opted-in proposal, then independently remeasured",async()=>{
     const f=await fixture();
     const proposals:string[]=[];const checked:string[]=[];
