@@ -32,12 +32,24 @@ test("assembly checks only installed instances and preserves the declared insert
   const result = checkDeclaredPoseAssembly({ spec, meshes: { shared: mesh } });
   expect(result.status).toBe("PASS");
   expect(result.declaredOperationOrder).toEqual(["insert_a", "insert_b"]);
-  expect("reversedEvaluation" in result && result.reversedEvaluation.results.map(row => row.operationId)).toEqual(["insert_b", "insert_a"]);
+  expect(result.reversedEvaluation?.results.map(row => row.operationId)).toEqual(["insert_b", "insert_a"]);
   expect(JSON.stringify(spec)).toBe(before);
   spec.operations.reverse();
   const wrong = checkDeclaredPoseAssembly({ spec, meshes: { shared: mesh } });
   expect(wrong.status).toBe("FAIL");
-  expect("reversedEvaluation" in wrong && wrong.reversedEvaluation.results[0].path?.posesEvaluated).toBeGreaterThan(1);
+  expect(wrong.reversedEvaluation?.results[0].path?.posesEvaluated).toBeGreaterThan(1);
+});
+
+test("continuous insertion checking is explicit and retained in the reversed evidence", () => {
+  const result = checkDeclaredPoseAssembly({
+    spec: clearFixture(),
+    meshes: { shared: mesh },
+    requireContinuousTranslation: true,
+  });
+  expect(result.status).toBe("PASS");
+  expect(result.reversedEvaluation?.results.every(
+    row => row.path?.continuousTranslation?.status === "PASS",
+  )).toBe(true);
 });
 
 test("a fixed obstacle between clear endpoints blocks insertion", () => {

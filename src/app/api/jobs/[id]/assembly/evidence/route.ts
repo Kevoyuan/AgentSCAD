@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AssemblyIdentityError, buildAssemblyBundle } from "@/lib/assembly/assembly-bundle";
 import { summarizeAssemblyEvidence } from "@/lib/assembly/assembly-evidence-report";
+import { parseAssemblyEvidenceMode, requiresContinuousTranslation } from "@/lib/assembly/evidence-mode";
 import { AssemblyExportRejection, lockAssemblyExport } from "@/lib/pipeline/assembly-export-guard";
 import { JobExecutionConflict, JobExecutionStopped } from "@/lib/pipeline/job-execution";
 
@@ -19,9 +20,13 @@ export async function GET(request: NextRequest, { params }: Context) {
   const paramsQuery = new URL(request.url).searchParams;
   const sourceSha256 = paramsQuery.get("sourceSha256");
   const specSha256 = paramsQuery.get("specSha256");
+  const evidenceMode = parseAssemblyEvidenceMode(paramsQuery.get("evidenceMode"));
   if (!sourceSha256 || !/^[a-f0-9]{64}$/.test(sourceSha256) ||
     !specSha256 || !/^[a-f0-9]{64}$/.test(specSha256)) {
     return NextResponse.json({ error: "Valid source and specification hashes required" }, { status: 400 });
+  }
+  if (!evidenceMode) {
+    return NextResponse.json({ error: "Unknown assembly evidence mode" }, { status: 400 });
   }
   let lease: Awaited<ReturnType<typeof lockAssemblyExport>> | undefined;
   try {
@@ -40,6 +45,7 @@ export async function GET(request: NextRequest, { params }: Context) {
         modifiedAt: lease.job.updatedAt,
         contractSnapshot: { contract: lease.requirements.contract, request: lease.job.inputRequest },
         contractGate: { evidenceCurrent: lease.requirements.evidenceCurrent, reason: lease.requirements.reason },
+        requireContinuousTranslation: requiresContinuousTranslation(evidenceMode),
       });
     } catch (error) {
       if (error instanceof AssemblyIdentityError) {

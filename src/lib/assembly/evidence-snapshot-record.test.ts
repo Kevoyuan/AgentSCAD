@@ -5,6 +5,8 @@ import type { RequirementContractRecord } from "../requirements/requirement-cont
 import type { AssemblyEvidenceReport } from "./assembly-evidence-report";
 import {
   ASSEMBLY_EVIDENCE_CHECKER_VERSION,
+  ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION,
+  assemblyEvidenceCheckerVersion,
   createEvidenceSnapshot, evidenceSnapshotStanding,
   fingerprintRequirementState, parseEvidenceSnapshot,
 } from "./evidence-snapshot-record";
@@ -24,6 +26,7 @@ const report = () => ({
   archiveSha256: sha("e"),
   sourceSha256: sha("b"),
   specificationSha256: sha("c"),
+  evidenceMode: "sampled",
   contract: { evidenceCurrent: true, reason: "current", binding: { sha256: sha("a"), revision: 1 } },
   evidence: { disassembly: { status: "NOT_RUN", reason: "not confirmed" }, physical: { status: "NOT_RUN", reason: "not tested" } },
   disassembly: { measuredStatus: "PASS", status: "NOT_RUN", method: "sampled", operations: [] },
@@ -63,7 +66,12 @@ test("source, specification, confirmation revision and non-delivered state inval
 test("old checker versions remain inspectable but cannot count as current", () => {
   const stored = createEvidenceSnapshot(report(), req());
   const { snapshotSha256: _oldHash, ...payload } = stored;
-  const oldPayload = { ...payload, checkerVersion: "assembly-evidence/v1" };
+  const { evidenceMode: _oldMode, ...legacyReport } = payload.report;
+  const oldPayload = {
+    ...payload,
+    checkerVersion: "assembly-evidence/v1",
+    report: legacyReport,
+  };
   const old = {
     ...oldPayload,
     snapshotSha256: createHash("sha256").update(canonicalJson(oldPayload)).digest("hex"),
@@ -73,9 +81,33 @@ test("old checker versions remain inspectable but cannot count as current", () =
   expect(evidenceSnapshotStanding(recovered!, context()).reasons).toContain("Evidence checker version changed");
 });
 
+test("evidence mode selects a distinct current checker version", () => {
+  const continuous = createEvidenceSnapshot({
+    ...report(),
+    evidenceMode: "continuous-translation",
+  }, req());
+  expect(continuous.checkerVersion).toBe(ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION);
+  expect(assemblyEvidenceCheckerVersion("sampled")).toBe(ASSEMBLY_EVIDENCE_CHECKER_VERSION);
+  expect(evidenceSnapshotStanding(continuous, {
+    ...context(),
+    checkerVersion: [
+      assemblyEvidenceCheckerVersion("sampled"),
+      assemblyEvidenceCheckerVersion("continuous-translation"),
+    ],
+  }).bindingCurrent).toBe(true);
+  expect(evidenceSnapshotStanding(continuous, context()).reasons).toContain("Evidence checker version changed");
+  const { snapshotSha256: _oldHash, ...payload } = continuous;
+  const mismatchedPayload = { ...payload, checkerVersion: ASSEMBLY_EVIDENCE_CHECKER_VERSION };
+  expect(parseEvidenceSnapshot({
+    ...mismatchedPayload,
+    snapshotSha256: createHash("sha256").update(canonicalJson(mismatchedPayload)).digest("hex"),
+  })).toBeNull();
+});
+
 test("bad or incomplete records cannot appear as valid evidence", () => {
   expect(parseEvidenceSnapshot(null)).toBeNull();
   expect(parseEvidenceSnapshot({ report: report(), snapshotSha256: sha("0") })).toBeNull();
   expect(() => createEvidenceSnapshot({ ...report(), sourceSha256: "" }, req())).toThrow("binding");
+  expect(() => createEvidenceSnapshot({ ...report(), evidenceMode: "unknown" as never }, req())).toThrow("evidence-mode");
   expect(fingerprintRequirementState(req())).not.toBe(fingerprintRequirementState(req({ confirmedAt: "2026-11-13T12:05:00.000Z" })));
 });

@@ -143,6 +143,14 @@ export async function prepareAssembly(input: {
     sliderCrank?: boolean;
   };
   /**
+   * Explicitly require whole-interval certificates for orientation-invariant
+   * translations. The default remains sampled-only so existing declarations do
+   * not inherit a stronger claim.
+   */
+  requireContinuousTranslation?: boolean;
+  continuousMaxDepth?: number;
+  maxContinuousIntervals?: number;
+  /**
    * Confirmation state of the requirement contract these results are judged
    * against. Omitted means the question was not asked: the manifest then records
    * `contract.evidenceCurrent: null` rather than implying approval. Supplying
@@ -257,8 +265,15 @@ export async function prepareAssembly(input: {
         motionSteps: input.kinematics.motionSteps,
       })
     : null;
-  const declaredDisassembly = checkDeclaredPoseDisassembly({ spec, meshes });
-  const declaredAssembly = checkDeclaredPoseAssembly({ spec, meshes });
+  const pathOptions = {
+    spec,
+    meshes,
+    requireContinuousTranslation: input.requireContinuousTranslation,
+    continuousMaxDepth: input.continuousMaxDepth,
+    maxContinuousIntervals: input.maxContinuousIntervals,
+  };
+  const declaredDisassembly = checkDeclaredPoseDisassembly(pathOptions);
+  const declaredAssembly = checkDeclaredPoseAssembly(pathOptions);
   const declaredAssemblyEvidence = applyContractGate(declaredAssembly.status, declaredAssembly.reason, gateReason);
   const declaredPathEvidence = applyContractGate(declaredDisassembly.status, declaredDisassembly.reason, gateReason);
   /**
@@ -328,6 +343,7 @@ export async function prepareAssembly(input: {
     schemaVersion: 1 as const,
     sourceSha256,
     specificationSha256,
+    evidenceMode: input.requireContinuousTranslation ? "continuous-translation" as const : "sampled" as const,
     units: spec.units,
     coordinateSystem: spec.coordinateSystem,
     parts: spec.parts.map((part) => ({

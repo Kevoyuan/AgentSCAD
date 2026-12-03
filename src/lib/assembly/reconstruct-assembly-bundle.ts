@@ -36,8 +36,10 @@ export type ReconstructedAssemblyReport = {
   reconstruction: "COMPLETE" | "PARTIAL";
   archiveIntegrity: "PASS";
   archiveSha256: string;
+  bundleSchemaVersion: 1 | 2;
   specificationSha256: string;
   sourceSha256: string;
+  sourceVerified: boolean;
   assembledStlSha256: string;
   units: "mm";
   /** Each instance is positioned independently; duplicates remain distinct. */
@@ -171,8 +173,10 @@ export function reconstructAssemblyBundle(input: {
       reconstruction: missingPurchasedInstances.length ? "PARTIAL" : "COMPLETE",
       archiveIntegrity: verified.status,
       archiveSha256: verified.archiveSha256,
+      bundleSchemaVersion: verified.bundleSchemaVersion,
       specificationSha256: verified.specificationSha256,
       sourceSha256: verified.sourceSha256,
+      sourceVerified: verified.sourceVerified,
       assembledStlSha256: sha256(stl),
       units: "mm",
       instances,

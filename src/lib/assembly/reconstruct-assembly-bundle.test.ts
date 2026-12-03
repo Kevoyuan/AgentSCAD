@@ -52,6 +52,8 @@ describe("offline assembly pose reconstruction", () => {
     const referenceStl = boxStl([4, 5, 6], [5, 7, 9]);
     const { stl, report } = reconstructAssemblyBundle({ zip: bundle.zip, referenceStl });
     expect(report.archiveIntegrity).toBe("PASS");
+    expect(report.bundleSchemaVersion).toBe(2);
+    expect(report.sourceVerified).toBe(true);
     expect(report.reconstruction).toBe("COMPLETE");
     expect(report.reference.status).toBe("PASS");
     expect(report.reference.matchedTriangles).toBe(12);

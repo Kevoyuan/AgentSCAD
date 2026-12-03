@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { boxStl } from "../geometry/__tests__/solids";
+import { boxStl, tubeStl } from "../geometry/__tests__/solids";
 import { checkRigidPosePath } from "./rigid-pose-path";
 import { translationMatrix, rotationAboutAxis } from "./path-and-motion";
 const base={moving:boxStl([0,0,0],[1,1,1]),obstacles:{wall:boxStl([2,-1,-1],[3,2,2])},maxTranslationStepMm:0.5,maxRotationStepDeg:5};
 test("an intermediate collision blocks a path with a clear endpoint",()=>{
   const result=checkRigidPosePath({...base,poses:Array.from({length:9},(_,i)=>translationMatrix([i/2,0,0]))});
   expect(result.status).toBe("FAIL");
-  expect("blockedAt" in result && result.blockedAt.poseIndex).toBeGreaterThan(0);
+  expect(result.blockedAt?.poseIndex).toBeGreaterThan(0);
 });
 test("skipped samples, static paths and nonrigid poses cannot pass",()=>{
   const identity=translationMatrix([0,0,0]);
@@ -45,6 +45,78 @@ test("clear samples inside the combined obstacle envelope leave complete removal
   expect(removal.reason).toContain("Complete removal is unverified");
   expect(removal.posesEvaluated).toBe(2);
   expect("blockedAt" in removal).toBe(false);
+});
+
+test("continuous translation certificates prove clear intervals and fail closed otherwise", () => {
+  const clear = checkRigidPosePath({
+    ...base,
+    poses: Array.from({ length: 9 }, (_, index) => translationMatrix([0, index / 2, 0])),
+    requireSeparatedEnd: true,
+    requireContinuousTranslation: true,
+  });
+  expect(clear.status).toBe("PASS");
+  expect(clear.continuousTranslation).toMatchObject({
+    status: "PASS",
+    method: "segment-translation-swept-aabb/v1",
+    unresolvedIntervals: [],
+  });
+  expect(clear.continuousTranslation?.certifiedSegments).toBeGreaterThan(0);
+  expect(clear.continuousTranslation?.minimumClearanceMm).toBeGreaterThan(0);
+
+  const rotating = checkRigidPosePath({
+    moving: boxStl([0, 0, 0], [0.5, 0.5, 0.5]),
+    obstacles: { wall: boxStl([4, -1, -1], [5, 2, 2]) },
+    poses: [
+      translationMatrix([0, 0, 0]),
+      rotationAboutAxis([0, 0, 0], [0, 0, 1], 5 * Math.PI / 180),
+    ],
+    maxTranslationStepMm: 1,
+    maxRotationStepDeg: 5,
+    requireContinuousTranslation: true,
+  });
+  expect(rotating.status).toBe("NOT_RUN");
+  expect(rotating.continuousTranslation?.unresolvedIntervals[0].reason).toContain("Rotation");
+
+  const throughHole = checkRigidPosePath({
+    moving: boxStl([-0.25, -0.25, 0], [0.25, 0.25, 0.5]),
+    obstacles: { tube: tubeStl({ outerRadius: 5, innerRadius: 2, height: 10, segments: 32 }) },
+    poses: Array.from({ length: 20 }, (_, index) => translationMatrix([0, 0, index / 2])),
+    maxTranslationStepMm: 0.5,
+    maxRotationStepDeg: 1,
+    requireContinuousTranslation: true,
+  });
+  expect(throughHole.status).toBe("NOT_RUN");
+  expect(throughHole.reason).toContain("not continuously certified");
+  expect(throughHole.continuousTranslation?.unresolvedIntervals.length).toBeGreaterThan(0);
+});
+
+test("continuous translation budget, depth and overlapping envelopes stay unverified", () => {
+  const near = { moving: boxStl([0, 0, 0], [1, 1, 1]), obstacles: { wall: boxStl([2, -1, -1], [3, 2, 2]) } };
+  const disjointPath = Array.from({ length: 3 }, (_, index) => translationMatrix([0, index / 2, 0]));
+  const exhausted = checkRigidPosePath({
+    ...near,
+    poses: disjointPath,
+    maxTranslationStepMm: 0.5,
+    maxRotationStepDeg: 1,
+    requireContinuousTranslation: true,
+    maxContinuousIntervals: 1,
+  });
+  expect(exhausted.status).toBe("NOT_RUN");
+  expect(exhausted.reason).toContain("not continuously certified");
+  expect(exhausted.continuousTranslation?.unresolvedIntervals[0].reason).toContain("exceeded");
+
+  const depthLimited = checkRigidPosePath({
+    moving: boxStl([0, 0, 0], [1, 1, 1]),
+    obstacles: { wall: boxStl([2, 0, 0], [2.5, 1, 1]) },
+    poses: [translationMatrix([0, 0, 0]), translationMatrix([4, 0, 0])],
+    maxTranslationStepMm: 4,
+    maxRotationStepDeg: 1,
+    requireContinuousTranslation: true,
+    continuousMaxDepth: 0,
+  });
+  expect(depthLimited.status).toBe("NOT_RUN");
+  expect(depthLimited.continuousTranslation?.testedIntervals).toBe(1);
+  expect(depthLimited.continuousTranslation?.unresolvedIntervals[0].reason).toContain("maximum subdivision depth");
 });
 
 test("a final collision check that finishes after the deadline cannot return PASS",()=>{

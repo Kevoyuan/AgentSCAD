@@ -1,10 +1,11 @@
 import { validateAssemblySpec, type AssemblySpec } from "./assembly-spec";
 
 /**
- * Recognizes a four-instance, grounded slider-crank: frame–crank revolute,
+ * Recognizes the four-instance core of a grounded slider-crank: frame–crank revolute,
  * crank–rod revolute, rod–slider revolute, slider–frame prismatic. Every
  * connection needs frames on both sides, and the single motion must drive the
- * grounded revolute with a source binding. The result is a declaration reading,
+ * grounded revolute with a source binding. Only pose consumers opt into
+ * attached instances. The result is a declaration reading,
  * not proof that the rendered geometry satisfies it.
  */
 export interface AutomaticSliderCrankKinematics {
@@ -19,15 +20,23 @@ export interface AutomaticSliderCrankKinematics {
   slideConnectionId: string;
 }
 
-export function automaticSliderCrankKinematics(specInput: unknown): AutomaticSliderCrankKinematics | null {
+export function automaticSliderCrankKinematics(specInput: unknown, includeWorkingPoseAttachments = false): AutomaticSliderCrankKinematics | null {
   const parsed = validateAssemblySpec(specInput);
   if (!parsed.success) return null;
   const spec: AssemblySpec = parsed.data;
-  if (spec.instances.length !== 4 || spec.connections.length !== 4) return null;
+  const attachments = includeWorkingPoseAttachments && spec.motions.length === 1
+    ? spec.motions[0].sourceInput?.workingPoseAttachments ?? {} : {};
+  const isAttached = (id: string) => Object.hasOwn(attachments, id);
+  const core = spec.instances.filter(instance => !isAttached(instance.id));
+  const connections = spec.connections.filter(connection => !isAttached(connection.a) && !isAttached(connection.b));
+  if (spec.instances.length > 8 || core.length !== 4 || connections.length !== 4) return null;
+  if (spec.connections.some(connection =>
+    (isAttached(connection.a) && attachments[connection.a] !== connection.b) ||
+    (isAttached(connection.b) && attachments[connection.b] !== connection.a))) return null;
   if (!spec.groundedInstanceId) return null;
   const grounded = spec.groundedInstanceId;
-  const revolute = spec.connections.filter((connection) => connection.type === "revolute");
-  const prismatic = spec.connections.filter((connection) => connection.type === "prismatic");
+  const revolute = connections.filter((connection) => connection.type === "revolute");
+  const prismatic = connections.filter((connection) => connection.type === "prismatic");
   if (revolute.length !== 3 || prismatic.length !== 1) return null;
   const other = (connection: AssemblySpec["connections"][number], endpoint: string) =>
     connection.a === endpoint ? connection.b : connection.b === endpoint ? connection.a : null;

@@ -42,7 +42,7 @@ function stableDisassemblyRecord<T extends { results: RemovalResult[]; elapsedMs
 
 function stableAssemblyRecord(record: Awaited<ReturnType<typeof prepareAssembly>>["manifest"]["declaredAssembly"]) {
   const { elapsedMs: _elapsedMs, ...stable } = record as typeof record & { elapsedMs?: number };
-  return "reversedEvaluation" in stable
+  return stable.reversedEvaluation
     ? { ...stable, reversedEvaluation: stableDisassemblyRecord(stable.reversedEvaluation) }
     : stable;
 }
@@ -75,6 +75,7 @@ function readme(
     sourceSha256: string;
     parts: Array<{ id: string; source: string; quantity: number }>;
     specificationSha256: string;
+    evidenceMode: "sampled" | "continuous-translation";
     contract?: { evidenceCurrent: boolean | null; reason: string; binding?: { sha256: string; revision: number; requestSha256: string } | null };
     evidence: Record<string, { status: string; reason?: string }>;
     sourcePoseArchive?: { status: string; reason: string; files?: Array<{ path: string }> };
@@ -90,7 +91,8 @@ function readme(
   return [
     "AgentSCAD assembly part bundle",
     "",
-    "This archive contains one STL per generated part, manifest.json and specification.json.",
+    "This archive contains model.scad, one STL per generated part, manifest.json and specification.json.",
+    "The exact UTF-8 model.scad bytes hash to sourceSha256.",
     "specification.json is the validated canonical assembly declaration; its exact",
     "UTF-8 bytes hash to specificationSha256. It is a declaration, not proof of function.",
     "",
@@ -99,6 +101,8 @@ function readme(
     "One STL represents one part design; manufacture the stated quantity.",
     "Root-level part STLs are the manufacturing files. Evidence meshes retain validation poses.",
     ...mechanismDimensionLines(manifest.mechanismDimensions),
+    "",
+    `Evidence mode: ${manifest.evidenceMode}`,
     "",
     "Requirement contract:",
     `- ${standing}`,
@@ -146,6 +150,10 @@ export async function buildAssemblyBundle(input: {
   /** Frozen fit requirements; without them the assembly layer stays NOT_RUN. */
   fitRequirements?: AssemblyFitRequirement[];
   kinematics?:Parameters<typeof prepareAssembly>[0]["kinematics"];
+  /** Explicitly require whole-interval certificates for pure translations. */
+  requireContinuousTranslation?: boolean;
+  continuousMaxDepth?: number;
+  maxContinuousIntervals?: number;
   /** Confirmation state of the contract the results are judged against. */
   contractGate?: { evidenceCurrent: boolean; reason?: string | null };
   contractSnapshot?: Parameters<typeof prepareAssembly>[0]["contractSnapshot"];
@@ -158,6 +166,8 @@ export async function buildAssemblyBundle(input: {
   onPrepared?:(prepared:Awaited<ReturnType<typeof prepareAssembly>>)=>Promise<void|{id:string;reportSha256:string}>;
 }) {
   const scadSource = input.scadSource;
+  const sourceBytes = strToU8(scadSource);
+  if (sourceBytes.length > 2 * 1024 * 1024) throw new Error("Assembly source exceeds the 2 MiB bundle limit");
   const contractSnapshot = input.contractSnapshot ? structuredClone(input.contractSnapshot) : undefined;
   const archive = createSourcePoseArchive();
   const prepared = await prepareContractAssembly({ ...input, scadSource, contractSnapshot, onSourcePoseArtifact: archive.collect });
@@ -204,7 +214,7 @@ export async function buildAssemblyBundle(input: {
     sourcePoseArchive: retained.metadata,
     declaredDisassembly: stableDisassemblyRecord(prepared.manifest.declaredDisassembly),
     declaredAssembly: stableAssemblyRecord(prepared.manifest.declaredAssembly),
-    bundleSchemaVersion: 1 as const,
+    bundleSchemaVersion: 2 as const,
     parts: prepared.manifest.parts.map((part) => ({
       ...part,
       fileName: part.source === "generated" ? `${part.id}.stl` : null,
@@ -219,6 +229,10 @@ export async function buildAssemblyBundle(input: {
     },
   };
   files["manifest.json"] = [strToU8(JSON.stringify(manifest, null, 2)), { level: 6, mtime }];
+  if (createHash("sha256").update(sourceBytes).digest("hex") !== manifest.sourceSha256) {
+    throw new Error("Assembly source hash mismatch");
+  }
+  files["model.scad"] = [sourceBytes, { level: 6, mtime }];
   const specification = canonicalJson(prepared.spec);
   if (createHash("sha256").update(specification).digest("hex") !== manifest.specificationSha256) throw new Error("Assembly specification hash mismatch");
   files["specification.json"] = [strToU8(specification), { level: 6, mtime }];
