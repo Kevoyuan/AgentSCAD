@@ -54,7 +54,13 @@ export async function renderAssemblyParts(input: {
     for (const { partId, selector } of input.parts) {
       input.options?.signal?.throwIfAborted();
       const outputPath = path.join(workspace, `${partId}.stl`);
-      const diagnostics = await render(sourcePath, outputPath, { ...input.parameters, agentscad_part: selector }, input.options);
+      const diagnostics = await render(sourcePath, outputPath, { ...input.parameters, agentscad_part: selector }, input.options)
+        .catch((error: unknown) => {
+          if (error instanceof Error && /top level object is empty|produced an empty STL/i.test(error.message)) {
+            throw new Error(`Part ${partId} (selector ${selector}) produced an empty STL.`, { cause: error });
+          }
+          throw error;
+        });
       const degraded = collectOpenScadWarnings(diagnostics).find(line => /^ERROR\b/i.test(line) || /(?:can.t open (?:include|library|file)|unknown module)/i.test(line));
       if (degraded) throw new Error(`Part ${partId} has an incomplete OpenSCAD render: ${degraded}`);
       const size = (await fs.stat(outputPath)).size;

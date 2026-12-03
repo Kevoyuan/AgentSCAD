@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { strToU8, zipSync, type Zippable } from 'fflate'
 import { canonicalJson } from '@/lib/canonical-json'
 import { boxStl } from '@/lib/geometry/__tests__/solids'
-import { fetchAssemblyScene, prepareAssemblyScene } from './assembly-scene-data'
+import { fetchAssemblyScene, openMeasuredAssemblyScene, prepareAssemblyScene } from './assembly-scene-data'
 
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
 const sourceSha256 = 'a'.repeat(64)
@@ -278,4 +278,31 @@ describe('hash-bound full assembly scene data', () => {
       ],
     })).rejects.toThrow('every assembly instance')
   })
+})
+
+test('source-pose playback opens the measured archive and rejects stale or corrupt data', async () => {
+  const { archive, specSha256 } = fixture()
+  const transforms = { base1: identity, pin1: moved, pin2: identity }
+  const poses = {
+    label: 'Measured poses', protocolSha256: '1'.repeat(64), bindingSha256: '2'.repeat(64),
+    cases: [0, 40].map(angleDeg => ({ id: 'angle-' + angleDeg, angleDeg, status: 'PASS', reason: 'measured', transforms })),
+  }
+  const retained = { sha256: sha(archive), base64: Buffer.from(archive).toString('base64') }
+  const request = async (url: RequestInfo | URL) => {
+    expect(String(url)).toBe('/api/jobs/job/assembly')
+    return Response.json({ jobState: "DELIVERED", currentSourceSha256: sourceSha256, specSha256, stale: false })
+  }
+  const scene = await openMeasuredAssemblyScene('job', sourceSha256, specSha256, retained, poses, request)
+  expect(scene.parts.find(part => part.partId === 'pin')?.sha256).toBe(sha(pinStl))
+  expect(scene.poseSequence?.cases[1].transforms.pin1).toEqual(moved)
+  await expect(openMeasuredAssemblyScene('job', sourceSha256, specSha256, {
+    ...retained, sha256: 'f'.repeat(64),
+  }, poses, request)).rejects.toThrow('archive digest does not match')
+  await expect(openMeasuredAssemblyScene('job', sourceSha256, specSha256, retained, poses,
+    async () => Response.json({ jobState: "DELIVERED", currentSourceSha256: 'f'.repeat(64), specSha256, stale: false }),
+  )).rejects.toThrow('Assembly changed')
+  await expect(openMeasuredAssemblyScene('job', sourceSha256, specSha256, retained, poses,
+    async () => Response.json({ jobState: "HUMAN_REVIEW", currentSourceSha256: sourceSha256, specSha256, stale: false }),
+  )).rejects.toThrow('Assembly changed')
+
 })

@@ -241,6 +241,8 @@ export async function prepareAssembly(input: {
       status: gated.status,
       reason: gated.reason,
       measuredStatus: assessment.status,
+      boreInstanceId: measurement.bore?.instanceId ?? null,
+      shaftInstanceId: measurement.shaft?.instanceId ?? null,
       stationsMm: measurement.stationsMm,
       stationSource: measurement.stationSource ?? "not-selected",
       stationFrame: measurement.stationFrame ?? null,
@@ -279,7 +281,14 @@ export async function prepareAssembly(input: {
     continuousMaxDepth: input.continuousMaxDepth,
     maxContinuousIntervals: input.maxContinuousIntervals,
   };
-  const declaredDisassembly = checkDeclaredPoseDisassembly(pathOptions);
+  // Native screw-out fixtures need more wall time for dense triangle checks.
+  // Keep one deadline for the sequence without widening geometric tolerances.
+  const hasScrewRemoval = spec.operations.some(operation =>
+    operation.action === "disassemble" && operation.screwTrajectory !== undefined);
+  const declaredDisassembly = checkDeclaredPoseDisassembly({
+    ...pathOptions,
+    budgetMs: hasScrewRemoval ? 15_000 : undefined,
+  });
   const declaredAssembly = checkDeclaredPoseAssembly(pathOptions);
   const declaredAssemblyEvidence = applyContractGate(declaredAssembly.status, declaredAssembly.reason, gateReason);
   const declaredPathEvidence = applyContractGate(declaredDisassembly.status, declaredDisassembly.reason, gateReason);

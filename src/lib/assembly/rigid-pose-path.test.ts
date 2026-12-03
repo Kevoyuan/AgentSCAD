@@ -8,6 +8,26 @@ test("an intermediate collision blocks a path with a clear endpoint",()=>{
   expect(result.status).toBe("FAIL");
   expect(result.blockedAt?.poseIndex).toBeGreaterThan(0);
 });
+test("sampled replay records the measured triangle pair and withholds it on exhaustion", () => {
+  const args = { ...base, poses: [translationMatrix([1.5, 0, 0]), translationMatrix([2, 0, 0])] };
+  const measured = checkRigidPosePath(args);
+  expect(measured.blockedAt?.collision).toBe("INTERSECT");
+  expect(measured.blockedAt?.trianglePair).toMatchObject({
+    movingTriangleIndex: expect.any(Number), obstacleTriangleIndex: expect.any(Number),
+  });
+  expect(measured.blockedAt?.witnessCentroidPointMm).toHaveLength(3);
+  expect(measured.testedTrianglePairs).toBeGreaterThan(0);
+
+  const exhausted = checkRigidPosePath({ ...args, maxPairTestsPerPose: 1 });
+  expect(exhausted.status).toBe("NOT_RUN");
+  expect(exhausted.blockedAt).toBeUndefined();
+  expect(exhausted.testedTrianglePairs).toBe(1);
+  expect(exhausted.undecidedAt).toMatchObject({
+    collision: "UNKNOWN", poseIndex: 0, obstacleId: "wall",
+    testedTrianglePairs: 1, trianglePair: null, witnessCentroidPointMm: null,
+  });
+  expect(exhausted.undecidedAt?.replayFrame.movingWorldFromLocal).toEqual(args.poses[0]);
+});
 test("skipped samples, static paths and nonrigid poses cannot pass",()=>{
   const identity=translationMatrix([0,0,0]);
   expect(()=>checkRigidPosePath({...base,poses:[identity,translationMatrix([4,0,0])]})).toThrow("gap");

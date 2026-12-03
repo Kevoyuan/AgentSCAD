@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { strFromU8, unzipSync } from "fflate";
 import { validateAssemblySpec } from "./assembly-spec";
 import { canonicalJson } from "../canonical-json";
+import { MAX_RECORD_BYTES, matchesToolAccessMeshes, parseToolAccessEvidence } from "./tool-access-evidence";
 import { readBinaryStl } from "../geometry/stl-mesh";
+import {
+  GEAR_MESH_PATH, gearMeshPath, matchesGearDeclaration, matchesGearMesh,
+  MAX_GEAR_MESH_BYTES, MAX_GEAR_MESHES, MAX_GEAR_RECORD_BYTES, parseGearEvidence, type GearEvidence,
+} from "./gear-evidence";
+import { GearRemeasurementMismatch, remeasureVerifiedGearEvidence } from "./remeasure-gear-evidence";
 
 /**
  * Offline, independent check of the bytes delivered by the assembly exporter.
@@ -60,10 +66,19 @@ export interface VerifiedAssemblyBundle {
   parts: Array<{ id: string; source: "generated" | "purchased"; quantity: number; triangleCount: number | null }>;
   /** A manifest's assertions are never converted to validation evidence here. */
   contractCurrent: boolean | null;
+  /** Digest and mesh bindings checked. The sampled verdict is not rerun. */
+  toolAccessEvidenceSha256?: string;
+  gearEvidence?: { sha256: string; verifiedMeshCount: number };
+  gearRemeasurement?: ReturnType<typeof remeasureVerifiedGearEvidence>;
   limitations: string[];
 }
 
-export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle {
+export function verifyAssemblyBundle(bytes: Uint8Array, options: { remeasureGear?: boolean } = {}): VerifiedAssemblyBundle {
+  return readVerifiedAssemblyBundle(bytes, options).verification;
+}
+
+/** Reuse the same verified bytes for optional replay without inflating the ZIP twice. */
+export function readVerifiedAssemblyBundle(bytes: Uint8Array, options: { remeasureGear?: boolean } = {}) {
   requireValue(bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= MAX_ZIP_BYTES,
     "ARCHIVE_SIZE", "Assembly ZIP is empty or exceeds the 256 MiB verification limit");
 
@@ -71,20 +86,28 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
   // unexpected entry names; silently overwriting a duplicate would be unsafe.
   const seen = new Set<string>();
   let declaredTotal = 0;
+  let declaredGearBytes = 0;
+  let declaredGearMeshes = 0;
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(bytes, {
       filter(entry) {
         const name = entry.name;
+        const gearMesh = GEAR_MESH_PATH.test(name);
         requireValue(name === "manifest.json" || name === "specification.json" ||
-          name === "README.txt" || name === "model.scad" || PART_FILE.test(name),
+          name === "README.txt" || name === "model.scad" || PART_FILE.test(name) || gearMesh,
           "UNEXPECTED_ENTRY", "Unexpected ZIP entry: " + name);
         requireValue(!seen.has(name), "DUPLICATE_ENTRY", "Duplicate ZIP entry: " + name);
         seen.add(name);
-        requireValue(seen.size <= MAX_ENTRIES, "TOO_MANY_ENTRIES", "Too many ZIP entries");
+        requireValue(seen.size <= MAX_ENTRIES + MAX_GEAR_MESHES, "TOO_MANY_ENTRIES", "Too many ZIP entries");
         requireValue(Number.isSafeInteger(entry.originalSize) && entry.originalSize >= 0 &&
           entry.originalSize <= MAX_ENTRY_BYTES, "ENTRY_SIZE", "ZIP entry exceeds size limit: " + name);
         declaredTotal += entry.originalSize;
+        if (gearMesh) {
+          declaredGearBytes += entry.originalSize;
+          requireValue(++declaredGearMeshes <= MAX_GEAR_MESHES && declaredGearBytes <= MAX_GEAR_MESH_BYTES,
+            "GEAR_MESH_LIMIT", "Gear sampling archive exceeds its mesh limit");
+        }
         requireValue(declaredTotal <= MAX_TOTAL_UNPACKED_BYTES, "ARCHIVE_SIZE",
           "Uncompressed archive exceeds the 512 MiB verification limit");
         return true;
@@ -141,6 +164,7 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
     sourceVerified = true;
   }
   const expectedNames = new Set(bundleSchemaVersion === 2 ? [...requiredFiles, "model.scad"] : requiredFiles);
+  const meshes = new Map<string, string>();
   const verifiedParts: VerifiedAssemblyBundle["parts"] = [];
   for (let i = 0; i < spec.parts.length; i++) {
     const declaration = spec.parts[i];
@@ -165,6 +189,7 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
     requireValue(stl !== undefined, "MISSING_ENTRY", "Missing part STL: " + filename);
     requireValue(sha256(stl) === part.artifactSha256,
       "HASH_MISMATCH", "Part STL hash mismatch: " + filename);
+    meshes.set(declaration.id, part.artifactSha256);
     let triangles: number;
     try {
       triangles = readBinaryStl(Buffer.from(stl)).triangleCount;
@@ -175,15 +200,66 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
       "Part triangle count differs: " + filename);
     verifiedParts.push({ id: declaration.id, source: "generated", quantity, triangleCount: triangles });
   }
-  requireValue(Object.keys(files).length === expectedNames.size &&
-    Object.keys(files).every(name => expectedNames.has(name)),
-    "UNEXPECTED_ENTRY", "ZIP contains entries outside the declared part inventory");
-
   const contract = record(manifest.contract, "manifest contract");
   requireValue(contract.evidenceCurrent === null || typeof contract.evidenceCurrent === "boolean",
     "INVALID_METADATA", "Invalid contract confirmation state");
-  return {
+  let toolAccessEvidenceSha256: string | undefined;
+  if (manifest.toolAccessEvidence !== undefined) {
+    requireValue(sourceVerified && Buffer.byteLength(JSON.stringify(manifest.toolAccessEvidence)) <= MAX_RECORD_BYTES,
+      "INVALID_TOOL_ACCESS_EVIDENCE", "Tool-access evidence requires archived source and a bounded record");
+    const evidence = parseToolAccessEvidence(manifest.toolAccessEvidence);
+    const binding = record(contract.binding, "manifest contract binding");
+    requireValue(evidence && evidence.sourceSha256 === manifest.sourceSha256 &&
+      evidence.specSha256 === manifest.specificationSha256 &&
+      evidence.contractSha256 === binding.sha256 &&
+      evidence.confirmedRequirementCurrent === contract.evidenceCurrent &&
+      matchesToolAccessMeshes(evidence, spec, meshes),
+      "INVALID_TOOL_ACCESS_EVIDENCE", "Tool-access evidence digest or archive binding does not match");
+    toolAccessEvidenceSha256 = evidence.evidenceSha256;
+  }
+  let gearEvidence: VerifiedAssemblyBundle["gearEvidence"];
+  let verifiedGear: GearEvidence | null = null;
+  if (manifest.gearEvidence !== undefined) {
+    requireValue(sourceVerified && Buffer.byteLength(JSON.stringify(manifest.gearEvidence)) <= MAX_GEAR_RECORD_BYTES,
+      "INVALID_GEAR_EVIDENCE", "Gear evidence requires archived source and a bounded record");
+    const evidence = parseGearEvidence(manifest.gearEvidence);
+    const binding = record(contract.binding, "manifest contract binding");
+    requireValue(evidence && evidence.sourceSha256 === manifest.sourceSha256 &&
+      evidence.specSha256 === manifest.specificationSha256 &&
+      evidence.contractSha256 === binding.sha256 &&
+      evidence.confirmedRequirementCurrent === contract.evidenceCurrent && matchesGearDeclaration(evidence, spec),
+      "INVALID_GEAR_EVIDENCE", "Gear evidence digest or archive binding does not match");
+    let verifiedMeshCount = 0;
+    if (evidence.meshRetention === "COMPLETE") for (const mesh of evidence.meshes) {
+      const path = gearMeshPath(evidence.binding, mesh);
+      expectedNames.add(path);
+      requireValue(files[path] && matchesGearMesh(mesh, files[path]),
+        "INVALID_GEAR_MESH", "Gear evidence STL does not match: " + path);
+      verifiedMeshCount++;
+    }
+    gearEvidence = { sha256: evidence.evidenceSha256, verifiedMeshCount };
+    verifiedGear = evidence;
+  }
+  requireValue(Object.keys(files).length === expectedNames.size &&
+    Object.keys(files).every(name => expectedNames.has(name)),
+    "UNEXPECTED_ENTRY", "ZIP contains entries outside the declared part and evidence inventory");
+  let gearRemeasurement: VerifiedAssemblyBundle["gearRemeasurement"];
+  if (options.remeasureGear) {
+    try {
+      gearRemeasurement = remeasureVerifiedGearEvidence(verifiedGear, spec, files);
+    } catch (error) {
+      if (error instanceof GearRemeasurementMismatch) {
+        throw new AssemblyBundleVerificationError("GEAR_REMEASUREMENT_MISMATCH", error.message);
+      }
+      throw new AssemblyBundleVerificationError("GEAR_REMEASUREMENT_FAILED",
+        error instanceof Error ? error.message : "Could not remeasure gear evidence");
+    }
+  }
+  const verification: VerifiedAssemblyBundle = {
     status: "PASS",
+    ...(toolAccessEvidenceSha256 ? { toolAccessEvidenceSha256 } : {}),
+    ...(gearEvidence ? { gearEvidence } : {}),
+    ...(gearRemeasurement ? { gearRemeasurement } : {}),
     archiveSha256: sha256(bytes),
     sourceSha256: manifest.sourceSha256 as string,
     specificationSha256: manifest.specificationSha256 as string,
@@ -198,8 +274,11 @@ export function verifyAssemblyBundle(bytes: Uint8Array): VerifiedAssemblyBundle 
       ...(sourceVerified
         ? ["model.scad bytes match sourceSha256; this binds the archived source inside the ZIP but does not authenticate its origin."]
         : ["Legacy schema v1 has no model.scad, so sourceSha256 cannot be independently checked."]),
-      "Declared poses and manifest evidence were not recomputed from assembly geometry.",
+      ...(gearRemeasurement?.status === "PASS"
+        ? ["The gear checker was rerun on the archived pose STLs."] : []),
+      "Gear replay results are reported separately when requested. Other evidence layers remain as recorded.",
       "This check does not establish fit, collision clearance, motion, manufacturability or physical function.",
     ],
   };
+  return { verification, spec, files, gearEvidence: verifiedGear };
 }

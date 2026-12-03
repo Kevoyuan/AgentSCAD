@@ -4,6 +4,7 @@ import { validateAssemblySpec } from "./assembly-spec";
 import { verifyAssemblyBundle } from "./verify-assembly-bundle";
 import { checkReconstructedMesh } from "./reconstructed-mesh-check";
 import { meshBounds, readBinaryStl, type Vec3 } from "../geometry/stl-mesh";
+import { findSurfaceDifference } from "../geometry/surface-cover";
 import { transformPoint } from "../geometry/mesh-collision";
 
 /** The output is an assembly *layout*, not the boolean union of its solids. */
@@ -30,6 +31,7 @@ export type ReferenceComparison = {
   trianglesChecked?: number;
   maximumAreaMismatchMm2?: number;
   maximumAreaBudgetMm2?: number;
+  surfaceDifference?: ReturnType<typeof findSurfaceDifference>;
 };
 
 export type ReconstructedAssemblyReport = {
@@ -41,6 +43,7 @@ export type ReconstructedAssemblyReport = {
   sourceSha256: string;
   sourceVerified: boolean;
   assembledStlSha256: string;
+  toolAccessEvidenceSha256?: string;
   units: "mm";
   /** Each instance is positioned independently; duplicates remain distinct. */
   instances: Array<{ id: string; partId: string; triangleCount: number; artifactSha256: string }>;
@@ -55,6 +58,8 @@ export function reconstructAssemblyBundle(input: {
   zip: Uint8Array;
   /** Independently rendered assembled-pose STL; never generated from this ZIP. */
   referenceStl?: Buffer;
+  /** Run the bounded difference witness when the reference comparison is inconclusive. */
+  referenceSurfaceWitness?: boolean;
   /** Purchased parts have no STL; by default refuse an incomplete assembly. */
   allowPartial?: boolean;
   /** Protect local memory/CPU even if the ZIP's part files are individually valid. */
@@ -162,6 +167,18 @@ export function reconstructAssemblyBundle(input: {
       if ("trianglesChecked" in result) reference.trianglesChecked = result.trianglesChecked as number;
       if ("maximumAreaMismatchMm2" in result) reference.maximumAreaMismatchMm2 = result.maximumAreaMismatchMm2 as number;
       if ("maximumAreaBudgetMm2" in result) reference.maximumAreaBudgetMm2 = result.maximumAreaBudgetMm2 as number;
+      if (input.referenceSurfaceWitness && reference.status === "NOT_RUN") {
+        const witness = findSurfaceDifference({
+          local: stl, posed: input.referenceStl, transform: IDENTITY,
+          toleranceMm: input.toleranceMm, maxDistanceTests: 20_000_000,
+        });
+        reference.surfaceDifference = witness;
+        if (witness.status === "DIFFERENT") {
+          reference.status = "FAIL";
+          reference.method = witness.method;
+          reference.reason = witness.reason;
+        }
+      }
     } catch (error) {
       reference.status = "ERROR";
       reference.reason = error instanceof Error ? error.message : "Reference comparison failed";
@@ -178,6 +195,8 @@ export function reconstructAssemblyBundle(input: {
       sourceSha256: verified.sourceSha256,
       sourceVerified: verified.sourceVerified,
       assembledStlSha256: sha256(stl),
+      ...(verified.toolAccessEvidenceSha256
+        ? { toolAccessEvidenceSha256: verified.toolAccessEvidenceSha256 } : {}),
       units: "mm",
       instances,
       missingPurchasedInstances,

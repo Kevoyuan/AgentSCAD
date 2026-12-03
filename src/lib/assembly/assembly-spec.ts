@@ -128,6 +128,10 @@ const connection = z.object({
       "Fit stations must be strictly increasing").optional(),
   allowedContact: z.array(text).max(100),
 }).strict();
+const gearMarkerBand = z.object({
+  minRadiusMm: finite.positive().max(1000),
+  maxRadiusMm: finite.positive().max(1000),
+}).strict().refine(band => band.maxRadiusMm > band.minRadiusMm, "Marker band needs a positive width");
 const motion = z.object({
   id, inputConnectionId: id, range,
   /** Proposed source binding. Zero degrees denotes the declared assembly pose.
@@ -136,6 +140,10 @@ const motion = z.object({
     parameter: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/)
       .refine(value => !["agentscad_part", "agentscad_pose"].includes(value), "Reserved source control"),
     poseSelectors: z.record(id, id).refine(value => Object.keys(value).length <= 8, "Too many pose selectors"),
+    /** Component → carrier instance during the sampled working motion. */
+    workingPoseAttachments: z.record(id, id).refine(value => Object.keys(value).length <= 4, "Too many working-pose attachments").optional(),
+    /** Radial windows for distinct orientation markers on the ring and carrier meshes. */
+    planetaryMarkerBands: z.object({ ring: gearMarkerBand, carrier: gearMarkerBand }).strict().optional(),
   }).strict().optional(),
 }).strict();
 const manufacturing = z.object({
@@ -259,6 +267,13 @@ export const AssemblySpecSchema = z.object({
   spec.motions.forEach((m, i) => {
     if (!connections.has(m.inputConnectionId)) issue(["motions", i, "inputConnectionId"], "Unknown input connection ID");
     if (m.sourceInput) {
+      const attachments = m.sourceInput.workingPoseAttachments ?? {};
+      for (const [child, carrier] of Object.entries(attachments)) {
+        if (!instances.has(child) || !instances.has(carrier) || child === spec.groundedInstanceId ||
+            child === carrier || Object.hasOwn(attachments, carrier))
+          issue(["motions", i, "sourceInput", "workingPoseAttachments", child],
+            "An attachment needs distinct declared instances and a non-attached carrier");
+      }
       const selectors = m.sourceInput.poseSelectors;
       const expectedInstances = [...instances].sort();
       const actualInstances = Object.keys(selectors).sort();

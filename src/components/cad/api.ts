@@ -456,14 +456,18 @@ export async function updateScadSource(id: string, scadSource: string): Promise<
 export async function applyScadSource(
   id: string,
   scadSource: string,
-  onEvent: (data: Record<string, unknown>) => void
+  onEvent: (data: Record<string, unknown>) => void,
+  repairEventId?: string,
 ): Promise<void> {
   const res = await fetch(`/api/jobs/${id}/scad/apply`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scadSource }),
+    body: JSON.stringify({ scadSource, repairEventId }),
   })
-  if (!res.ok) throw new Error('Failed to apply SCAD source')
+  if (!res.ok) {
+    const issue = await res.json().catch(() => null) as { error?: string } | null
+    throw new Error(issue?.error || 'Failed to apply SCAD source')
+  }
 
   const reader = res.body?.getReader()
   if (!reader) return

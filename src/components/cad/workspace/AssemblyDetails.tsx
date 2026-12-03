@@ -3,17 +3,22 @@
 import * as React from 'react'
 import { useI18n } from '@/components/i18n-provider'
 import { validateAssemblySpec } from '@/lib/assembly/assembly-spec'
-import type { AssemblyEvidenceReport } from '@/lib/assembly/assembly-evidence-report'
+import type { AssemblyEvidenceInspection } from '@/lib/assembly/assembly-evidence-report'
 import type { AssemblyEvidenceMode } from '@/lib/assembly/evidence-mode'
 import { CollisionReplayAction } from './CollisionReplayAction'
 import { SourcePoseCheck } from './SourcePoseCheck'
-import { AssemblyRepairPanel } from './AssemblyRepairPanel'
+import { GearEvidenceHistory } from './GearEvidenceHistory'
+import { bindExternalGearPair } from '@/lib/assembly/gear-pair-binding'
+import { bindFixedRingPlanetary } from '@/lib/assembly/planetary-gear-binding'
+import { AssemblyRepairPanel, type ApplyRepairCandidate } from './AssemblyRepairPanel'
+import { AssemblyRevisionComparison, canCompareAssemblyRevisions } from './AssemblyRevisionComparison'
+import { automaticSliderCrankKinematics } from '@/lib/assembly/automatic-slider-crank'
 import { AssemblySceneAction } from './AssemblySceneAction'
 import { ToolAccessPanel } from './ToolAccessPanel'
 import { selectCollisionWitness, type CollisionRepairSelection } from '@/lib/assembly/collision-repair-selection'
 import type { StoredAssemblyEvidence } from '@/lib/assembly/evidence-snapshot-record'
 
-type AssemblyResponse = { spec: unknown | null; stale: boolean; sourceSha256?: string | null; currentSourceSha256?: string | null; specSha256?: string | null; provenance?: 'generated' | 'user' | null; embeddedStatus?: 'valid' | 'invalid' | 'absent'; evidence?: Record<string, { status?: string }> }
+type AssemblyResponse = { spec: unknown | null; stale: boolean; sourceSha256?: string | null; currentSourceSha256?: string | null; specSha256?: string | null; provenance?: 'generated' | 'user' | null; embeddedStatus?: 'valid' | 'invalid' | 'absent'; evidence?: Record<string, { status?: string }>; hasGearEvidence?: boolean }
 type AssemblyRevisionView = { id: string; revision: number | null; savedAt: string; specSha256: string; sourceSha256?: string | null; stale: boolean; spec: unknown }
 
 const emptyDraft = {
@@ -112,7 +117,7 @@ export async function fetchAssemblyEvidence(
     if (response.status === 409) return { error: 'The source or assembly changed. Refresh the assembly information before checking.' as const }
     if (response.status === 422) return { error: 'Assembly parts are not independently selectable or have no generated meshes.' as const }
     if (!response.ok) return { error: 'Assembly measurement could not be completed.' as const }
-    const data = await response.json() as AssemblyEvidenceReport
+    const data = await response.json() as AssemblyEvidenceInspection
     if (data?.reportSchemaVersion !== 1 || data.sourceSha256 !== sourceSha256 || data.specificationSha256 !== specSha256 ||
       (data.evidenceMode ?? 'sampled') !== evidenceMode) {
       return { error: 'Assembly measurement does not match this source and specification.' as const }
@@ -212,27 +217,36 @@ export function CollisionReplayDetails({ replay }: { replay: CollisionReplayFram
 }
 
 /** An intent contract is not evidence that the geometry implements it. */
-export function AssemblyDetails({ data, jobId, canExport = false }: { data: AssemblyResponse; jobId?: string; canExport?: boolean }) {
+export function AssemblyDetails({ data, jobId, canExport = false, canInspectReview = false, onApplyCandidate }: {
+  data: AssemblyResponse; jobId?: string; canExport?: boolean; canInspectReview?: boolean; onApplyCandidate?: ApplyRepairCandidate
+}) {
   const { t } = useI18n()
   const [downloading, setDownloading] = React.useState<string | null>(null)
   const [bundling, setBundling] = React.useState(false)
   const [layingOut, setLayingOut] = React.useState(false)
   const [inspecting, setInspecting] = React.useState(false)
   const [continuousMode, setContinuousMode] = React.useState(false)
-  const [inspection, setInspection] = React.useState<{ jobId: string; report: AssemblyEvidenceReport } | null>(null)
+  const [inspection, setInspection] = React.useState<{ jobId: string; report: AssemblyEvidenceInspection } | null>(null)
   const [inspectionError, setInspectionError] = React.useState('')
   const [savingEvidence, setSavingEvidence] = React.useState(false)
   const [historyLoading, setHistoryLoading] = React.useState(false)
   const [historyError, setHistoryError] = React.useState('')
   const [historyMessage, setHistoryMessage] = React.useState('')
-  const [savedHistory, setSavedHistory] = React.useState<{ jobId: string; sourceSha256: string; specSha256: string; snapshots: EvidenceSnapshotView[]; nextCursor: string | null } | null>(null)
+  const [savedHistory, setSavedHistory] = React.useState<{ jobId: string; context: string; snapshots: EvidenceSnapshotView[]; nextCursor: string | null } | null>(null)
   const [repairSelection, setRepairSelection] = React.useState<CollisionRepairSelection | null>(null)
   const repairSectionId = React.useId()
   const [downloadError, setDownloadError] = React.useState('')
-  if (data.spec === null) return data.embeddedStatus === 'invalid' ? <p role="alert" className="py-2 text-xs text-[var(--shell-fail)]">{t('The generated assembly description could not be read. It is not verified.')}</p> : null
+  const gearHistory = jobId && data.hasGearEvidence === true
+    ? <section className="mt-3 border-t border-[color:var(--shell-hairline)] pt-2 text-xs" aria-label={t('Gear evidence history')}>
+      <GearEvidenceHistory key={JSON.stringify([jobId, data.currentSourceSha256, data.specSha256, data.stale])} jobId={jobId} />
+    </section> : null
+  if (data.spec === null) return <>
+    {data.embeddedStatus === 'invalid' && <p role="alert" className="py-2 text-xs text-[var(--shell-fail)]">{t('The generated assembly description could not be read. It is not verified.')}</p>}
+    {gearHistory}
+  </>
   const parsed = validateAssemblySpec(data.spec)
   if (!parsed.success) {
-    return <p role="status" className="py-2 text-xs text-[var(--shell-fail)]">{t('Assembly information could not be read.')}</p>
+    return <><p role="status" className="py-2 text-xs text-[var(--shell-fail)]">{t('Assembly information could not be read.')}</p>{gearHistory}</>
   }
   const spec = parsed.data
   const hasDisassembly = spec.operations.some(operation => operation.action === 'disassemble')
@@ -243,7 +257,9 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
     const part = instance ? parts.get(instance.partId) : undefined
     return part ? `${part.name} (${id})` : id
   }
-  const canDownload = Boolean(canExport && jobId && !data.stale && data.sourceSha256 && data.sourceSha256 === data.currentSourceSha256 && /^[a-f0-9]{64}$/.test(data.sourceSha256) && data.specSha256 && /^[a-f0-9]{64}$/.test(data.specSha256))
+  const versionBound = Boolean(jobId && !data.stale && data.sourceSha256 && data.sourceSha256 === data.currentSourceSha256 && /^[a-f0-9]{64}$/.test(data.sourceSha256) && data.specSha256 && /^[a-f0-9]{64}$/.test(data.specSha256))
+  const canDownload = canExport && versionBound
+  const canMeasure = (canExport || canInspectReview) && versionBound
   const download = async (partId: string) => {
     if (!jobId || !canDownload || !data.sourceSha256 || !data.specSha256) return
     setDownloading(partId); setDownloadError('')
@@ -278,7 +294,7 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
     setLayingOut(false)
   }
   const inspect = async () => {
-    if (!jobId || !canDownload || !data.sourceSha256 || !data.specSha256) return
+    if (!jobId || !canMeasure || !data.sourceSha256 || !data.specSha256) return
     setInspecting(true)
     setInspection(null)
     setInspectionError('')
@@ -293,17 +309,19 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
     else if (result.report) setInspection({ jobId, report: result.report })
     setInspecting(false)
   }
-  const report = inspection !== null && inspection.jobId === jobId && !data.stale &&
+  const report = canMeasure && inspection !== null && inspection.jobId === jobId &&
     inspection.report.sourceSha256 === data.sourceSha256 &&
     inspection.report.specificationSha256 === data.specSha256
       ? inspection.report : null
+  const reviewEvidence = canInspectReview && report?.observation ? { ...report.observation, report } : null
+  const historyContext = JSON.stringify([data.currentSourceSha256, data.specSha256, canDownload])
   const loadHistory = async () => {
-    if (!jobId || !canDownload || !data.sourceSha256 || !data.specSha256) return
+    if (!jobId) return
     setHistoryLoading(true)
     setHistoryError('')
     const result = await fetchAssemblyEvidenceHistory(jobId)
     if (result.error) setHistoryError(result.error)
-    else if (result.snapshots) setSavedHistory({ jobId, sourceSha256: data.sourceSha256, specSha256: data.specSha256, snapshots: result.snapshots, nextCursor: result.nextCursor ?? null })
+    else if (result.snapshots) setSavedHistory({ jobId, context: historyContext, snapshots: result.snapshots, nextCursor: result.nextCursor ?? null })
     setHistoryLoading(false)
   }
   const saveEvidence = async () => {
@@ -322,31 +340,31 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
     else {
       setHistoryMessage('Evidence was re-measured and recorded in immutable history.')
       const saved = await fetchAssemblyEvidenceHistory(jobId)
-      if (saved.snapshots) setSavedHistory({ jobId, sourceSha256: data.sourceSha256, specSha256: data.specSha256, snapshots: saved.snapshots, nextCursor: saved.nextCursor ?? null })
+      if (saved.snapshots) setSavedHistory({ jobId, context: historyContext, snapshots: saved.snapshots, nextCursor: saved.nextCursor ?? null })
       else if (saved.error) setHistoryError(saved.error)
     }
     setSavingEvidence(false)
   }
   const loadOlderHistory = async () => {
-    if (!jobId || !savedHistory?.nextCursor || historyLoading || !canDownload) return
+    if (!jobId || !savedHistory?.nextCursor || historyLoading || savedHistory.context !== historyContext) return
     setHistoryLoading(true)
     setHistoryError('')
     const result = await fetchAssemblyEvidenceHistory(jobId, fetch, savedHistory.nextCursor)
     if (result.error) setHistoryError(result.error)
     else if (result.snapshots) {
-      setSavedHistory(previous => previous && previous.jobId === jobId && previous.sourceSha256 === data.sourceSha256 &&
-        previous.specSha256 === data.specSha256
+      setSavedHistory(previous => previous && previous.jobId === jobId && previous.context === historyContext
           ? { ...previous, snapshots: [...previous.snapshots, ...result.snapshots!], nextCursor: result.nextCursor ?? null }
           : previous)
     }
     setHistoryLoading(false)
   }
   const history = savedHistory !== null && savedHistory.jobId === jobId &&
-    savedHistory.sourceSha256 === data.sourceSha256 &&
-    savedHistory.specSha256 === data.specSha256 && !data.stale
+    savedHistory.context === historyContext
       ? savedHistory.snapshots : null
   const generatedParts = spec.parts.filter(part => part.source === 'generated')
   const hasPurchasedInstances = spec.instances.some(instance => spec.parts.some(part => part.id === instance.partId && part.source === 'purchased'))
+  const gearInspectionAvailable = canDownload && !hasPurchasedInstances &&
+    (bindExternalGearPair(spec) !== null || bindFixedRingPlanetary(spec) !== null)
   const changeEvidenceMode = (enabled: boolean) => {
     setContinuousMode(enabled)
     setInspection(null)
@@ -386,7 +404,7 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
         />}
       {canDownload && hasPurchasedInstances &&
         <p className="mt-2 text-[var(--shell-text-label)]">{t('Full assembly scene unavailable: at least one placed instance has no modeled geometry.')}</p>}
-      {canDownload && generatedParts.length > 0 && <div className="mt-3 border-t border-[color:var(--shell-hairline)] pt-2">
+      {canMeasure && generatedParts.length > 0 && <div className="mt-3 border-t border-[color:var(--shell-hairline)] pt-2">
         {hasDisassembly && <div className="mb-2">
           <label className="flex items-start gap-2">
             <input
@@ -405,7 +423,7 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
         <p className="mt-1 text-[var(--shell-text-label)]">{t('This renders the current parts on demand. Results are a one-time snapshot, not saved validation or proof of physical function.')}</p>
         {inspectionError && <p role="alert" className="mt-1 text-[var(--shell-fail)]">{t(inspectionError)}</p>}
         {report && <section className="mt-2" aria-label={t('Measured assembly evidence')}>
-          <p className="font-medium">{t('Measurement snapshot')} · {report.archiveSha256.slice(0, 12)}</p>
+          <p className="font-medium">{t(canInspectReview ? 'Review measurement' : 'Measurement snapshot')} · {report.archiveSha256.slice(0, 12)}</p>
           <p className="mt-1 text-[var(--shell-text-label)]">{t('Evidence mode')}: {report.evidenceMode === 'continuous-translation' ? t('Continuous translation') : t('Sampled poses')}</p>
           <p className="mt-1 text-[var(--shell-text-label)]">{t('Requirement contract')}: {report.contract.evidenceCurrent === true ? t('Confirmed') : t('Unconfirmed or stale')}</p>
           <p className="mt-1 text-[var(--shell-text-label)]">{t('Measured PASS does not count as approved PASS when the requirement contract is unconfirmed or stale.')}</p>
@@ -413,6 +431,13 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
             {Object.entries(report.evidence).map(([key, item]) =>
               <li key={key}><span className="font-medium">{t(key)}: {item.status}</span><span className="block text-[var(--shell-text-label)]">{item.reason}</span></li>)}
           </ul>
+          {report.mechanismDimensions && automaticSliderCrankKinematics(spec, true) && <details className="mt-2">
+            <summary>{t('Mechanism dimension measurements')} · {report.mechanismDimensions.status}</summary>
+            {report.mechanismDimensions.status === 'MEASURED' &&
+              <p>{t('Crank radius')}: {report.mechanismDimensions.crankRadiusMm?.toFixed(3)} mm · {t('Rod length')}: {report.mechanismDimensions.rodLengthMm?.toFixed(3)} mm</p>}
+            <p>{report.mechanismDimensions.reason}</p>
+            {report.mechanismDimensions.coverage && <p>{report.mechanismDimensions.coverage}</p>}
+          </details>}
           <details className="mt-2">
             <summary className="cursor-pointer">{t('Disassembly measurements')} · {report.disassembly.status} ({t('Raw measurement')}: {report.disassembly.measuredStatus})</summary>
             <p className="mt-1 text-[var(--shell-text-label)]">{report.disassembly.method}: {report.disassembly.coverage}</p>
@@ -422,6 +447,13 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
               {report.disassembly.operations.map(op => <li key={op.operationId}>
                 <strong>{op.operationId} ({op.instanceId}): {op.measuredStatus}</strong>
                 <p>{op.reason}</p>
+                {op.screwExpansion && <p className="text-[var(--shell-text-label)]">
+                  {t('Screw samples from {0}° to {1}° · axial travel {2} mm', {
+                    0: op.screwExpansion.startAngleDeg.toFixed(2),
+                    1: op.screwExpansion.endAngleDeg.toFixed(2),
+                    2: op.screwExpansion.axialTravelMm.toFixed(3),
+                  })}
+                </p>}
                 {op.path && <p className="text-[var(--shell-text-label)]">{t('Sampled poses')}: {op.path.posesEvaluated}/{op.path.declaredPoseCount}; {t('Maximum translation step')}: {op.path.translationStepMm.toFixed(3)} mm; {t('Maximum rotation step')}: {op.path.rotationStepDeg.toFixed(2)}°</p>}
                 {op.path && <p className="text-[var(--shell-text-label)]">{t('Triangle pairs evaluated')}: {op.path.testedTrianglePairs}</p>}
                 {op.path?.continuousTranslation && <div className="text-[var(--shell-text-label)]">
@@ -490,6 +522,9 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
             <ul className="space-y-2">{report.fits.map(fit => <li key={fit.connectionId}>
               <strong>{fit.connectionId}: {fit.status} ({t('Raw measurement')}: {fit.measuredStatus})</strong>
               <p>{fit.reason}</p>
+              {fit.boreInstanceId && fit.boreDiameterMm && <p>{t('Bore diameter at {0}', { 0: fit.boreInstanceId })} · {fit.boreDiameterMm.min.toFixed(3)}–{fit.boreDiameterMm.max.toFixed(3)} mm</p>}
+              {fit.shaftInstanceId && fit.shaftDiameterMm && <p>{t('Shaft diameter at {0}', { 0: fit.shaftInstanceId })} · {fit.shaftDiameterMm.min.toFixed(3)}–{fit.shaftDiameterMm.max.toFixed(3)} mm</p>}
+              {fit.stationFrame && fit.stationsMm?.length > 0 && <p>{t('Stations along the declared axis of {0}', { 0: fit.stationFrame.instanceId })} · {fit.stationsMm.map(station => station.toFixed(3)).join(', ')} mm</p>}
               {fit.diametralClearanceMm && <p className="text-[var(--shell-text-label)]">{t('Candidate diametral clearance')}: {fit.diametralClearanceMm.min.toFixed(3)}–{fit.diametralClearanceMm.max.toFixed(3)} mm</p>}
               {fit.axisOffsetMm !== null && <p className="text-[var(--shell-text-label)]">{t('Candidate axis offset')}: {fit.axisOffsetMm.toFixed(3)} mm</p>}
               <div className="text-[var(--shell-text-label)]">
@@ -540,17 +575,24 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
           <p className="mt-2 text-[var(--shell-text-label)]">{t('Sampled poses do not prove continuous clearance, tool access, manufacturability or physical function.')}</p>
         </section>}
       </div>}
-      {canDownload && generatedParts.length > 0 && <div className="mt-3 border-t border-[color:var(--shell-hairline)] pt-2">
+      {jobId && <div className="mt-3 border-t border-[color:var(--shell-hairline)] pt-2">
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={savingEvidence || inspecting || historyLoading || bundling || layingOut || downloading !== null} onClick={() => void saveEvidence()} className="rounded border border-[color:var(--shell-hairline)] px-2 py-1">{savingEvidence ? t('Recording measurement…') : t('Save new evidence snapshot')}</button>
+          {canDownload && generatedParts.length > 0 && <button type="button" disabled={savingEvidence || inspecting || historyLoading || bundling || layingOut || downloading !== null} onClick={() => void saveEvidence()} className="rounded border border-[color:var(--shell-hairline)] px-2 py-1">{savingEvidence ? t('Recording measurement…') : t('Save new evidence snapshot')}</button>}
           <button type="button" disabled={savingEvidence || historyLoading} onClick={() => void loadHistory()} className="rounded border border-[color:var(--shell-hairline)] px-2 py-1">{historyLoading ? t('Loading history…') : t('View saved evidence')}</button>
         </div>
-        <p className="mt-1 text-[var(--shell-text-label)]">{t('Saving re-runs the measurements on the server. A snapshot is historical when source, specification, requirement confirmation or checker version changes.')}</p>
+        {canDownload && generatedParts.length > 0 && <p className="mt-1 text-[var(--shell-text-label)]">{t('Saving re-runs the measurements on the server. A snapshot is historical when source, specification, requirement confirmation or checker version changes.')}</p>}
         {historyMessage && <p role="status" className="mt-1 text-[var(--shell-text-label)]">{t(historyMessage)}</p>}
         {historyError && <p role="alert" className="mt-1 text-[var(--shell-fail)]">{t(historyError)}</p>}
         {history && <section className="mt-2" aria-label={t('Saved evidence history')}>
           {history.length === 0 ? <p>{t('No evidence snapshots recorded yet.')}</p>
-          : <ol className="space-y-2">{history.map(item => <li key={item.id} className="rounded border border-[color:var(--shell-hairline)] p-2">
+          : <ol className="space-y-2">{history.map(item => {
+            const earlier = !item.bindingCurrent && item.integrity === 'PASS' ? item.snapshot : null
+            const comparableReview = earlier && reviewEvidence && canCompareAssemblyRevisions(earlier, reviewEvidence) ? reviewEvidence : null
+            const current = comparableReview ?? (earlier
+              ? history.find(entry => entry.bindingCurrent && entry.integrity === 'PASS' && entry.snapshot &&
+                  canCompareAssemblyRevisions(earlier, entry.snapshot))?.snapshot
+              : null)
+            return <li key={item.id} className="rounded border border-[color:var(--shell-hairline)] p-2">
               <p>{new Date(item.savedAt).toLocaleString()} · {item.integrity !== 'PASS' ? t('Corrupt evidence record') : item.bindingCurrent ? t('Matches current versions') : t('Historical only — NOT current')}</p>
               {item.reasons.length > 0 && <p className="text-[var(--shell-fail)]">{item.reasons.join('; ')}</p>}
               {item.snapshot && <>
@@ -558,6 +600,16 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
                 <p>{t('Disassembly standing')}: {item.bindingCurrent ? item.snapshot.report.evidence.disassembly.status : 'NOT_RUN'} {item.bindingCurrent ? '' : '(' + t('Historical result; not current') + ')'}</p>
                 <p>{t('Evidence mode')}: {item.snapshot.report.evidenceMode === 'continuous-translation' ? t('Continuous translation') : t('Sampled poses')}</p>
                 <p>{t('Raw measurement')}: {item.snapshot.report.disassembly.measuredStatus} · {t('Requirement contract')}: {item.snapshot.report.contract.evidenceCurrent ? t('Confirmed') : t('Unconfirmed or stale')}</p>
+                {earlier && current && <AssemblyRevisionComparison earlier={earlier} current={current} review={Boolean(comparableReview)} />}
+                {Boolean(item.snapshot.report.fits?.length) && <details className="mt-1">
+                  <summary>{t('Saved fit measurements')}</summary>
+                  <ul className="space-y-1">{item.snapshot.report.fits.map(fit => <li key={fit.connectionId}>
+                    <p>{fit.connectionId}{fit.boreInstanceId && fit.shaftInstanceId && <> · {fit.boreInstanceId} / {fit.shaftInstanceId}</>}</p>
+                    <p>{t('Bore identity')}: {fit.boreIdentity?.status ?? 'NOT_RUN'}
+                      {fit.diametralClearanceMm && <> · {t('Candidate diametral clearance')}: {fit.diametralClearanceMm.min.toFixed(3)}–{fit.diametralClearanceMm.max.toFixed(3)} mm</>}
+                    </p>
+                  </li>)}</ul>
+                </details>}
                 <button type="button" className="mt-1 rounded border border-[color:var(--shell-hairline)] px-2 py-1" onClick={() => saveBlob(new Blob([JSON.stringify(item, null, 2)], { type: 'application/json' }), 'agentscad-evidence-' + item.snapshot!.snapshotSha256.slice(0, 12) + '.json')}>{t('Download evidence JSON')}</button>
                 {item.bindingCurrent && canDownload && jobId && data.embeddedStatus === 'valid' && !hasPurchasedInstances &&
                   item.snapshot.report.disassembly.operations.map(operation => {
@@ -604,7 +656,8 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
                     </div>
                   })}
               </>}
-            </li>)}</ol>}
+            </li>
+          })}</ol>}
           {savedHistory?.nextCursor && <button type="button" disabled={historyLoading} onClick={() => void loadOlderHistory()} className="mt-2 rounded border border-[color:var(--shell-hairline)] px-2 py-1">{t('Load older evidence')}</button>}
           <p className="mt-2 text-[var(--shell-text-label)]">{t('Saved hashes detect changes but do not authenticate source or prove physical function. Refresh this history after edits.')}</p>
         </section>}
@@ -622,6 +675,7 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
         <SourcePoseCheck key={jobId + ':' + data.sourceSha256 + ':' + data.specSha256}
           jobId={jobId} sourceSha256={data.sourceSha256}
           specSha256={data.specSha256} spec={spec} />}
+      {!gearInspectionAvailable && gearHistory}
       {canDownload && jobId && data.sourceSha256 && data.specSha256 && !hasPurchasedInstances && spec.toolAccess &&
         <ToolAccessPanel
           key={jobId + ':' + data.sourceSha256 + ':' + data.specSha256 + ':' + JSON.stringify(spec.toolAccess)}
@@ -635,6 +689,7 @@ export function AssemblyDetails({ data, jobId, canExport = false }: { data: Asse
         <div id={repairSectionId}>
           <AssemblyRepairPanel key={JSON.stringify([jobId, data.sourceSha256, data.specSha256, repairSelection])}
             jobId={jobId} sourceSha256={data.sourceSha256} specSha256={data.specSha256}
+            onApplyCandidate={onApplyCandidate}
             collisionSelection={repairSelection ? {
               reference: repairSelection, witness: selectedWitness,
               requirementFingerprint: selectedSnapshot?.requirementFingerprint,
@@ -666,7 +721,9 @@ export function AssemblyRevisions({ revisions, currentSpecSha256, onLoad }: { re
   )
 }
 
-export function JobAssemblyDetails({ jobId, revision, canExport }: { jobId: string; revision: string; canExport: boolean }) {
+export function JobAssemblyDetails({ jobId, revision, canExport, canInspectReview, onApplyCandidate }: {
+  jobId: string; revision: string; canExport: boolean; canInspectReview?: boolean; onApplyCandidate?: ApplyRepairCandidate
+}) {
   const { t } = useI18n()
   const [state, setState] = React.useState<{ data?: AssemblyResponse; error?: boolean }>({})
   const [editing, setEditing] = React.useState(false)
@@ -716,7 +773,7 @@ export function JobAssemblyDetails({ jobId, revision, canExport }: { jobId: stri
     if (result.data) { setState({ data: result.data }); setEditing(false); setMessage('') }
   }
   return <>
-    <AssemblyDetails data={data} jobId={jobId} canExport={canExport && !editing} />
+    <AssemblyDetails data={data} jobId={jobId} canExport={canExport && !editing} canInspectReview={canInspectReview && !editing} onApplyCandidate={onApplyCandidate} />
 
     {editing ? <section className="border-t border-[color:var(--shell-hairline)] py-3 text-xs" aria-label={t('Edit assembly description')}>
       <h3 className="font-medium">{t('Edit assembly description')}</h3>

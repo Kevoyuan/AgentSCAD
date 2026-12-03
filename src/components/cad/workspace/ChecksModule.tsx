@@ -39,6 +39,7 @@ import { fetchJobOutcomeSummary, recordJobOutcome, visualReviewSheetUrl } from '
 import { cn } from '@/lib/utils'
 import { useArtifactSize, downloadArtifact } from './artifacts'
 import { JobAssemblyDetails } from './AssemblyDetails'
+import type { ApplyRepairCandidate } from './AssemblyRepairPanel'
 import { JobRequirementContract } from './RequirementContract'
 import { staleAssemblyValidation } from '@/lib/requirements/validation-staleness'
 import {
@@ -163,6 +164,7 @@ export function ChecksModule({
   onOpenVersions,
   onRepair,
   onVisualRepair,
+  onApplyCandidate,
 }: {
   job: Job
   isProcessing: boolean
@@ -173,6 +175,7 @@ export function ChecksModule({
   onRepair?: () => void
   /** the separate user-triggered VLM path */
   onVisualRepair?: () => void
+  onApplyCandidate?: ApplyRepairCandidate
 }) {
   const { t } = useI18n()
   const [requirementChange, setRequirementChange] = React.useState<{ jobId: string; validationResults: string | null; hash: string; revision: number } | null>(null)
@@ -470,7 +473,9 @@ export function ChecksModule({
         if (changed) setRequirementChange(current => ({ jobId: job.id, validationResults: job.validationResults ?? null, hash, revision: (current?.revision ?? 0) + 1 }))
       }} />
 
-      <JobAssemblyDetails key={job.id} jobId={job.id} revision={`${job.updatedAt ?? ''}:${requirementChange?.jobId === job.id ? requirementChange.revision : 0}`} canExport={job.state === 'DELIVERED' && !hasDraftChanges && !isProcessing} />
+      <JobAssemblyDetails key={job.id} jobId={job.id} revision={`${job.updatedAt ?? ''}:${requirementChange?.jobId === job.id ? requirementChange.revision : 0}`}
+        canExport={job.state === 'DELIVERED' && !hasDraftChanges && !isProcessing}
+        canInspectReview={job.state === 'HUMAN_REVIEW' && !hasDraftChanges && !isProcessing} onApplyCandidate={onApplyCandidate} />
 
       {/* ── Outputs: pinned footer ───────────────────────────────────────── */}
       {/* One row, three equal actions, no wrapping and no mid-button cut by the

@@ -414,7 +414,7 @@ export function useWorkspaceState() {
     }
   }
 
-  const handleApplyScad = useCallback(async (job: Job, scadSource: string) => {
+  const handleApplyScad = useCallback(async (job: Job, scadSource: string, repairEventId?: string) => {
     if (activeOperationRef.current) return
     activeOperationRef.current = job.id
     setProcessingJobId(job.id)
@@ -455,11 +455,11 @@ export function useWorkspaceState() {
         } else if (step === 'render_failed') {
           toast.error(t("Render failed"), { description: String(data.error || t("Check SCAD syntax")) })
         }
-      })
+      }, repairEventId)
 
       await loadJobs()
     } catch (error) {
-      toast.error(t("Apply failed"), { description: error instanceof Error ? error.message : t("Failed") })
+      toast.error(t("Apply failed"), { description: t(error instanceof Error ? error.message : "Failed") })
     } finally {
       activeOperationRef.current = null
       setIsProcessing(false)

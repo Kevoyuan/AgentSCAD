@@ -24,14 +24,14 @@ export interface ContinuousTranslationCertificate {
   reason: string;
 }
 
-interface BlockedAt {
+interface PoseWitness {
   poseIndex: number;
   obstacleId: string;
   collision: string;
   testedPairs: number;
   testedTrianglePairs: number;
   collisionReason: string;
-  trianglePair: unknown;
+  trianglePair: { movingTriangleIndex: number; obstacleTriangleIndex: number } | null;
   witnessCentroidPointMm: number[] | null;
   replayFrame: {
     frame: "right-handed-mm-row-major-4x4/v1";
@@ -61,7 +61,8 @@ export interface RigidPosePathResult {
   status: "PASS" | "FAIL" | "NOT_RUN";
   reason: string;
   posesEvaluated?: number;
-  blockedAt?: BlockedAt;
+  blockedAt?: PoseWitness;
+  undecidedAt?: PoseWitness;
   continuousTranslation?: ContinuousTranslationCertificate;
 }
 
@@ -97,6 +98,7 @@ export function checkRigidPosePath(input: {
    * cost is auditable. The product default is unchanged at 200000.
    */
   maxPairTestsPerPose?: number;
+  pruneTriangleBounds?: boolean;
   /**
    * Product callers leave this unset. Offline evaluation may declare a longer
    * wall-clock deadline, which the result records alongside measured cost. This
@@ -156,13 +158,33 @@ export function checkRigidPosePath(input: {
     if(performance.now()-started>budgetMs)return {...base,status:"NOT_RUN" as const,reason:`Path exceeded its ${budgetMs} ms evaluation budget`,posesEvaluated:i};
     const placed=placeBvh(moving,poses[i]);
     for(const other of obstacles) {
-      const collision=bvhIntersects(placed,other.placed,{maxPairTests:maxPairTestsPerPose});
+      const collision=bvhIntersects(placed,other.placed,{maxPairTests:maxPairTestsPerPose,pruneTriangleBounds:input.pruneTriangleBounds});
       // Accumulated in place so every early return carries the real CPU cost.
       base.testedPairs+=collision.testedPairs;
-      if(collision.status==='UNKNOWN')return {...base,status:"NOT_RUN" as const,reason:collision.reason,posesEvaluated:i+1};
-      if(collision.blocked){
-        const poseLabel=i===0?`Initial pose intersects ${other.id}`:`Sampled path pose ${i}/${poses.length-1} intersects ${other.id}`;
-        return {...base,status:"FAIL" as const,reason:`${poseLabel} (${collision.status}): ${collision.reason}`,posesEvaluated:i+1,blockedAt:{poseIndex:i,obstacleId:other.id,collision:collision.status,testedPairs:collision.testedPairs,testedTrianglePairs:0,collisionReason:collision.reason,trianglePair:null,witnessCentroidPointMm:null,replayFrame:{frame:"right-handed-mm-row-major-4x4/v1" as const,movingWorldFromLocal:poses[i],obstacleWorldFromLocal:obstacleTransforms[other.id],movingMeshSha256:base.movingSha256,obstacleMeshSha256:base.obstacles[other.id]}}};
+      // Legacy BVH budget exhaustion can count the refused next pair.
+      const testedTrianglePairs = Math.min(collision.testedPairs, maxPairTestsPerPose);
+      base.testedTrianglePairs += testedTrianglePairs;
+      if (collision.blocked) {
+        const witness: PoseWitness = {
+          poseIndex: i, obstacleId: other.id, collision: collision.status,
+          testedPairs: collision.testedPairs, testedTrianglePairs,
+          collisionReason: collision.reason,
+          trianglePair: collision.pair ? {
+            movingTriangleIndex: collision.pair.a, obstacleTriangleIndex: collision.pair.b,
+          } : null,
+          witnessCentroidPointMm: collision.point,
+          replayFrame: {
+            frame: "right-handed-mm-row-major-4x4/v1",
+            movingWorldFromLocal: poses[i], obstacleWorldFromLocal: obstacleTransforms[other.id],
+            movingMeshSha256: base.movingSha256, obstacleMeshSha256: base.obstacles[other.id],
+          },
+        };
+        if (collision.status === "UNKNOWN") {
+          return { ...base, status: "NOT_RUN", reason: collision.reason, posesEvaluated: i + 1, undecidedAt: witness };
+        }
+        const poseLabel = i === 0 ? `Initial pose intersects ${other.id}` : `Sampled path pose ${i}/${poses.length - 1} intersects ${other.id}`;
+        return { ...base, status: "FAIL", reason: `${poseLabel} (${collision.status}): ${collision.reason}`,
+          posesEvaluated: i + 1, blockedAt: witness };
       }
       if(performance.now()-started>budgetMs)return {...base,status:"NOT_RUN" as const,reason:`Path exceeded its ${budgetMs} ms evaluation budget`,posesEvaluated:i+1};
     }

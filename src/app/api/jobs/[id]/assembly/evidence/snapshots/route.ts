@@ -129,7 +129,7 @@ export async function POST(request: NextRequest, { params }: Context) {
       }
       throw error;
     }
-    const report = summarizeAssemblyEvidence(bundle);
+    const report = summarizeAssemblyEvidence(bundle, source);
     const retainReplay = lease.requirements.evidenceCurrent &&
       bundle.zip.length <= MAX_EVIDENCE_REPLAY_ARCHIVE_BYTES &&
       report.disassembly.operations.some(operation => operation.measuredStatus === "FAIL" && operation.path?.blockedAt?.replayFrame);

@@ -1,4 +1,5 @@
 import type { buildAssemblyBundle } from "./assembly-bundle";
+import { extractParameterDefsFromScad } from "../tools/scad-parameter-extractor";
 
 type Bundle = Awaited<ReturnType<typeof buildAssemblyBundle>>;
 
@@ -13,9 +14,10 @@ const LAYERS = ["identity", "geometry", "assembly", "disassembly", "motion", "ph
  * A status is *already* contract-gated by prepareAssembly. Measured statuses
  * remain separate from user-confirmed evidentiary standing.
  */
-export function summarizeAssemblyEvidence(bundle: Bundle) {
+export function summarizeAssemblyEvidence(bundle: Bundle, source?: string) {
   const manifest = bundle.manifest;
   const declared = manifest.declaredDisassembly;
+  const parameters = source === undefined ? undefined : extractParameterDefsFromScad(source);
   const evidence = Object.fromEntries(LAYERS.map(layer => {
     const item = manifest.evidence[layer];
     return [layer, { status: item.status, reason: item.reason }];
@@ -29,6 +31,7 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
       operationId: operation.operationId,
       instanceId: operation.instanceId,
       measuredStatus: operation.status,
+      screwExpansion: declared.screwExpansions.find(expansion => expansion.operationId === operation.operationId),
       reason: operation.reason,
       path: path ? {
         method: path.method,
@@ -80,11 +83,16 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
       operations,
     },
     fitBinding: manifest.fitBinding,
+    mechanismDimensions: manifest.mechanismDimensions,
     fits: manifest.fits.slice(0, 32).map(fit => ({
       connectionId: fit.connectionId,
       status: fit.status,
       measuredStatus: fit.measuredStatus,
       reason: fit.reason,
+      boreInstanceId: fit.boreInstanceId,
+      shaftInstanceId: fit.shaftInstanceId,
+      stationsMm: fit.stationsMm,
+      stationFrame: fit.stationFrame,
       diametralClearanceMm: fit.diametralClearanceMm,
       radialEnclosure: fit.radialEnclosure,
       boreDiameterMm: fit.boreDiameterMm,
@@ -98,6 +106,15 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
       shaftRoleCheck: fit.shaftRoleCheck,
       unknowns: fit.unknowns,
     })),
+    revision: parameters === undefined ? undefined : {
+      parameters: parameters.filter(parameter => parameter.key.length <= 128).slice(0, 64).map(({ key, label, value, unit }) => ({
+        key, label, value, unit,
+      })),
+      parts: manifest.parts.slice(0, 64).map(({ id, name, source, quantity, artifactSha256 }) => ({
+        id, name, source, quantity, artifactSha256,
+      })),
+      partCount: manifest.parts.length,
+    },
     omittedFits: Math.max(0, manifest.fits.length - 32),
     limitations: [
       "Result applies to these source/specification/archive hashes only; no persistent job verdict was written.",
@@ -114,3 +131,6 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
 }
 
 export type AssemblyEvidenceReport = ReturnType<typeof summarizeAssemblyEvidence>;
+export type AssemblyEvidenceInspection = AssemblyEvidenceReport & {
+  observation?: { checkerVersion: string; checkedAt: string; requirementFingerprint: string };
+};

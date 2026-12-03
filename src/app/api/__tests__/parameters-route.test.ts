@@ -116,6 +116,18 @@ if (process.env.AGENTSCAD_BOOLEAN_PARAMETER_CHILD !== "1") {
     expect(response.status).toBe(200);
     expect((await response.json()).rendered).toBe(false);
 
+    const invalid = await PATCH(new NextRequest("http://localhost/api/parameters", {
+      method: "PATCH",
+      headers: { cookie: `agentscad-job-session=${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ parameters: { pin_diameter: 10.1, hinge_thickness: 3.5 } }),
+    }), { params: Promise.resolve({ id: job.id }) });
+    expect(invalid.status).toBe(422);
+    const rejected = await invalid.json();
+    expect(rejected.validationErrors).toEqual([
+      "Parameter 'pin_diameter' is above maximum 10",
+      "Parameter 'hinge_thickness' is below minimum 4",
+    ]);
+
     const saved = await db.job.findUniqueOrThrow({ where: { id: job.id } });
     expect(saved.scadSource).toMatch(/pin_diameter = 8(?:\.0+)?;/);
     expect(saved.scadSource).toContain("target_hole_diameter = pin_diameter + target_clearance;");

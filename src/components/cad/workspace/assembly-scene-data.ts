@@ -362,6 +362,29 @@ export async function prepareAssemblyScene(
 type Request = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 /** Explicit user action. No download flag is sent, so this is not an export. */
+/** Open the inspection's original local STLs without rendering replacement meshes. */
+export async function openMeasuredAssemblyScene(
+  jobId: string,
+  sourceSha256: string,
+  specSha256: string,
+  retained: { sha256: string; base64: string },
+  poseSequence: AssemblyScenePoseSequence,
+  request: Request = fetch,
+): Promise<AssemblyScene> {
+  requireScene(SHA.test(retained.sha256) && typeof retained.base64 === "string" &&
+    retained.base64.length <= 13 * 1024 * 1024, "Invalid measured source-pose archive.");
+  const archive = Uint8Array.from(atob(retained.base64), value => value.charCodeAt(0));
+  requireScene(await sha256(archive) === retained.sha256, "Measured source-pose archive digest does not match.");
+  const latest = await request("/api/jobs/" + encodeURIComponent(jobId) + "/assembly", {
+    credentials: "include", cache: "no-store",
+  });
+  requireScene(latest.ok, "Could not confirm the current assembly version.");
+  const current = await latest.json();
+  requireScene(current?.jobState === "DELIVERED" && !current.stale && current.currentSourceSha256 === sourceSha256 &&
+    current?.specSha256 === specSha256, "Assembly changed; inspect the current assembly again.");
+  return prepareAssemblyScene(archive, sourceSha256, specSha256, undefined, poseSequence);
+}
+
 export async function fetchAssemblyScene(
   jobId: string,
   sourceSha256: string,

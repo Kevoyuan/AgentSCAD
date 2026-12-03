@@ -79,6 +79,20 @@ test("old checker versions remain inspectable but cannot count as current", () =
   const recovered = parseEvidenceSnapshot(old);
   expect(recovered).not.toBeNull();
   expect(evidenceSnapshotStanding(recovered!, context()).reasons).toContain("Evidence checker version changed");
+  for (const evidenceMode of ["sampled", "continuous-translation"] as const) {
+    const historicalPayload = {
+      ...payload, checkerVersion: `assembly-evidence/v16-${evidenceMode}`,
+      report: { ...payload.report, evidenceMode },
+    };
+    const historical = parseEvidenceSnapshot({
+      ...historicalPayload,
+      snapshotSha256: createHash("sha256").update(canonicalJson(historicalPayload)).digest("hex"),
+    });
+    expect(historical?.report.evidenceMode).toBe(evidenceMode);
+    expect(evidenceSnapshotStanding(historical!, context())).toEqual({
+      bindingCurrent: false, reasons: ["Evidence checker version changed"],
+    });
+  }
 });
 
 test("evidence mode selects a distinct current checker version", () => {

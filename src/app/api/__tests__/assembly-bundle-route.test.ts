@@ -35,6 +35,7 @@ const triangles = [
   ...quad(p(0,y,0), p(0,0,0), p(0,0,z), p(0,y,z)),
 ];
 const buffer = Buffer.alloc(84 + 50 * triangles.length);
+if (process.env.AGENTSCAD_TEST_STL_VARIANT) buffer.write("Different native STL bytes");
 buffer.writeUInt32LE(triangles.length, 80);
 triangles.forEach((triangle, index) => {
   const start = 84 + 50 * index + 12;
@@ -51,9 +52,10 @@ fs.writeFileSync(out, buffer);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 60000);
 } else {
-  const { unzipSync, strFromU8 } = await import("fflate");
+  const { unzipSync, zipSync, strFromU8, strToU8 } = await import("fflate");
   const { db } = await import("@/lib/db");
-  const { PUT } = await import("@/app/api/jobs/[id]/assembly/route");
+  const { PUT, GET: GET_ASSEMBLY } = await import("@/app/api/jobs/[id]/assembly/route");
+  const { GEAR_EVIDENCE_FIELD } = await import("@/lib/assembly/gear-evidence-record");
   const { GET } = await import("@/app/api/jobs/[id]/assembly/bundle/route");
   const { GET: GET_LAYOUT } = await import("@/app/api/jobs/[id]/assembly/layout/route");
   const { GET: GET_EVIDENCE } = await import("@/app/api/jobs/[id]/assembly/evidence/route");
@@ -61,12 +63,16 @@ fs.writeFileSync(out, buffer);
   const { POST: POST_ASSEMBLY_REPAIR, GET: GET_ASSEMBLY_REPAIR } = await import("@/app/api/jobs/[id]/assembly/repair/route");
   const { ASSEMBLY_REPAIR_LEDGER_FIELD, createRepairEvent, appendRepairEvent } = await import("@/lib/assembly/repair-ledger");
   const { GET: GET_SNAPSHOTS, POST: POST_SNAPSHOT } = await import("@/app/api/jobs/[id]/assembly/evidence/snapshots/route");
-  const { POST: POST_TOOL_ACCESS } = await import("@/app/api/jobs/[id]/assembly/tool-access/route");
+  const { GET: GET_TOOL_ACCESS, POST: POST_TOOL_ACCESS } = await import("@/app/api/jobs/[id]/assembly/tool-access/route");
   const {
     ASSEMBLY_EVIDENCE_FIELD,
     ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION,
     ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION,
   } = await import("@/lib/assembly/evidence-snapshot-record");
+  const { reconstructAssemblyBundle } = await import("@/lib/assembly/reconstruct-assembly-bundle");
+  const { verifyAssemblyBundle } = await import("@/lib/assembly/verify-assembly-bundle");
+  const { canonicalJson, sha256Hex } = await import("@/lib/canonical-json");
+  const { TOOL_ACCESS_EVIDENCE_FIELD, TOOL_ACCESS_MESH_FIELD } = await import("@/lib/assembly/tool-access-record");
   const { GET: GET_JOB_VERSIONS } = await import("@/app/api/jobs/[id]/versions/route");
   const { readBinaryStl, meshBounds } = await import("@/lib/geometry/stl-mesh");
   const { assemblySpecificationHash } = await import("@/lib/pipeline/assembly-spec-record");
@@ -159,7 +165,80 @@ fs.writeFileSync(out, buffer);
     expect(report.approaches[0]).toMatchObject({ id: "lid_top", instanceId: "lid1", status: "PASS", sampled: 5 });
     expect(report.productMotionApproval).toBe("NOT_RUN");
     expect(report.physicalFunctionApproval).toBe("NOT_RUN");
+    const where = { jobId: job.id, field: TOOL_ACCESS_EVIDENCE_FIELD };
+    const [row] = await db.jobVersion.findMany({ where });
+    expect(report.evidenceSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(report.savedAt).toBe(row.createdAt.toISOString());
+    const read = () => GET_TOOL_ACCESS(admin(url()), context(job.id));
+    const anonymous = await GET_TOOL_ACCESS(new Request(url()) as never, context(job.id));
+    expect(anonymous.status).toBe(401);
+    const current = await read();
+    expect(current.status).toBe(200);
+    expect(current.headers.get("Cache-Control")).toBe("no-store");
+    expect((await current.json()).entries).toMatchObject([{
+      id: row.id,
+      integrity: "PASS",
+      bindingCurrent: true,
+      evidence: { evidenceSha256: report.evidenceSha256, report: { status: "PASS" } },
+    }]);
+    expect(await db.jobVersion.count({ where })).toBe(1);
+    const versions = await GET_JOB_VERSIONS(admin(url()), context(job.id));
+    expect((await versions.json()).versions.some((item: { field: string }) =>
+      [TOOL_ACCESS_EVIDENCE_FIELD, TOOL_ACCESS_MESH_FIELD].includes(item.field))).toBe(false);
     expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
+    const download = () => GET(admin(url(sourceHash, currentSpecHash) + "&download=1"), context(job.id));
+    // Bundle previews leave the explicit download's saved report out.
+    const preview = await GET(admin(url(sourceHash, currentSpecHash)), context(job.id));
+    expect(verifyAssemblyBundle(new Uint8Array(await preview.arrayBuffer())).toolAccessEvidenceSha256).toBeUndefined();
+    const archive = await (async () => {
+      process.env.AGENTSCAD_TEST_STL_VARIANT = "1";
+      try { return await download(); }
+      finally { delete process.env.AGENTSCAD_TEST_STL_VARIANT; }
+    })();
+    expect(archive.status).toBe(200);
+    const bytes = new Uint8Array(await archive.arrayBuffer());
+    expect(verifyAssemblyBundle(bytes).toolAccessEvidenceSha256).toBe(report.evidenceSha256);
+    expect(reconstructAssemblyBundle({ zip: bytes }).report.toolAccessEvidenceSha256).toBe(report.evidenceSha256);
+    const files = unzipSync(bytes);
+    const manifest = JSON.parse(strFromU8(files["manifest.json"]));
+    const { evidenceSha256: digest, ...measured } = manifest.toolAccessEvidence;
+    expect(digest).toBe(report.evidenceSha256);
+    expect(measured.measuredParts).toEqual(["base", "lid"].map(partId => ({
+      partId, stlSha256: sha256Hex(Buffer.from(files[partId + ".stl"])),
+    })));
+    measured.measuredParts[0].stlSha256 = "0".repeat(64);
+    manifest.toolAccessEvidence = { ...measured, evidenceSha256: sha256Hex(canonicalJson(measured)) };
+    files["manifest.json"] = strToU8(JSON.stringify(manifest));
+    expect(() => verifyAssemblyBundle(zipSync(files))).toThrow("Tool-access evidence digest or archive binding does not match");
+
+    // A well-formed stored report for different STL bytes is never attached.
+    await db.jobVersion.update({ where: { id: row.id }, data: { newValue: JSON.stringify(manifest.toolAccessEvidence) } });
+    const mismatch = await download();
+    expect(verifyAssemblyBundle(new Uint8Array(await mismatch.arrayBuffer())).toolAccessEvidenceSha256).toBeUndefined();
+    const legacy = { ...measured, schemaVersion: 1 };
+    delete legacy.measuredParts;
+    await db.jobVersion.update({ where: { id: row.id }, data: {
+      newValue: JSON.stringify({ ...legacy, evidenceSha256: sha256Hex(canonicalJson(legacy)) }),
+    } });
+    expect((await (await read()).json()).entries).toMatchObject([{
+      integrity: "PASS", bindingCurrent: true, evidence: { schemaVersion: 1 },
+    }]);
+    const legacyArchive = await download();
+    expect(verifyAssemblyBundle(new Uint8Array(await legacyArchive.arrayBuffer())).toolAccessEvidenceSha256).toBeUndefined();
+    await db.jobVersion.update({ where: { id: row.id }, data: { newValue: row.newValue } });
+    // Explicit downloads follow the existing export accounting if there is an artifact version.
+    expect(await db.jobOutcome.count({ where: { jobId: job.id, kind: { not: "exported" } } })).toBe(0);
+    await db.job.update({ where: { id: job.id }, data: { scadSource: source + "\n// edited" } });
+    expect((await (await read()).json()).entries).toMatchObject([{
+      integrity: "PASS", bindingCurrent: false, reasons: ["Source geometry changed", "Assembly specification changed"],
+    }]);
+    const tampered = JSON.parse(row.newValue!);
+    tampered.report.status = "FAIL";
+    await db.jobVersion.update({ where: { id: row.id }, data: { newValue: JSON.stringify(tampered) } });
+    expect((await (await read()).json()).entries).toMatchObject([{
+      integrity: "ERROR", bindingCurrent: false, evidence: null,
+    }]);
+
     expect((await db.job.findUniqueOrThrow({ where: { id: job.id } })).llmCallCount).toBe(0);
   });
 
@@ -283,6 +362,26 @@ fs.writeFileSync(out, buffer);
     expect((await GET_EVIDENCE(admin(url("0".repeat(64), contractHash)), context(job.id))).status).toBe(409);
     expect((await GET_EVIDENCE(admin(url(sourceHash, "0".repeat(64))), context(job.id))).status).toBe(409);
     expect((await GET_EVIDENCE(admin(url(sourceHash, contractHash) + "&evidenceMode=unknown"), context(job.id))).status).toBe(400);
+  });
+
+  test("review-state measurement keeps the current source bound without granting snapshot or export access", async () => {
+    const { job, sourceHash, specHash: contractHash } = await create();
+    const target = url(sourceHash, contractHash);
+    await db.job.update({ where: { id: job.id }, data: { state: "HUMAN_REVIEW" } });
+    const response = await GET_EVIDENCE(admin(target), context(job.id));
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.sourceSha256).toBe(sourceHash);
+    expect(report.specificationSha256).toBe(contractHash);
+    expect(report.observation.checkerVersion).toBe(ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION);
+    expect(report.observation.requirementFingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(report.revision.parts).toHaveLength(spec.parts.length);
+    expect((await GET_EVIDENCE(admin(url("0".repeat(64), contractHash)), context(job.id))).status).toBe(409);
+    expect((await POST_SNAPSHOT(admin(target, "POST"), context(job.id))).status).toBe(409);
+    expect((await GET(admin(target + "&download=1"), context(job.id))).status).toBe(409);
+    expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
+    expect(await db.jobVersion.count({ where: { jobId: job.id, field: ASSEMBLY_EVIDENCE_FIELD } })).toBe(0);
+    expect((await db.job.findUniqueOrThrow({ where: { id: job.id } })).state).toBe("HUMAN_REVIEW");
   });
 
   test("evidence exposes raw sampled PASS separately from unconfirmed gated NOT_RUN", async () => {
@@ -563,6 +662,17 @@ fs.writeFileSync(out, buffer);
     expect((await response.json()).error).toContain("no generated parts");
   });
 
+  test("assembly metadata exposes saved gear history independently of the current declaration", async () => {
+    const job = await db.job.create({ data: { inputRequest: "Gear history", state: "DELIVERED", scadSource: "cube(1);" } });
+    const endpoint = "http://localhost/api/jobs/" + job.id + "/assembly";
+    const read = () => GET_ASSEMBLY(admin(endpoint), context(job.id));
+    expect(await (await read()).json()).toMatchObject({ spec: null, hasGearEvidence: false });
+    await db.jobVersion.create({ data: { jobId: job.id, field: GEAR_EVIDENCE_FIELD,
+      newValue: "{}", changedBy: "system" } });
+    expect(await (await read()).json()).toMatchObject({ spec: null, hasGearEvidence: true });
+    expect((await GET_ASSEMBLY(new Request(endpoint) as never, context(job.id))).status).toBe(401);
+  });
+
   test("explicit source pose API runs only for a real current authorized job and never approves motion", async () => {
     const hingeSource = source + "\nhinge_angle = 0;\n";
     const fixture = {
@@ -594,7 +704,7 @@ fs.writeFileSync(out, buffer);
     expect(data.binding.sourceParameter).toBe("hinge_angle");
     expect(data.binding.independentParameterSemanticsVerified).toBe(false);
     expect(data.bindingSha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(data.checkerVersion).toBe("source-pose-observer/v2+bounded-rigid-axis-swept-aabb/v1");
+    expect(data.checkerVersion).toBe("source-pose-observer/v3+bounded-rigid-axis-swept-aabb/v1");
     expect(data.rendererBackend).toBe("native");
     expect(data.report.samples).toHaveLength(3);
     expect(data.report.samples.map((row: {id: string}) => row.id)).toEqual(["negative", "zero", "positive"]);

@@ -5,6 +5,12 @@ import { AssemblyExportRejection, artifactVersionForSource, lockAssemblyExport }
 import { JobExecutionConflict, JobExecutionStopped } from "@/lib/pipeline/job-execution";
 import { recordJobOutcomeSafe } from "@/lib/outcome/job-outcome";
 
+import { readToolAccessEvidenceHistory, readToolAccessMeshes } from "@/lib/assembly/tool-access-record";
+import { matchesToolAccessMeshes } from "@/lib/assembly/tool-access-evidence";
+import { renderAssemblyParts } from "@/lib/tools/assembly-part-renderer";
+import { fingerprintRequirementState } from "@/lib/assembly/evidence-snapshot-record";
+import { readCurrentGearEvidence, readGearEvidenceMeshes } from "@/lib/assembly/gear-evidence-record";
+
 export const maxDuration = 300;
 type Context = { params: Promise<{ id: string }> };
 
@@ -23,12 +29,49 @@ export async function GET(request: NextRequest, { params }: Context) {
     const source = lease.job.scadSource;
     if (!source) throw new AssemblyExportRejection(409, "Job is not in a delivered state");
     if (!lease.spec.parts.some((part) => part.source === "generated")) return NextResponse.json({ error: "This assembly declares no generated parts to export" }, { status: 422 });
+    const download = new URL(request.url).searchParams.get("download") === "1";
+    const evidenceContext = {
+        sourceSha256, specSha256, contractSha256: lease.requirements.contractSha256,
+        requirementFingerprint: fingerprintRequirementState(lease.requirements),
+        isDelivered: true,
+    };
+    const [toolAccess] = download && lease.spec.toolAccess
+      ? await readToolAccessEvidenceHistory(id, evidenceContext, 1)
+      : [];
+    const gear = download ? await readCurrentGearEvidence(id, evidenceContext) : null;
+    const gearMeshes = gear?.evidence ? await readGearEvidenceMeshes(id, gear.id, gear.evidence) : null;
+    const candidate = toolAccess?.bindingCurrent ? toolAccess.evidence : null;
+    const stored = candidate && toolAccess ? await readToolAccessMeshes(id, toolAccess.id, candidate) : null;
+    const retained = stored && candidate &&
+      matchesToolAccessMeshes(candidate, lease.spec, new Map(stored.map(part => [part.partId, part.sha256])))
+      ? stored : null;
     let bundle: Awaited<ReturnType<typeof buildAssemblyBundle>>;
     try {
+      // A part-render override must still provide the independent full assembly reference.
+      const assemblyMesh = retained ? (await renderAssemblyParts({
+        scadSource: source, parts: [{ partId: "assembly", selector: "all" }],
+        options: { signal: lease.signal },
+      }))[0] : undefined;
       bundle = await buildAssemblyBundle({
         scadSource: source, spec: lease.spec, options: { signal: lease.signal }, modifiedAt: lease.job.updatedAt,
         contractSnapshot: { contract: lease.requirements.contract, request: lease.job.inputRequest },
         contractGate: { evidenceCurrent: lease.requirements.evidenceCurrent, reason: lease.requirements.reason },
+        toolAccessEvidence: candidate ?? undefined,
+        gearEvidence: gear?.evidence ? { evidence: gear.evidence, files: gearMeshes } : undefined,
+        assemblyMesh,
+        render: retained ? async (scadSource, spec, options) => {
+          const retainedIds = new Set(retained.map(part => part.partId));
+          const spares = spec.parts.filter(part => part.source === "generated" && !retainedIds.has(part.id));
+          const extra = spares.length ? await renderAssemblyParts({
+            scadSource, parts: spares.map(part => ({ partId: part.id, selector: part.selector })),
+            parameters: { agentscad_pose: false }, options,
+          }) : [];
+          const byId = new Map([...retained, ...extra].map(part => [part.partId, part]));
+          return {
+            parts: spec.parts.filter(part => part.source === "generated").map(part => byId.get(part.id)!),
+            purchasedPartIds: spec.parts.filter(part => part.source === "purchased").map(part => part.id),
+          };
+        } : undefined,
         reconstructionBudgetMs: resolveAssemblyReconstructionBudgetMs(),
       });
     } catch (error) {
@@ -36,7 +79,7 @@ export async function GET(request: NextRequest, { params }: Context) {
       throw error;
     }
     await lease.verifyUnchanged();
-    if (new URL(request.url).searchParams.get("download") === "1") {
+    if (download) {
       try {
         const artifactVersionId = await artifactVersionForSource(id, sourceSha256);
         await recordJobOutcomeSafe({ jobId: id, kind: "exported", source: "user", artifactVersionId, detail: { artifact: "assembly_bundle", partCount: bundle.parts.length, purchasedPartIds: bundle.purchasedPartIds, sourceSha256, specSha256, bundleSha256: bundle.sha256, contract: bundle.manifest.contract } });

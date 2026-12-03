@@ -3,6 +3,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nContext } from '@/components/i18n-provider'
 import { createTranslator } from '@/lib/i18n'
+import { extractEmbeddedAssemblySpec } from '@/lib/assembly/embedded-spec'
 import { CollisionReplayAction } from '../CollisionReplayAction'
 import { AssemblySceneAction } from '../AssemblySceneAction'
 import { AssemblySceneViewer } from '../AssemblySceneViewer'
@@ -17,9 +18,29 @@ const spec = {
   groundedInstanceId: 'base1', motions: [], operations: [], manufacturing: null, assumptions: [], unknowns: ['Material not specified'],
 }
 const evidence = Object.fromEntries(['identity', 'geometry', 'assembly', 'disassembly', 'motion', 'physical'].map(key => [key, { status: 'NOT_RUN' }]))
-const render = (data: { spec: unknown; stale: boolean; evidence?: Record<string, { status: string }>; provenance?: 'generated' | 'user' | null; embeddedStatus?: 'valid' | 'invalid' | 'absent'; sourceSha256?: string; currentSourceSha256?: string; specSha256?: string }, locale: 'en' | 'zh-CN' = 'en', jobId?: string, canExport = true) => renderToStaticMarkup(
-  <I18nContext.Provider value={{ locale, setLocale() {}, t: createTranslator(locale) }}><AssemblyDetails data={data} jobId={jobId} canExport={canExport} /></I18nContext.Provider>,
+const render = (data: { spec: unknown; stale: boolean; evidence?: Record<string, { status: string }>; provenance?: 'generated' | 'user' | null; embeddedStatus?: 'valid' | 'invalid' | 'absent'; sourceSha256?: string; currentSourceSha256?: string; specSha256?: string; hasGearEvidence?: boolean }, locale: 'en' | 'zh-CN' = 'en', jobId?: string, canExport = true, canInspectReview = false) => renderToStaticMarkup(
+  <I18nContext.Provider value={{ locale, setLocale() {}, t: createTranslator(locale) }}><AssemblyDetails data={data} jobId={jobId} canExport={canExport} canInspectReview={canInspectReview} /></I18nContext.Provider>,
 )
+
+test('saved gear history stays accessible when new measurement is unavailable', async () => {
+  const gear = extractEmbeddedAssemblySpec(await Bun.file('benchmarks/assembly/gear_pair.scad').text())
+  if (gear.status !== 'valid') throw new Error('Gear fixture has no assembly declaration')
+  const data = { spec: gear.spec, stale: false, sourceSha256: 'a'.repeat(64), currentSourceSha256: 'a'.repeat(64), specSha256: 'b'.repeat(64), hasGearEvidence: true }
+  const current = render(data, 'en', 'job')
+  expect(current).toContain('Run gear-pair check')
+  expect(current.match(/Load gear evidence history/g)).toHaveLength(1)
+  for (const unavailable of [
+    { ...data, stale: true, currentSourceSha256: 'c'.repeat(64) },
+    { ...data, spec: null, embeddedStatus: 'absent' as const },
+    { ...data, spec: null, embeddedStatus: 'invalid' as const },
+    { ...data, spec },
+  ]) {
+    const html = render(unavailable, 'en', 'job')
+    expect(html).toContain('Load gear evidence history')
+    expect(html).not.toContain('Run gear-pair check')
+  }
+  expect(render({ spec: null, stale: false, hasGearEvidence: false }, 'en', 'job')).not.toContain('Load gear evidence history')
+})
 
 test('shows independent instances, connections and unexecuted evidence without implying a successful assembly', () => {
   const html = render({ spec, stale: false, evidence })
@@ -106,6 +127,7 @@ test('server-bound sampled source poses expose a lazy full-scene selector', () =
         jobId="job"
         sourceSha256={'a'.repeat(64)}
         specSha256={'b'.repeat(64)}
+        measuredArchive={{ sha256: 'e'.repeat(64), base64: 'dGVzdA==' }}
         poseSequence={{
           label: 'Nine-pose slider-crank sample viewer',
           protocolSha256: 'c'.repeat(64),
@@ -119,8 +141,8 @@ test('server-bound sampled source poses expose a lazy full-scene selector', () =
     </I18nContext.Provider>,
   )
   expect(html).toContain('View sampled poses in full assembly')
-  expect(html).toContain('server-bound sampled source poses')
-  expect(html).toContain('No continuous motion or export is implied')
+  expect(html).toContain('Shows the original part meshes from the sampled source-pose inspection.')
+  expect(html).not.toContain('dGVzdA==')
   expect(html).not.toContain('<canvas')
 })
 
@@ -221,6 +243,17 @@ test('the archive download appears only for a current source and refuses ignored
   expect(conflict.error).toContain('changed')
   const invalid = await fetchAssemblyBundle('job', '', 'c'.repeat(64), request)
   expect(invalid.error).toContain('unavailable')
+})
+
+test('a current source in human review can be measured without offering export or snapshot creation', () => {
+  const sha = 'a'.repeat(64)
+  const data = { spec, stale: false, sourceSha256: sha, currentSourceSha256: sha, specSha256: 'c'.repeat(64), evidence }
+  const html = render(data, 'en', 'job', false, true)
+  expect(html).toContain('Run assembly geometry checks')
+  expect(html).toContain('View saved evidence')
+  expect(html).not.toContain('Download all parts (ZIP)')
+  expect(html).not.toContain('Save new evidence snapshot')
+  expect(render({ ...data, stale: true }, 'en', 'job', false, true)).not.toContain('Run assembly geometry checks')
 })
 
 test('layout download is shown only for a current fully generated assembly', () => {
@@ -448,7 +481,20 @@ test('evidence archive actions are explicit and do not claim verified functional
   expect(html).not.toContain('Matches current versions')
   expect(html).toContain('re-runs the measurements on the server')
   expect(render({ ...data, stale: true }, 'en', 'job')).not.toContain('Save new evidence snapshot')
-  expect(render(data, 'en', 'job', false)).not.toContain('View saved evidence')
+})
+
+test('keeps saved evidence readable while the job awaits review or the assembly is stale', () => {
+  const sha = 'a'.repeat(64)
+  const data = { spec, stale: false, sourceSha256: sha, currentSourceSha256: sha, specSha256: 'b'.repeat(64) }
+  for (const html of [
+    render(data, 'en', 'job', false),
+    render({ ...data, stale: true, currentSourceSha256: 'c'.repeat(64) }, 'en', 'job'),
+  ]) {
+    expect(html).toContain('View saved evidence')
+    expect(html).not.toContain('Save new evidence snapshot')
+    expect(html).not.toContain('View collision in full assembly')
+    expect(html).not.toContain('Download all parts (ZIP)')
+  }
 })
 
 test('snapshot history loading and saving are authenticated and reject mismatched artifacts', async () => {
