@@ -4926,3 +4926,516 @@ This is sampled cylindrical-tool reachability only. It does not prove an empty p
 samples, actual hand access, tool force, torque, chip clearance, tolerance stack,
 manufacturing or physical function. The result is currently an explicit live observation
 and is not persisted in the assembly evidence snapshot or archive.
+
+
+### A08 tool-access evidence history
+
+A successful explicit inspection appends a tool-access JobVersion record bound to the source,
+specification, requirement contract, requirement confirmation and checker version. The Assembly
+panel reads saved history on demand. Its current-version label describes the input binding at read
+time. A changed binding makes an earlier result historical. A digest mismatch is an integrity
+error. Tool-access records stay outside the general versions response and assembly archive.
+
+The isolated API regression exercises save and readback, anonymous-history rejection, source
+invalidation, digest corruption and exclusion from the generic versions endpoint. The original
+six-part geometry observation above predates this persistence change.
+
+Production Chromium verification used a standalone build, an isolated SQLite database,
+native OpenSCAD, and the original six-part guided slider-crank fixture with the declared
++Z tool approach. The explicit POST returned PASS for 55 tool-instance samples and
+5,808 triangle-pair tests with this run's 16-segment cylinder. After a page reload, the
+explicit history GET returned the same evidence digest with a current binding. Appending
+a source comment in the isolated database and reloading made the identical saved record
+historical with the reason `Source geometry changed`. The browser issued exactly
+POST → GET → GET for tool access, with zero page or console errors. The Job recorded zero
+outcomes and zero model calls.
+
+### A08 tool-access evidence in explicit assembly ZIP downloads
+
+The tool-access report now binds the STL digest of each measured part design. A check retains
+the original STL bytes under an 8 MiB per-run mesh budget. Explicit ZIP downloads can use those
+checked bytes while still rendering an independent full-assembly reference. The exporter only
+includes the report when the current source, specification, requirements and ZIP mesh bytes
+match. The offline verifier checks archive consistency and reports the verified report digest.
+
+The six-part guided slider-crank ran through production Chromium and native OpenSCAD. An initial
+run observed differing raw STL hashes for four of six parts on a second render. On the final run
+the browser performed the tool check and downloaded the actual ZIP. The check returned PASS after
+55 tool-instance samples and 5,808 triangle pairs. The CLI verified all six parts and returned the
+same tool-access evidence digest as the saved browser result. Archive SHA-256
+`3f85282325a3fb8908c99e59cb9d1ee29bc05a18bcef6959f039aafbc9f87fc4`.
+
+The API fixture exercises different bytes on a fresh render, legacy history without mesh bindings,
+and a changed claimed STL digest even when the report digest is recomputed. Offline verification
+does not rerun the tool samples or establish continuous reachability.
+
+### A08 guided slider-crank offline reconstruction and same-bounds negative
+
+Reconstructed the six-instance production-browser ZIP from the preceding checkpoint.
+Independently rendered `agentscad_part="all"` from its exact archived source with native
+OpenSCAD at 0° and 40°. At 0° the CLI returned PASS, with 3,080 matched triangles and
+0 mm maximum vertex and bounds error. It carried the verified tool-access digest
+`be57136bd8c094407acb639e4cda54340d70d885273231848df86a7f29aab578` from
+the same archive.
+
+The 40° reference shared the 0° assembly's bounds. Planar coverage alone was inconclusive.
+The offline CLI's bounded difference witness visited 259,770 candidate point-to-triangle
+distances before finding a surface point 0.005234634 mm from the closest reference
+triangle, above the 0.0001 mm tolerance plus numerical guard. The reference verdict
+was FAIL and the command exited 1. Archive integrity remained PASS. The two reference
+STL hashes and the reconstructed mesh hash are retained in the CLI reports.
+The native regression independently builds the six-part bundle and tests both angles.
+This check covers discrete reference surfaces. Browser parameter-rebuild and collision
+replay across the same Job revisions still need a joined product regression.
+
+### A08 browser parameter rebuild and saved collision history
+
+Production Chromium (Playwright, SwiftShader) and native OpenSCAD ran two delivered
+six-part guided slider-crank fixtures in isolated SQLite with fixture requirement
+confirmations. The correct declared removal order passed all five sampled operations.
+Moving slider removal ahead of front-guide removal produced a measured INTERSECT at
+pose index 2 against `guide_front`; all subsequent operations remained NOT_RUN.
+
+The browser explicitly saved the failed snapshot and opened its full assembly replay.
+The authenticated response matched the saved archive digest, and the viewer rendered
+the hash-checked collision pose. In the same Job, the Dimensions control changed
+`guide_thickness` from 1.00 to 1.05 mm. The PATCH returned HTTP 200 and rebuilt the
+geometry. Separate native renders of the two persisted source versions measured
+1.000000 and 1.050000 mm across the front-guide Y axis, with different STL digests.
+
+The blocked fixture entered HUMAN_REVIEW after rebuild. This exposed a UI coupling
+between evidence reading and export eligibility. The fixed panel exposes history
+read-only during review and on earlier declarations; saving, running checks, replay
+and export retain their current-version gates. In the rebuilt production browser the
+snapshot digest remained `52abba4038019c6e9890cd66c0298716f3704f99201f323600109c0c7df7eaa9`;
+history labeled it historical, no replay button was shown, and the original replay URL
+returned 409. No evidence request ran on page load and there were no browser page errors.
+This run did not export the HUMAN_REVIEW revision or approve it.
+
+### A08 nominal delivered edit-to-export in one Job
+
+The positive six-part guided slider-crank fixture explicitly requested digital assembly
+display and geometric verification. The stored display target scoped out the FDM wall
+rule. The applicable checks ran through the ordinary parameter endpoint. Production
+Chromium and native OpenSCAD performed this sequence in one isolated SQLite Job:
+
+1. Save the confirmed nominal snapshot. All five declared removal operations passed.
+2. Edit `guide_thickness` from 1.00 to 1.05 mm in Tune and click Rebuild. The parameter
+   PATCH returned 200 with regenerated artifacts and state DELIVERED.
+3. Save new evidence. All five operations passed again under the same specification,
+   requirement fingerprint and v11 sampled checker. The old snapshot appeared historical
+   and the new snapshot appeared current. The snapshot requests were POST, GET, POST, GET
+   in response to the two explicit save actions.
+4. Download the current ZIP. The verifier returned PASS for all six part files and the ZIP
+   source hash matched both the rebuilt source and new snapshot. The exported front guide's
+   measured Y thickness was 1.05000019 mm.
+5. Reconstruct from that ZIP against an independently rendered 0° STL from the rebuilt
+   source. All 3,104 triangles matched with 0 mm maximum vertex and bounds error.
+
+Rebuilt source SHA-256: `042507633ce9f07a3fce1e3b8cba4d69385f8e0c88adbad1485a49bd389e391c`.
+ZIP SHA-256: `c7bc59a1d2b3b4a0f8750ecab4e7eab8db09b8a3f3973f7ddc4d773941a8959f`.
+Browser page errors and model calls were zero. Outcome recorded one user edit and one
+explicit export. The separate wrong-order branch above remains HUMAN_REVIEW. The nominal
+run covers digital delivery and sampled geometry, with physical function and user
+acceptance still unverified.
+
+### A08 guided six-instance source-pose inspection
+
+The guided declaration now maps the retained eccentric key to the crank and the front
+guide to the frame during working motion. The server composes each declared zero-pose
+relative transform with its analytic carrier pose. This protocol continues to require
+one distinct posed selector for every instance. It refuses undeclared extra instances
+and carrier bindings that conflict with the declared connection endpoints.
+
+Native OpenSCAD checked all six posed selectors and the complete source assembly at
+0/40/80/120/160/200/240/280/320°. All nine cases passed in 143.155 seconds, including
+all eighteen key and guide surface comparisons. The key showed observable surface
+change at all eight nonzero samples and the guide matched its stationary pose.
+Protocol SHA-256: `a9d5dcda0c1ffe947b5c6eefc50b71fa5a4a5bd1f1194439d59ea259c53f0107`.
+A separate serial native regression passed at 0° and 40° and rejected an independently
+rendered key whose motion had been frozen. The larger protocol uses a 170-second
+internal budget within the unchanged 180-second endpoint lease deadline.
+
+These observations describe the declared working poses. They do not demonstrate
+mechanical retention, clearance between samples, or physical function.
+
+The production Chromium run triggered the real authenticated endpoint and received all nine
+PASS results in 137.392 seconds. The response included six server-owned rigid transforms
+per angle. The complete scene loaded and switched to 40° with all six parts present.
+No automatic source-pose request or browser page error occurred. The Job stayed DELIVERED
+with zero model calls and zero outcomes. Product-motion and physical-function approval
+both remained NOT_RUN.
+
+### A08 slider-crank playback uses the measured part bytes
+
+The explicit source-pose inspection includes the original manufacturing STLs in a
+bounded replay ZIP when the total mesh payload fits 8 MiB. The replay ZIP digest is
+included in the result binding. On opening the scene the browser checks that digest,
+rechecks the Job's DELIVERED state and source/specification hashes, and verifies each
+archived STL against the measured inventory. An inspection without available original
+meshes still returns its measurement report. Playback remains unavailable in that case.
+
+Production Chromium triggered the real nine-pose check and opened the 40° view with all
+six instances. Nine cases passed after 151.521 seconds. No replacement assembly bundle
+was requested on playback. The 160,741-byte replay ZIP had digest
+`0d39483395ef9f79a3074733bf895435159d72564b476cbaa5a5b610a64d94b9`;
+its six part digests matched the recorded local STL digests in all 54 per-instance
+comparison rows. The run created zero outcomes, snapshots or model calls. Tests also
+reject a corrupt replay digest and a stale or non-delivered Job.
+
+### A09 tilted-bore and opposed-phase diagnostics on the current checkout
+
+Re-ran the frozen indexed-mesh protocols after integrating the experiments from
+the separate A09 worktree. The tilted bore has a construction-defined axis
+distinct from the vertical body axis. Across 16 schedules the largest lateral
+and angular errors were 0.050782 mm and 0.541521° with the bore binding, compared
+with 0.267276 mm and 2.918054° for the unbound control.
+
+| Pitch | Maximum lateral error, ordinary → paired | Maximum angle error, ordinary → paired | Improved pairs, lateral / angle |
+| --- | ---: | ---: | ---: |
+| 1.50 mm | 0.050782 → 0.009851 mm | 0.541521 → 0.175500° | 16/16 / 11/16 |
+| 1.37 mm | 0.037674 → 0.011501 mm | 0.503331 → 0.293711° | 14/16 / 14/16 |
+
+Each protocol generated eight meshes with two frozen station schedules.
+All 96 diagnostic fits across the three protocols retained NOT_RUN for calibrated
+coaxiality. Protocol, source and mesh hashes and the raw per-section observations
+are retained in the reports under `.agentscad/experiments/generated-thread-axis-rijla4/`,
+`generated-thread-axis-aqrODY/` and `generated-thread-axis-AWnY7X/`.
+The paired fit lowers the observed worst error on these fixtures. Independent
+uncertainty calibration and the product's screw-out evidence gate remain open.
+
+### A09 declared screw sampling is invariant to an axial origin shift
+
+The declared removal checker now bounds the moving instance origin using its
+perpendicular distance to the screw axis. Moving the reference origin along the
+same axis previously inflated the estimate and could exhaust the pose budget.
+The sampled report records the generated pose count, angle range, maximum sampled
+angle step, signed axial travel and radius. Both evidence modes move to v12.
+
+A closed-solid regression moved the axis origin 10,000 mm along itself. The two
+declarations produced the same 73 sampled poses within 1e-9 matrix-component error,
+and both passed sampled removal. The existing collision and pose-budget negatives
+still fail or remain unverified as appropriate.
+
+Native OpenSCAD rendered the bolt and nut from the original threaded-fastener fixture.
+A diagnostic declared 0–4,320° at 1.5 mm lead, with the two axis origins 10,000 mm apart
+along Z. Both declarations generated 865 poses with 18 mm axial travel. Both actual
+collision traversals stopped at the first pose after 200,000 triangle-pair tests and
+returned NOT_RUN. Clearance of the complete screw-out path and thread engagement
+remain unverified.
+
+### A09 screw-path leaf pruning under unchanged product budgets
+
+Declared screw paths now reject leaf triangle pairs with disjoint transformed bounds
+before narrow-phase collision checks. They retain the existing tolerance, containment
+check, 200,000 narrow-phase pairs per pose, and 5-second default sequence budget. Cheap
+candidate checks also have a separate ceiling. Contact and containment controls still
+report interference. Both assembly evidence snapshot modes move to v13.
+
+Native OpenSCAD generated the original bolt and nut STL meshes. At the initial pose,
+the previous traversal exhausted its 200,000-pair budget. Triangle bounds pruning
+proved sampled separation after 27,069 narrow-phase pairs. The standard-budget run
+reached 402 of 865 poses in the measured run and returned NOT_RUN on the wall-clock
+budget. With the declared 30-second offline budget, the right-hand 0–4,320° path passed
+all 865 poses and the final removal envelope check in 9.514 seconds. Reversing
+handedness on the same measured meshes failed at pose index 4 (20°).
+
+Mesh SHA-256: bolt `10b6dbe007a115554bb3cbff95e58dda7cc26f26f56fe550f15d4327364aa67a`,
+nut `f9779448472ac803d4fa42b6fbb41b632f3611ff424d9bbf0281e6861ef15c4d`.
+The offline verdict covers realized mesh poses on the declared ideal trajectory.
+The product's full path under the default budget, continuous clearance, thread
+engagement and calibrated coaxiality remain open.
+
+### A09 reuse of placed triangle geometry
+
+The screw-path collision traversal now reuses each placed triangle's world vertices
+and normal up to 50,000 triangles per mesh. Larger meshes keep bounds only. Node
+bounds for this traversal are refit from the actual transformed vertices, which
+removes empty corners inherited from rotating the original local boxes. Exact
+intersection and containment checks and both product budgets are unchanged.
+
+A native rerun used the same bolt and nut STL digests as the previous checkpoint.
+The 30-second offline run passed all 865 poses in 7.195 seconds, versus the previous
+9.514-second observation, with the same 18,961,389 exact triangle-pair checks.
+Two default-budget trials reached 480 and 466 poses and returned NOT_RUN. The
+wrong-hand case still failed at 20° with the same triangle witness (1232 and 660).
+A rotated-contact regression also checks that the refit retains interference.
+
+### A09 declared screw-out through the product evidence handler
+
+Product preparation now applies one 15-second disassembly deadline to a sequence
+with a declared screw removal. The 5-second default for other sequences and the
+sampling, numerical, candidate and pair ceilings are unchanged. Both snapshot
+modes advance to v14.
+
+Two version-bound, confirmed digital-fixture Jobs in isolated SQLite exercised the
+authenticated assembly evidence handler with native OpenSCAD renders. The right-hand
+1.5 mm-lead declaration passed all 865 poses from 0° to 4,320°, with 18 mm of axial
+travel and a separated end envelope. Reversing the hand failed at pose index 4
+(20°), with a replay frame identifying the nut and bolt. Both requests returned HTTP
+200 with measured verdicts, and took 43.752 and 32.324 seconds including rendering
+and other assembly checks. No model calls or outcomes were recorded. Physical
+function remained NOT_RUN. This closes sampled product screw-out for this fixture
+while continuous clearance, general feature identity and calibration remain open.
+
+### A09 wrong-hand screw-out collision replay
+
+The rigid-pose path now carries the actual BVH triangle indices, midpoint and
+pair counts into the disassembly report. If a pair budget is exhausted, the
+report retains the undecided pose and both mesh bindings with empty triangle
+and marker fields. Snapshot modes advance to v15.
+
+Production Chromium explicitly saved evidence for the confirmed wrong-hand
+thread fixture using native OpenSCAD. The run stopped at pose index 4 (20°),
+with nut triangle 1232 and bolt triangle 660. It recorded 112,579 triangle-pair
+checks across the path and retained the exact ZIP for replay. Its complete
+assembly scene loaded both instances and displayed the approximate witness marker.
+
+The two STL byte hashes matched the snapshot. Transforming the archived
+triangle vertices by the saved matrices and independently recomputing both
+centroids yielded the exact reported midpoint
+`[-2.889924226558512, -3.9395245605492217, 0.9497899015744528]` mm.
+The ZIP digest was `b5b590a4e957173963a1c78a9ae2cfe0930b674370621f3c5c7501e6cdaace4e`.
+This midpoint identifies the witnessed pair for inspection. It does not measure
+a precise contact point or penetration depth.
+
+
+## 2026-11-28 · A10 外齿轮副的 Job 采样检查
+
+输入为 `benchmarks/assembly/gear_pair.scad`，原始源码 SHA-256 为 `7f17b9f45b06ce8536767593bd67710f780c4cec2d3b7374a88859a9d2ff03cc`，同向反例仅修改 `ratio_sign`，SHA-256 为 `ed731f816451b18fb257483109392b701220fb005fd717128a3e32c42ab56fe7`。两者共用规格哈希 `d5beb4c2154277196546faacca6b3be1e80175d86bcf85b7c2f0e263a1d7ab0a`，各自的派生需求哈希保存在报告中。
+
+在隔离 SQLite 中创建 DELIVERED Job，通过真实认证路由 `POST /api/jobs/{id}/assembly/source-poses` 运行 `external-gear-pair/v1`。本机 OpenSCAD 对 −60°、−30°、0°、30°、60° 分别独立渲染两件带转角标记的齿轮。所有姿态测得 12/24 齿并保存各 STL 的 SHA-256。原始样例中心距 36.000 mm，节圆半径估计为 11.9778 和 23.9889 mm。实测传动比 −0.499999995，采样判定 PASS。同向反例实测 +0.499999987，采样判定 FAIL。未确认、过期源码和跨会话请求分别返回 422、409、404。两个样例均未产生 JobOutcome。
+
+结果覆盖声明参数在五个采样姿态的齿轮几何与转角标记。采样之间、齿面接触、背隙、负载反转和实物功能均未验证。产品运动与物理功能批准均为 NOT_RUN。
+
+生产构建的 standalone 服务在 Chromium 验证了装配面板入口。勾选确认前按钮处于禁用状态，页面没有发起测量。点击后仅有一次 POST，面板显示采样 PASS 和 −0.5000，无页面异常。类型检查、相关文件 lint、生产构建通过。全量单元测试 1384 PASS / 3 SKIP / 0 FAIL，外齿轮与行星齿轮原生 OpenSCAD 回归 11 PASS / 0 FAIL。完整合并门禁未执行。
+
+## 2026-11-28 · A10 固定齿圈单行星齿轮组的 Job 采样检查
+
+使用 `benchmarks/assembly/planetary_gear.scad`，声明 SHA-256 为 `49306cea643700950c1e718f0f2478335a55c65d4fc85ce456d0a0630d66fa87`，名义源码 SHA-256 为 `cdfdd91591a130407c6b7c337484302f1cf06253c126a823f25193a4cfa8cb03`。通过隔离 SQLite 的 DELIVERED Job 和真实认证路由运行 `fixed-ring-planetary/v1`。本机 OpenSCAD 独立渲染齿圈、太阳轮、行星架和一件行星轮，输入为 −60°、−30°、0°、30° 和 60°。每个姿态保留四个 STL 摘要。齿圈表面与按声明矩阵放置的局部 STL 比较，坐标容差 0.001 mm。姿态标记角容差 0.5°，传动比容差 0.005，中心与轨道容差 0.25 mm。
+
+| 源码 | 采样结果 |
+| --- | --- |
+| 12/12/36 齿名义样例 | PASS，五个齿圈表面均匹配。每转一圈太阳轮，行星架约转 +0.2500 圈，行星轮在装配坐标系约转 −0.5000 圈，在行星架坐标系约转 −0.7500 圈 |
+| `ring_ratio = 1/3`（源码 SHA-256 `77dd591202521d3841bbf8c6f750c32e83c048456456c3642639210330ecf6a5`） | FAIL，四个非零输入使齿圈转过 ±10° 或 ±20°。完整表面及不对称索引揭示了转动 |
+| 行星轮角改为 `carrier_angle * 2`（源码 SHA-256 `3ad48506624748f9975ad2ec0bfe0090811de757f078fd387404273d140096e8`） | FAIL，五个齿圈表面仍匹配，但装配坐标系行星轮传动比实测约为 +0.5000 |
+
+未确认、规格过期、跨会话调用分别返回 422、409、404。检查不写入 JobOutcome。多行星覆盖、采样间运动、齿面接触、背隙、负载反转和实物功能仍未验证。
+
+生产构建在 Chromium 复测了三份源码。三次均在用户确认后仅发出一次请求，名义样例显示三个传动比，两个反例分别显示齿圈和行星轮诊断。名义样例相对节圆估计的中心距残差最大为 0.011014 mm，齿圈节圆关系残差为 0.016520 mm。类型检查、变更文件 lint、生产构建及名义／齿圈误转的原生回归均通过。全量单元测试 1385 PASS / 3 SKIP / 0 FAIL。完整合并门禁未执行。
+
+## 2026-11-29 · A10 三行星轮逐实例测量
+
+输入为 `benchmarks/assembly/planetary_3x.scad`，名义源码 SHA-256 为 `ef210b35a5d0832c089a7ed51c210b16b04e922f6bb7fca2286999626bb6e6e5`，规格 SHA-256 为 `961960e9f99408eadd4e17575214feff25e488b93644dffe738caeb48b9d2e94`。三个行星轮实例共用同一个制造件设计，各有单独的姿态选择器、轴孔种子和三条运动关系。使用 `fixed-ring-planetary/v2`，本机 OpenSCAD 对 −60°、−30°、0°、30°、60° 分别独立渲染六个实例。沿用单行星检查的数值容差。
+
+名义样例的三颗行星轮均为 PASS，五个齿圈表面均匹配。每个姿态都有三个不同的行星轮 STL SHA-256。三颗行星轮的装配坐标系传动比依次为 −0.500000011、−0.499999999、−0.499999993。行星架相对太阳轮传动比为 +0.250000007，三颗行星轮在行星架坐标系中的传动比均约 −0.7500。相对节圆估计的中心距残差最大为 0.0110144 mm。
+
+将 `planet2_reverse` 改为 `true`（源码 SHA-256 `d84944d5751bd01a88a084ccbc633ed06ecbae711a476b854e996e4958d5e9d5`）后，`planet0` 和 `planet1` 仍为 PASS，`planet2` 单独 FAIL。第三颗在装配坐标系实测 +0.500000012，在行星架坐标系实测 +0.250000005。生产浏览器逐颗显示了结果，名义样例和反转样例均只在用户确认后发出单次测量请求。
+
+将第三颗的姿态选择器改为渲染第一颗（源码 SHA-256 `a42dfa83128a9be07ffab2a266c97343b464ca959d4e14d734cda887ed23cc7a`）后，仅按字节摘要比较的试跑曾在五个姿态均得到三个不同摘要。修正后的检查按 0.001 mm 容差比对世界坐标内的三角表面，最终生产构建在 Chromium 的一次请求中以双射三角形对应在五个姿态都记录了 `planet0` / `planet2` 表面相同。两颗均为 NOT_RUN，`planet1` 保留 PASS，面板显示了三条独立结果，QA 数据库的 JobOutcome 仍为零条。无法确认表面独立性的比较同样保留 NOT_RUN。
+
+类型检查、变更文件 lint、生产构建通过。最新全量单元测试 1386 PASS / 3 SKIP / 0 FAIL，最新两项原生三行星回归均通过，覆盖名义、单颗反转和重复选择器。完整合并门禁未执行。齿面接触、背隙、负载、采样间行为和实物功能未验证。
+
+## 2026-11-29 · A10 齿轮检查留存及可核验交付
+
+通过隔离 SQLite、实际 Job 路由和原生 OpenSCAD 检查外齿轮副，再对同一个 Job 通过参数 PATCH 将 `ratio_sign` 从 −1 改为 +1。重建实际渲染并通过三项几何交付校验，Job 回到 DELIVERED。源码从 `7f17b9f45b06ce8536767593bd67710f780c4cec2d3b7374a88859a9d2ff03cc` 变更为 `ed731f816451b18fb257483109392b701220fb005fd717128a3e32c42ab56fe7`，两次共用规格 `d5beb4c2154277196546faacca6b3be1e80175d86bcf85b7c2f0e263a1d7ab0a`。
+
+| 输入和操作 | 实际结果 |
+| --- | --- |
+| 原始 12/24 外齿轮 | 采样 PASS，证据摘要 `8641331839dccbea8a372f70b636beb1f60c47c932be2b14fcb058b1bf9a4866`，ZIP 验证了 10 个姿态 STL |
+| 参数重建后，复测前 | 旧 PASS 为历史，原源码版本下载拒绝（409），当前 ZIP 无旧证据 |
+| 当前同向外齿轮复测 | 采样 FAIL，实测 +0.5000。证据摘要 `8e87b6af4b666c98616375c22972387dc13fc9137accad5fd01dcd0d9593ca79`，当前 ZIP 验证了新测的 10 个姿态 STL |
+| 固定齿圈三行星轮名义样例 | 五个姿态采样 PASS，证据摘要 `49d91700826a8a19afbc24d263aa3b4017bea86450eb6b6db23b2e98084516ff`，ZIP 验证了 30 个姿态 STL 及 1 个局部齿圈参考 STL |
+
+预览 ZIP 未附带齿轮证据。离线验证器拒绝被修改或缺失的测量 STL，也拒绝重算外层摘要后仍与网格摘要不一致的报告。检查调用没有创建 JobOutcome。认证历史查询以 10 条加 2 条读回了 12 条记录，拒绝使用另一任务的游标。归档校验覆盖源码、规范化规格、记录和实际 STL 字节，采样传动比的重新计算仍待验证。
+
+生产构建在 Chromium 打开重建后的同一个 Job，页面载入时没有发起齿轮请求。点击历史后显示当前 FAIL 和历史 PASS，显式下载没有运行齿轮检查。CLI 验证浏览器 ZIP 中的 10 个姿态 STL 与当前 FAIL 证据摘要一致。类型检查、定向 lint、生产构建通过，全量单元测试 1387 PASS / 3 SKIP / 0 FAIL。完整合并门禁未执行。
+
+## 2026-11-29 · A10 归档姿态 STL 离线复测
+
+用 `bun run cad:assembly:verify path/to/assembly.zip --remeasure-gear` 读取上述三份实际导出。离线端从归档规格重新推导检查绑定，并使用与在线检查相同的测量代码重新读取每个姿态 STL。报告比较核对判定、摘要、数值和逐实例数据，文本原因和覆盖说明不参与数值比较。跨运行时浮点比较采用绝对容差 `1e-8` 加相对容差 `1e-12`。
+
+| 归档 | STL 数目 | 重测结果 |
+| --- | --- | --- |
+| 外齿轮原始版 | 10 | −0.499999995，采样 PASS，复测一致 |
+| 同向反例 | 10 | +0.499999987，采样 FAIL，复测一致 |
+| 固定齿圈三行星 | 31 | 各行星 PASS，装配坐标系约 −0.5000，行星架约 +0.2500，行星架坐标系约 −0.7500 |
+
+将同向反例归档中报告的传动比伪改为 +0.42 并重算证据摘要后，默认完整性校验仍可通过，复测返回退出码 1，并在 `report.coupling.measuredRatio` 定位差异。不带齿轮证据的预览包有有效的文件完整性，但显式复测返回 `NOT_RUN` 和退出码 3。用裁去 OpenSCAD 的 PATH 执行了这两项验证。复测覆盖已有姿态的网格测量，源码到姿态的重新渲染、采样间运动和实物功能继续独立验收。
+
+最终生产构建的 Node 服务重新测量并导出了同向外齿轮和固定齿圈三行星两份 ZIP。无 OpenSCAD 的 Bun CLI 分别复测了 10 与 31 个 STL，判定及结构化测量结果均与归档记录一致。Node 版证据摘要分别是 `984d1c7384e18c281adfae8dce78b998503e768ca968af0e9f119a2e233347f6` 和 `ea963555069c1b9c906416281cf46d7b018650b663f52c189b250637e4731272`。类型检查、定向 lint、生产构建通过，全量单元测试 1387 PASS / 3 SKIP / 0 FAIL。完整合并门禁未执行。
+
+## 2026-11-29 · A10 从归档源码重渲染姿态并比较表面
+
+继续使用上一轮从生产 Node 服务下载的外齿轮和三行星 ZIP。源码复核重新推导每个选择器及输入参数，分别渲染归档中的姿态和局部齿圈参考。以归档坐标直接比较三角表面，数值容差 0.001 mm，累计预算 180 秒。双射三角形对应或双向表面覆盖可支持 PASS。无法确认覆盖时，只有实际差异见证才可给出 FAIL，其余保留 NOT_RUN。
+
+| 实际输入及复核方式 | 匹配 | 实测差异 | 未确认 |
+| --- | ---: | ---: | ---: |
+| 原生同向外齿轮归档，原生复核 | 10 | 0 | 0 |
+| 原生固定齿圈三行星归档，原生复核 | 31 | 0 | 0 |
+| 外齿轮源码的 `ratio_sign` 从 +1 改回 −1 并重算绑定和证据摘要，原生复核 | 6 | 4 | 0 |
+| 上述两个未改动的原生归档，隔离 WASM 复核 | 0 | 0 | 41 |
+| WASM 生成的外齿轮归档，隔离 WASM 复核 | 10 | 0 | 0 |
+| WASM 生成的固定齿圈三行星归档，隔离 WASM 复核 | 31 | 0 | 0 |
+
+改写源码的 ZIP 通过完整性和归档 STL 重测，仍复现 +0.5000 与采样 FAIL。原生源码复核在 −60°、−30°、+30°、+60° 的 `wheel` 选择器实测边界不一致，返回退出码 1。原生与 WASM 的跨后端比较虽然完成渲染，表面覆盖未确认，未取得差异见证，返回 NOT_RUN 和退出码 3。
+
+隔离 WASM 路由保存的两份证据摘要分别为 `288a14fcc9b64cc95dad73858ccab61632672392018ccd2f6775714ff200ec77` 和 `b60a8024b24d118b7211471661e8e5e107b2de8ca9af672336da5baf44343670`。两份包均通过在无原生 OpenSCAD 的 PATH 下执行的归档 STL 重测与源码表面对照。无齿轮证据的预览包仍返回 NOT_RUN，退出码 3。
+
+最终类型检查、定向 lint 和生产构建通过，单元测试 1387 PASS / 3 SKIP / 0 FAIL。原生渲染器定向回归 2 PASS / 0 FAIL，因环境未安装 Python 网格依赖，该回归的可选 Python 校验断言未执行。完整合并门禁未执行。复核证据限于这些姿态的三角表面。
+
+## 2026-11-29 · A10 跨后端三角表面覆盖
+
+上一轮原生归档与 WASM 重渲染的 41 个网格均停在 NOT_RUN。平面面积对照受细小三角片限制，旧的凸片覆盖算法在裁剪后回到整张原始三角面细分，窄缝附近的区域未能完整认证。齿轮归档源码复核现在用 v3 对裁剪后的剩余凸片逐片三角化和细分，保留所有残余，包括点和线。每个片必须用同一个目标三角形界定整个片的距离，在两个方向都完整覆盖才可通过。仍使用 0.001 mm 容差，执行、候选和细分工作受预算约束。普通源码姿态检查沿用 v2。
+
+| 输入与复核后端 | 匹配 | 差异 | 未确认 |
+| --- | ---: | ---: | ---: |
+| 原生外齿轮归档 → WASM | 10 | 0 | 0 |
+| 原生三行星归档 → WASM | 31 | 0 | 0 |
+| WASM 外齿轮归档 → 原生 | 10 | 0 | 0 |
+| WASM 三行星归档 → 原生 | 31 | 0 | 0 |
+| 改写转向并重算摘要的原生外齿轮归档 → WASM | 6 | 4 | 0 |
+
+原生归档 ZIP 摘要分别为 `f5b4d8370488961620fe44cf94c975822f40d36e0031f58274ada7f5d7ec7ddc` 和 `91c9d851d66e1dd2f77c23d942a8d117c1d0b4ec2d973e722f45f3a741404f26`。41 个匹配都由凸片覆盖 v3 取得。两组最大的已认证片距离上界分别为 0.0009999603 mm 与 0.0009999572 mm。改源码的反例仍在外齿轮的四个非零角度产生实测差异，退出码 1。合成回归覆盖相反对角剖分的长面、预算不足、内部空洞及相同边界的非平面反例。
+
+反向复核使用 WASM 归档 ZIP `536b6b2d42b232b198e34c65822286e7b6622bf175b82bbbc9bd01fd4ead39b6` 和 `89f48bbb89ee1955e48066edcbd3c0219b63a4027c11e80ed4c23d095f8e8adc`。两份归档的 STL 重测和 41 个原生重渲染表面对照均通过。类型检查、定向 lint、生产构建通过。单元测试 1388 PASS / 3 SKIP / 0 FAIL。完整合并门禁未执行。结论限于本次 STL 的双向表面距离界定。
+
+## 2026-12-02 · A10 在规格失效后读取齿轮历史
+
+用原生 OpenSCAD 为两个隔离 Job 保存外齿轮采样证据，一个同向样例为 FAIL、实测 +0.5000，另一个反向样例为 PASS、实测 −0.5000。在生产构建的 Chromium 中先读取当前记录，然后给同向 Job 保存用户规格并从真实参数入口改变源码，使该规格过期。对反向 Job 通过源码应用入口移除内嵌装配声明。两种情况下，新齿轮检查按钮均隐藏，独立的历史入口可按需展示原判定、传动比、采样角、源码和规格摘要及证据摘要，记录均标为历史。每个 Job 的两次历史查看只发出两次 GET，页面载入没有请求历史，也没有发起测量。账本只有两条用户编辑记录。
+
+新增界面回归覆盖有效、过期、缺失、无效及不支持的装配声明，并检查有效齿轮声明没有重复历史入口。认证路由回归核对无声明 Job 的历史有无标记和未授权拒绝。类型检查、定向 lint、生产构建通过，全量单元测试 1389 PASS / 3 SKIP / 0 FAIL。完整合并门禁未执行。
+
+## 2026-12-02 · A14 public task freeze v1
+
+`bun run bench:public:verify` validated 27 existing public task definitions across 13 families. The set digest is `9db64df827e50d979d538b7a1cc16bb9bba6a64c98b7135a7c7b4055baf50313`. The inventory contains 27 distinct whitespace-normalized prompts. Each task hash covers the validated prompt and criteria, including the loaded L4 specification. In isolated copies, increasing the loose hinge clearance upper bound by 0.01 mm failed verification and named the changed task. Replacing the L4 specification digest also failed verification.
+
+Type checking, targeted lint, and the unit suite passed with 1391 PASS, 3 SKIP and 0 FAIL. This checkpoint verifies the public task definitions. Geometry scoring, independent hidden evaluation, paid-model trials, and the full merge gate were outside this checkpoint.
+
+## 2026-12-02 · A14 public benchmark report provenance
+
+The public matrix now binds each fresh family report to the task digests returned by its scorer and to the public freeze. It archives the raw report and SHA-256, records the child exit code, and checkpoints family progress atomically. Carried rows require the current freeze digest and the original archived report bytes. Generated documentation labels unverified rows and excludes their case counts from reported totals.
+
+In an isolated checkout copy, the native cam self-check passed all expectations across five cases. Its report digest matched the archived bytes, and the other 12 legacy rows left the aggregate at NOT_RUN. Changing one byte sequence in the cam archive made that row unverified on the next refresh. An injected gear child exit 37 recorded zero fresh cases despite a pre-existing gear report. Terminating a separate run while gear executed preserved gear as STARTED and cam as NOT_RUN, with the last finished matrix retained. Type checking, targeted lint and the unit suite passed with 1394 PASS, 3 SKIP and 0 FAIL. The all-family geometry gate, hidden evaluation, and paid model trials were not run.
+
+## 2026-12-02 · A14 hidden packet intake
+
+The local intake compares independently declared packet tasks against the verified public freeze and each other by family and task ID, normalized prompt, and same-family contract. It records an order-independent packet digest and the public freeze digest. New manifests bind reference and adversarial sources. Editing a frozen reference is rejected, and adding a model submission leaves the reference commitment intact.
+
+The CLI rejected six synthetic tasks below the A14 threshold, accepted 12 synthetic tasks across two packets for intake with evaluation still NOT_RUN, and rejected a duplicate across packets. It also rejected an exact public cam copy supplied as independent. The same copied cam task passed one native reference check as a development packet, with all three observed layers passing and independent evaluation NOT_RUN. Type checking, targeted lint, and the unit suite passed with 1397 PASS, 3 SKIP and 0 FAIL. Authorship, task withholding, semantic near-duplicates, and blind outcomes require separate independent evidence. No paid calls or all-family geometry gate were run.
+
+## 2026-12-02 · Guided slider-crank collision repair and delivery
+
+The guided fixture kept its six-part declaration and removal order. A geometric obstruction added above the front guide blocked `remove_guide` against the frame during withdrawal. The native regression reproduced the saved collision, accepted one controlled SCAD proposal with the same declaration, and remeasured the original operations and nine rigid poses. Disassembly and sampled rigid motion passed. The candidate ZIP passed source, specification and six-part integrity checks.
+
+Production Chromium saved the collision snapshot, selected the measured pose and reviewed the returned candidate. The normal model transport received one proposal from a local fixture server. The browser test submitted the candidate through the normal SCAD apply endpoint and the job rebuilt to DELIVERED. Chromium downloaded the ZIP through the Assembly panel. All five removal operations passed in the manifest, and the current confirmed requirement and specification bindings were retained. Layout reconstruction matched 3,080 triangles from an independent native render of the ZIP source at 0 mm vertex and bounds error. Candidate/source SHA-256 `5c65911a30f432dd060e85850695f6ee064d8db7a29df7ec7a62ce36b0135257`. Specification SHA-256 `0cb0ef79baba589254ce364832db199e02950b04b43d5951464506653be1852e`.
+
+The production build, type check, targeted lint, focused native regression, and unit suite passed. Unit totals were 1397 PASS, 3 SKIP and 0 FAIL. The check used a controlled proposal and measured sampled geometry. Independent source motion within the repair run, general multi-joint repair, physical function, autonomous proposal quality, and user acceptance remain unverified. No paid model calls or complete 13-family benchmark were run.
+
+## 2026-12-03 · Guided slider-crank repair release
+
+The scoped release candidate passed a separate production-browser run and an independent 3,080-triangle reconstruction. Core CI, native OpenSCAD integration, and the changed-family benchmark smoke passed in run 47060596033. The full 13-family benchmark was omitted as requested. PR #70 merged with the same tested file tree. The published GitHub release `v0.6.1.0` points to main commit `6947dcc4296cb08d8985fbc89c86dd6285217882`.
+
+## 2026-12-03 · Two-hole hinge boundary rebuild
+
+The fixture now declares 4–10 mm for both pin diameter and body thickness. Production Chromium edited both parameters together in Tune and clicked Rebuild on the same digital-display Job, which declared two expected components. Both updates returned HTTP 200 and DELIVERED with zero model calls. The authenticated route rejects values above the pin range or below the thickness range with HTTP 422.
+
+Each persisted source revision was rendered into two separate native OpenSCAD STLs and measured in millimetres.
+
+| Revision | Pin diameter | Body thickness | Target bore | Locating bore | Pin length |
+|---|---:|---:|---:|---:|---:|
+| Default | 6.00 | 6.00 | 6.30 | 6.30 | 10.00 |
+| Lower boundary | 4.00 | 4.00 | 4.30 | 6.30 | 8.00 |
+| Upper boundary | 10.00 | 10.00 | 10.30 | 6.30 | 14.00 |
+
+Source and part hashes are recorded with the local files in `.agentscad/experiments/two-hole-boundary.Ms2cS2/evidence.json`. The two native regressions passed with 92 assertions, including the hardcoded bore and ambiguous decoy cases. The unit suite had 1397 PASS, 3 SKIP and 0 FAIL. The evidence covers rendered digital dimensions and parameter rebuild. Manufacturing tolerance, physical fit and independent calibration remain unverified.
+
+## 2026-12-03 · Two-hole hinge on-demand inspection
+
+The assembly report and panel now identify the measured bore and shaft instances, their diameter intervals and the station offsets in the declared frame. Production Chromium inspected a confirmed two-hole hinge at a 6 mm pin diameter, saved the evidence, and rebuilt the same Job to DELIVERED at 8 mm. Both inspections bound the bore to `body1` and the shaft to `pin1`, with stations at −1 and +1 mm in the declared frame of `body1`. The target bore maximum changed from 6.300001 to 8.300001 mm. The measured clearance intervals were 0.292413–0.307225 mm and 0.290006–0.309633 mm against the same confirmed 0.26–0.34 mm band.
+
+The specification digest stayed fixed while the source digest changed. The previous snapshot appeared as historical, and an inspection request using its source digest returned HTTP 409. No inspection was triggered on page load. The only inspection requests were the two explicit measurements and the intentional stale request. No model calls were made. The reports are retained locally under `.agentscad/experiments/two-hole-inspector.s4NMyk/fit-reports.json`. Type checking, targeted lint, the production build and the unit suite passed with 1397 PASS, 3 SKIP and 0 FAIL. These observations establish local feature binding and sampled digital fit for the tested fixture. Independent calibration and physical fit remain unverified.
+
+## 2026-12-03 · Two-hole decoy and saved fit history
+
+Production Chromium saved the 8 mm two-hole hinge with one eligible bore, then enabled the decoy through Tune and rebuilt the same Job. The confirmed contract and declaration stayed fixed. With the 5 mm target window, the measured offsets at the first deciding station were approximately 0 and 4.900000 mm, and bore identity changed from BOUND to AMBIGUOUS. The numeric diametral clearance still passed at 0.290006–0.309633 mm. The assembly report was ERROR for both revisions because the separate OpenSCAD Boolean reconstruction emitted a non-manifold diagnostic. The reconstruction was never promoted to an equality certificate.
+
+The browser opened saved fit details on both snapshots. The previous source remained historical with its BOUND result, and the current source showed AMBIGUOUS. The local reports are under `.agentscad/experiments/two-hole-decoy.PjYuOe/fit-reports.json`. The production build and targeted lint passed. The unit suite had 1397 PASS, 3 SKIP and 0 FAIL. This checkpoint covers digital feature ambiguity and saved fit display.
+
+## 2026-12-03 · Two-hole reconstruction with bounded vertex correspondence
+
+The separate part and whole-assembly renders of both 8 mm hinge variants had corresponding oriented faces with a maximum vertex difference of 0.0000019222 mm. Exact coordinate comparison had sent both cases to an OpenSCAD Boolean that produced a non-manifold warning. The reconstruction checker now accepts a unique vertex correspondence within 0.00001 mm only when all oriented faces and their multiplicities also match. It records the measured maximum difference and leaves Boolean volume unset. Wider coordinate shifts and reversed faces were rejected by this path in regression tests.
+
+Production Chromium saved v16 evidence for both versions in one Job. The initial assembly reported PASS with a bound bore. Enabling the decoy reported an ambiguous bore and assembly NOT_RUN even though reconstruction passed. The evidence JSON and independent native reconstruction reports are under `.agentscad/experiments/two-hole-reconstruction.XP9miE/`. Production build, type checking and targeted lint passed. The focused reconstruction and hinge suites had 13 PASS and 0 FAIL. The unit suite had 1398 PASS, 3 SKIP and 0 FAIL. This result compares digital geometry at one pose.
+
+## 2026-12-03 · Source-pose regression in guided slider-crank repair
+
+The guided repair now checks three source poses derived from the frozen range before offering a candidate for review. The native OpenSCAD regression used the same saved front-guide collision and frozen six-part declaration for two controlled proposals. Both cleared the removal operation and passed rigid-motion sampling. The proposal that froze the retained key failed the independently rendered 40° source-pose check on `eccentric_key` and was ineligible for review. The restored source passed the three sampled poses at 0°, 40° and 120°, and the exported archive matched the repaired source and frozen specification.
+
+Production Chromium saved the collision snapshot and submitted the static-key proposal through the normal repair endpoint with a local fixture provider. The API returned removal PASS, source-pose FAIL and no review candidate. The panel displayed source-pose FAIL, and the delivered source and specification remained at their original digests. The measured result is recorded in `.agentscad/experiments/guided-repair-source-pose.jJpkfs/browser-result.json`.
+
+The focused native regression passed in 280.1 seconds across both repair runs and their archive checks. Production build, type checking, and targeted lint passed. The unit suite had 1398 PASS, 3 SKIP and 0 FAIL, and 27 targeted repair and panel checks passed. The repair evidence covers the three listed source poses. Continuous motion, physical function and user acceptance remain unverified. No paid model calls or complete 13-family benchmark were run.
+
+## 2026-12-03 · Apply the reviewed guided repair from the Assembly panel
+
+Production Chromium saved the measured front-guide collision, requested one controlled proposal from a local fixture provider, opened the measured candidate and clicked **Apply repair and rebuild**. The regular SCAD rebuild endpoint applied the exact reviewed source bound to the stored repair record and the current source, assembly specification and confirmed requirements. The same Job rebuilt to DELIVERED. Resubmitting the previous review returned HTTP 409. The history endpoint marked the record historical and redacted its candidate source. A targeted route test also rejected modified candidate bytes without changing the source.
+
+The browser downloaded a six-part ZIP from the rebuilt Job. Offline verification matched the reviewed source, frozen specification and current requirements. The reconstructed layout matched an independently rendered native OpenSCAD reference at 0°, with 3,080 matched triangles and 0 mm maximum vertex difference. The test reports are under `.agentscad/experiments/guided-repair-apply.nYEwhP/`. Type checking, targeted lint and the production build passed. The unit suite had 1399 PASS, 3 SKIP and 0 FAIL. No paid calls or complete 13-family benchmark were run.
+
+## 2026-12-03 · Guided source-pose failure diagnostics
+
+Source-pose verification now gives a witnessed geometric failure precedence over unverified phase. A native OpenSCAD negative control rotated the guided crank about X while the declaration required Y. The 0° reference passed. At 40°, the independently rendered crank surface disagreed with the declared rigid pose, retaining a FAIL for the sample and overall report. Phase observability remained NOT_RUN.
+
+Removing the front-guide selector from the rendered source while retaining the six-part declaration produced an empty STL. Production Chromium displayed the failed selector and listed all nine unmeasured poses as NOT_RUN. The interface offered no sampled mesh replay for that result. The revised method labels the report `source-pose-correspondence/v7` and includes that method in the pose binding digest. Assembly-evidence snapshots now use v17 for both modes.
+
+The same six-part Job that had been repaired and delivered was reinspected at 0°, 40°, 80°, 120°, 160°, 200°, 240°, 280° and 320°. The first browser run returned NOT_RUN. Two reruns passed all nine separately rendered part-surface and whole-assembly comparisons in 150.682 and 162.558 seconds under the existing 170-second internal budget. In the last run Chromium opened the digest-bound replay and selected 40°. Both product-motion and physical-function approval remained NOT_RUN.
+
+The browser reports are under `.agentscad/experiments/guided-pose-diagnostics.vrnFmC/`. Three targeted serial native tests passed, including the wrong-axis witness and the unobservable idle and 180° cases. Type checking, targeted lint and the production build passed. The unit suite had 1399 PASS, 3 SKIP and 0 FAIL. No paid calls or complete 13-family benchmark were run.
+
+## 2026-12-03 · Compare saved assembly evidence after a rebuild
+
+The Assembly history compares an earlier source with a current snapshot when the specification, confirmed requirement fingerprint, checker version and evidence mode match. The paired table shows the two source digests, changed SCAD parameters, part quantities and rendered STL digests, recorded measurement status and available measured dimensions. Opening the comparison uses the saved reports without rendering.
+
+Production Chromium saved the two-hole hinge at a 6 mm pin diameter, edited it to 8 mm and enabled the decoy bore, then rebuilt the same Job to DELIVERED and saved the current evidence. The two-part declaration and requirement fingerprint stayed fixed. The recorded target bore diameter changed from 6.292–6.300 mm to 8.290–8.300 mm. Raw clearance remained within the confirmed band. Bore identity changed from BOUND to AMBIGUOUS and assembly evidence changed from PASS to NOT_RUN. The browser displayed both recorded mesh digests and recovered two original v16 snapshots as historical records with valid integrity.
+
+The reports are under `.agentscad/experiments/assembly-revision-comparison.H09Zpa/`. Type checking, targeted lint and production build passed. The unit suite had 1401 PASS, 3 SKIP and 0 FAIL. No paid calls or complete 13-family benchmark were run.
+
+## 2026-12-03 · Measure the guided crank and rod from both feature axes
+
+The mechanism checker now recognizes the six-part guided assembly through its existing attachment declaration. It measures the main shaft and eccentric shaft in the crank STL and both journals in the rod STL. Each dimension is projected perpendicular to its fitted axis, with a 0.1° numerical parallelism guard for the paired axes. The guided fixture measured 8 mm and 28 mm. Moving the main shaft 1 mm in the STL source while preserving the original declared frames changed the measured radius to 7 mm. The independent 27 mm rod variant measured 27 mm. A missing main shaft returned ERROR with no crank radius.
+
+Production Chromium saved v18 evidence at 8 mm radius and 28 mm rod spacing for the previously delivered repair. Changing the rod length to 27 mm on that same job produced HUMAN_REVIEW. The assembled slider intersected the rod at the starting pose of `remove_2`, and the reconstruction budget expired. An independent native render of the persisted crank and rod source measured 8 mm and 27 mm. The previous delivered report remains historical. This review-only revision has no current delivered comparison snapshot.
+
+Type checking, targeted lint, production build and 1401 unit tests passed (3 skipped). The focused guided, four-part slider-crank and three piston-crank native checks passed. The piston fixture still reports overall assembly NOT_RUN because it supplies no bore-identity tolerance, even though its separate dimension, fit, motion and reconstruction checks pass. The local report is `.agentscad/experiments/guided-dimensions.5hSieI/measurement.json`. No paid calls or complete 13-family benchmark were run.
+
+## 2026-12-03 · Inspect an assembly revision in human review
+
+The explicit, version-bound geometry check now admits a Job in HUMAN_REVIEW. It returns an ephemeral measurement and can compare it with a saved report when the source differs and the specification, confirmed requirements, mode and checker version match. Snapshot creation, part and ZIP exports, and repair still require their existing delivered-state checks.
+
+Production Chromium reopened the same 27 mm guided revision in human review, ran one explicit check, and displayed the measured 27 mm rod and the initial slider/rod collision at pose 0 of `remove_2`. The table compared it with the earlier delivered snapshot at 28 mm and showed the measured removal changing from PASS to FAIL. The source and state stayed fixed, the snapshot count stayed fixed, and an export request returned HTTP 409. The evidence is in `.agentscad/experiments/guided-review-measure.da1mdq/browser-review-evidence.json`.
+
+Type checking, targeted lint and the production build passed. Unit tests had 1402 PASS, 3 SKIP and 0 FAIL. No paid calls or complete 13-family benchmark were run.
+
+## 2026-12-03 · Preserve confirmed mechanism dimensions during measured repair
+
+The repair path reuses the mechanism-dimension assertion from product validation. Each measured attempt compares the independently rendered crank and rod against the original confirmed millimetre bands. A witnessed out-of-band value becomes a repair finding. An unavailable dimension stays NOT_RUN or ERROR and blocks review. The ledger associates dimension checks with the measured attempt only. Repair checker v2 keeps valid v1 history readable and requires a v2 review record on apply.
+
+Production Chromium saved the obstructed guide collision, then submitted a controlled candidate that removed the obstruction and shifted the main shaft by 0.05 mm. The selected removal and three source poses passed. The rod remained 28 mm. The crank measured 7.950 mm against the confirmed 7.999–8.001 mm band, so the endpoint recorded a dimension FAIL and returned no review candidate. The original source and delivered state stayed fixed. The recorded result is in `.agentscad/experiments/frozen-repair-dimensions.fwZ81w/repair-dimension-result.json`.
+
+The first native guided regression returned an inconclusive disassembly status. The isolated retry passed in 290.8 seconds and preserved all previous assertions on removal, three source poses, and the six-part package. The nominal candidate passed both frozen dimensions. A separate unit test verified that a missing required measurement prevents review without producing a measured-failure finding. Type checking, targeted lint and the production build passed. The unit suite had 1404 PASS, 3 SKIP and 0 FAIL. No paid calls or complete 13-family benchmark were run.
+
+## 2026-12-03 · Thread coaxiality bench verdict consistency
+
+The original eccentric-nut submission measured 0.400 mm offset against 0.05 mm. Its evidence layer already failed, while the measurement and terminal table incorrectly showed PASS. With the checker update, the same native OpenSCAD case reports a measured failure at both levels and still passes the independent geometry and lead/engagement layers. The nominal reference passes all four layers and measures 1.5000 mm/turn.
+
+Thread pitch and sampled coaxiality now use the same rendered static STLs. The scorer requires an observed helix for each part before making the lateral-offset estimate. The two-pitch envelope method and frozen tolerance remain unchanged. Axis calibration, thread-flank identity and physical fit remain open.
+
+The unthreaded-bore control returned NOT_RUN for coaxiality with no internal pitch value. Only the nominal, eccentric and unthreaded-bore submissions of the first thread task were rerun. The four reports, including the pre-change eccentric case, are in `.agentscad/experiments/thread-coaxiality-scoring.2nQ2Bc/`. Type checking and targeted lint passed. The unit suite had 1405 PASS, 3 SKIP and 0 FAIL. The frozen task definitions were unchanged.
+
+## 2026-12-03 · Thread offset at both ends of a rendered part
+
+A local negative control sheared only the nut's bore cutter by `x' = x + 0.04(z - 1.8 mm)`. Native OpenSCAD rendered the nominal and tilted nut against the same bolt. The original two-pitch band estimated 0.000862 mm of lateral offset in the tilted nut, inside the 0.05 mm band limit. The second band measured 0.104887 mm and failed the revised offset check. The tilted control also independently failed the pitch check.
+
+The thread benchmark now records two bands per part, each two pitches wide, with their centres separated by at least one pitch. A measured offset beyond the limit produces FAIL even if another band is unavailable. PASS requires all four measurements. The real nominal meshes measured zero offset in all four bands. The eccentric-nut control measured 0.3999996 mm and failed the offset check. The plain bore returned NOT_RUN because no internal helix was observed.
+
+The static STL measurements and inputs are in `.agentscad/experiments/thread-tilt-bands.9md9eC/`. The method is versioned as `thread-bench/3`. Type checking and targeted lint passed. The unit suite had 1406 PASS, 3 SKIP and 0 FAIL. These checks cover sampled envelope offsets. Axis uncertainty, thread-flank identity and physical fit remain unverified. The frozen tasks and 0.05 mm limit were unchanged. The full 13-family benchmark was not run.
