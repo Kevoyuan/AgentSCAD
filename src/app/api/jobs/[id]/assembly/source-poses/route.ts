@@ -1,4 +1,9 @@
+import { bindExternalGearPair, GEAR_PAIR_CHECKER_VERSION } from "@/lib/assembly/gear-pair-binding";
+import { observeExternalGearPair } from "@/lib/assembly/gear-pair-observation";
+import { bindFixedRingPlanetary, PLANETARY_GEAR_CHECKER_VERSION } from "@/lib/assembly/planetary-gear-binding";
+import { observeFixedRingPlanetary } from "@/lib/assembly/planetary-gear-observation";
 import { NextRequest, NextResponse } from "next/server";
+import { strToU8, zipSync, type Zippable } from "fflate";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@/lib/canonical-json";
 import { observeSourcePoses } from "@/lib/assembly/source-pose-observer";
@@ -13,11 +18,18 @@ import {
 import { AssemblyIdentityError } from "@/lib/assembly/assembly-bundle";
 import { AssemblyExportRejection, lockAssemblyExport } from "@/lib/pipeline/assembly-export-guard";
 import { JobExecutionConflict, JobExecutionStopped } from "@/lib/pipeline/job-execution";
-import { verifySourcePoses } from "@/lib/tools/source-pose-verification";
+import { verifySourcePoses, type SourcePoseArtifact } from "@/lib/tools/source-pose-verification";
+import { db } from "@/lib/db";
+import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
+import { readAssemblySpecification } from "@/lib/pipeline/assembly-spec-record";
+import { readRequirementContract } from "@/lib/requirements/requirement-contract-record";
+import { fingerprintRequirementState } from "@/lib/assembly/evidence-snapshot-record";
+import { appendGearEvidence, collectGearMeshes, readGearEvidenceHistory, summarizeGearEvidence } from "@/lib/assembly/gear-evidence-record";
 
 export const maxDuration = 300;
 type Context = { params: Promise<{ id: string }> };
 const MAX_REQUEST_BYTES = 4096;
+const MAX_REPLAY_MESH_BYTES = 8 * 1024 * 1024;
 
 /** Read at most 4 KiB, including when Content-Length is missing or misleading. */
 async function boundedBody(request: NextRequest): Promise<unknown> {
@@ -48,8 +60,41 @@ async function boundedBody(request: NextRequest): Promise<unknown> {
   } finally { reader.releaseLock(); }
 }
 
+export async function GET(request: NextRequest, { params }: Context) {
+  const access = await getJobAccessScope(request);
+  if (!access) return NextResponse.json({ error: "Browser session required" }, { status: 401 });
+  const { id } = await params;
+  try {
+    const job = await db.job.findFirst({
+      where: { id, ...jobAccessFilter(access) },
+      select: { state: true, scadSource: true, inputRequest: true },
+    });
+    if (!job) return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    const [assembly, requirements] = await Promise.all([
+      readAssemblySpecification(id, job.scadSource), readRequirementContract(id, job.inputRequest),
+    ]);
+    const cursor = request.nextUrl.searchParams.get("cursor");
+    if (cursor && !/^gear-evidence:[a-f0-9-]{36}$/.test(cursor)) {
+      return NextResponse.json({ error: "Invalid gear evidence history cursor" }, { status: 400 });
+    }
+    const page = await readGearEvidenceHistory(id, {
+      sourceSha256: assembly.currentSourceSha256, specSha256: assembly.stale ? null : assembly.specSha256,
+      contractSha256: requirements.contractSha256, requirementFingerprint: fingerprintRequirementState(requirements),
+      isDelivered: job.state === "DELIVERED",
+    }, cursor);
+    if (!page) return NextResponse.json({ error: "Invalid gear evidence history cursor" }, { status: 400 });
+    const entries = page.entries.map(({ evidence, ...entry }) => ({
+      ...entry, evidence: evidence && summarizeGearEvidence(evidence),
+    }));
+    return NextResponse.json({ entries, nextCursor: page.nextCursor }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Error reading gear evidence history", error);
+    return NextResponse.json({ error: "Gear evidence history could not be read." }, { status: 500 });
+  }
+}
+
 /**
- * Explicit read-only source/pose observation.
+ * Explicit source/pose observation. Completed gear checks append evidence.
  * - session + source/spec/requirements are protected by the existing export lease
  * - raw source parameter binding is user-confirmed, not independently semantic
  * - all world poses are GENERATED SERVER-SIDE from the declared grounded joint
@@ -75,17 +120,83 @@ export async function POST(request: NextRequest, { params }: Context) {
     const source = lease.job.scadSource;
     if (!source) throw new AssemblyExportRejection(409, "Job has no delivered CAD source.");
     const currentSpec = lease.spec;
+    if (fields.kind === "external-gear-pair" || fields.kind === "fixed-ring-planetary") {
+      const planetary = fields.kind === "fixed-ring-planetary";
+      const binding = planetary ? bindFixedRingPlanetary(currentSpec) : bindExternalGearPair(currentSpec);
+      if (fields.confirmedBinding !== true || Object.keys(fields).length !== 4 ||
+          !binding || Buffer.byteLength(source) > 256 * 1024 ||
+          !new RegExp("^[ \t]*" + binding.sourceParameter + "[ \t]*=", "m").test(source)) {
+        throw new InvalidSourcePoseJobRequest("A current, explicitly confirmed supported gear declaration and source parameter are required.");
+      }
+      const collected = collectGearMeshes();
+      const report = await runSourcePoseWithinBudget(lease.signal, async signal => {
+        const report = "markerBands" in binding
+          ? await observeFixedRingPlanetary(source, binding, signal, collected.observe)
+          : await observeExternalGearPair(source, binding, signal, collected.observe);
+        await lease!.verifyUnchanged();
+        return report;
+      });
+      const evidenceBinding = {
+        sourceSha256: fields.sourceSha256, specSha256: fields.specSha256,
+        contractSha256: lease.requirements.contractSha256, binding,
+        checkerVersion: planetary ? PLANETARY_GEAR_CHECKER_VERSION : GEAR_PAIR_CHECKER_VERSION,
+        rendererBackend: usesOpenScadWasm() ? "wasm" as const : "native" as const,
+      };
+      const bindingSha256 = createHash("sha256").update(canonicalJson(evidenceBinding)).digest("hex");
+      const { bytes, meshes, meshRetention } = collected.finish();
+      const savedEvidence = await appendGearEvidence(id, {
+        schemaVersion: 1, mode: fields.kind, ...evidenceBinding, bindingSha256, report,
+        meshes, meshRetention, checkedAt: new Date().toISOString(),
+        requirementFingerprint: fingerprintRequirementState(lease.requirements),
+        confirmedRequirementCurrent: lease.requirements.evidenceCurrent,
+      }, bytes);
+      await lease.verifyUnchanged();
+      return NextResponse.json({
+        mode: fields.kind, schemaVersion: 1, ...evidenceBinding, bindingSha256, report, savedEvidence,
+        productMotionApproval: "NOT_RUN", physicalFunctionApproval: "NOT_RUN",
+      }, { headers: { "Cache-Control": "no-store" } });
+    }
     if ((raw as Record<string, unknown>).kind === "slider-crank") {
       const { binding } = bindSliderCrankSourcePoseJobRequest({ raw, spec: currentSpec, scadSource: source });
-      const report = await runSourcePoseWithinBudget(lease.signal, async (signal) => {
+      const retained = new Map<string, SourcePoseArtifact>();
+      let retainedBytes = 0;
+      const { report, replayArchive } = await runSourcePoseWithinBudget(lease.signal, async (signal) => {
         const measured = await verifySourcePoses({
           ...binding.protocol,
           scadSource: source,
           spec: currentSpec,
           options: { signal },
+          onArtifact(artifact) {
+            if (artifact.phase !== "manufacturing") return;
+            retainedBytes += artifact.stl.length;
+            if (retainedBytes > MAX_REPLAY_MESH_BYTES) {
+              retained.clear();
+              return;
+            }
+            retained.set(artifact.partId, artifact);
+          },
         });
+        let replayArchive: { sha256: string; base64: string } | null = null;
+        if (retained.size === currentSpec.parts.length) {
+          const files: Zippable = {};
+          const parts = currentSpec.parts.map(part => {
+            const fileName = part.id + ".stl";
+            const { stl, sha256 } = retained.get(part.id)!;
+            files[fileName] = stl;
+            return { id: part.id, fileName, artifactSha256: sha256, triangleCount: stl.readUInt32LE(80) };
+          });
+          files["specification.json"] = strToU8(canonicalJson(currentSpec));
+          files["manifest.json"] = strToU8(JSON.stringify({
+            sourceSha256: fields.sourceSha256, specificationSha256: fields.specSha256, parts,
+          }));
+          const archive = Buffer.from(zipSync(files, { level: 0 }));
+          replayArchive = {
+            sha256: createHash("sha256").update(archive).digest("hex"),
+            base64: archive.toString("base64"),
+          };
+        }
         await lease!.verifyUnchanged();
-        return measured;
+        return { report: measured, replayArchive };
       });
       const bindingSha256 = createHash("sha256").update(canonicalJson({
         mode: "slider-crank",
@@ -101,7 +212,9 @@ export async function POST(request: NextRequest, { params }: Context) {
         roles: binding.roles,
         crankRadiusMm: binding.crankRadiusMm,
         rodLengthMm: binding.rodLengthMm,
+        method: report.method,
         protocolSha256: report.protocolSha256,
+        replayArchiveSha256: replayArchive?.sha256 ?? null,
       })).digest("hex");
       return NextResponse.json({
         schemaVersion: 2,
@@ -113,6 +226,7 @@ export async function POST(request: NextRequest, { params }: Context) {
         rendererBackend: usesOpenScadWasm() ? "wasm" : "native",
         confirmedRequirementCurrent: lease.requirements.evidenceCurrent,
         bindingSha256,
+        replayArchive,
         binding: {
           connectionId: binding.connectionId,
           sourceParameter: binding.sourceParameter,

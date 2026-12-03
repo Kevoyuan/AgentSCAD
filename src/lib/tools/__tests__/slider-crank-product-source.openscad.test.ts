@@ -4,9 +4,126 @@ import { extractEmbeddedAssemblySpec } from "../../assembly/embedded-spec";
 import { prepareAssembly } from "../../assembly/prepare-assembly";
 import { prepareContractAssembly } from "../../assembly/prepare-contract-assembly";
 import { buildAssemblyBundle } from "../../assembly/assembly-bundle";
+import { reconstructAssemblyBundle } from "../../assembly/reconstruct-assembly-bundle";
+import { renderAssemblyParts } from "../assembly-part-renderer";
 import { assessAssemblyRequirements } from "../../validation/assembly-requirement-assertions";
 import { unzipSync, strFromU8 } from "fflate";
 import { deriveRequirementContract } from "../../requirements/extract-requirements";
+import { runProductionAssemblyRepair } from "../../assembly/assembly-repair-job";
+import { selectCollisionWitness } from "../../assembly/collision-repair-selection";
+import { summarizeAssemblyEvidence } from "../../assembly/assembly-evidence-report";
+import { ASSEMBLY_EVIDENCE_CHECKER_VERSION } from "../../assembly/evidence-snapshot-record";
+import { verifyAssemblyBundle } from "../../assembly/verify-assembly-bundle";
+import { measureSliderCrankDimensions } from "../../assembly/slider-crank-dimensions";
+
+test("guided dimensions measure both shafts and both rod journals from the part meshes", async () => {
+  const source = await readFile("benchmarks/assembly/slider_crank_guided.scad", "utf8");
+  const embedded = extractEmbeddedAssemblySpec(source);
+  if (embedded.status !== "valid") throw new Error("Missing guided declaration");
+  const measure = async (scadSource: string) => {
+    const parts = await renderAssemblyParts({
+      scadSource,
+      parts: [{ partId: "crank", selector: "crank" }, { partId: "rod", selector: "rod" }],
+    });
+    return measureSliderCrankDimensions({ spec: embedded.spec, meshes: Object.fromEntries(parts.map(part => [part.partId, part.stl])) });
+  };
+  const nominal = await measure(source);
+  expect(nominal.status, nominal.reason).toBe("MEASURED");
+  expect(nominal.crankRadiusMm).toBeCloseTo(8, 3);
+  expect(nominal.rodLengthMm).toBeCloseTo(28, 3);
+  const changedSource = source
+    .replace("translate([0, -9, 0]) y_cylinder", "translate([0, -9, 1]) y_cylinder")
+    .replace("rod_length = 28;", "rod_length = 27;");
+  expect(changedSource).not.toBe(source);
+  const changed = await measure(changedSource);
+  expect(changed.status, changed.reason).toBe("MEASURED");
+  expect(changed.crankRadiusMm).toBeCloseTo(7, 3);
+  expect(changed.rodLengthMm).toBeCloseTo(27, 3);
+  const missingShaft = source.replace("translate([0, -9, 0]) y_cylinder(2, 5.1);", "");
+  expect(missingShaft).not.toBe(source);
+  const missing = await measure(missingShaft);
+  expect(missing.status).toBe("ERROR");
+  expect(missing.crankRadiusMm).toBeNull();
+  expect(missing.reason).toContain("Main shaft could not be measured");
+}, 60000);
+
+test("guided slider-crank repairs a measured removal collision without changing its declaration", async () => {
+  const source = await readFile("benchmarks/assembly/slider_crank_guided.scad", "utf8");
+  const extracted = extractEmbeddedAssemblySpec(source);
+  if (extracted.status !== "valid") throw new Error("Missing guided declaration");
+  const blockedSource = source.replace("module frame_local() {\n  union() {", `module frame_local() {
+  union() {
+    translate([10.0, 9.3, 43.5]) cube([1.2, 1.3, 9]);
+    translate([8.2, 9.3, 44.5]) cube([3.0, 1.3, 8]);`);
+  const originalRequest = "做一个可拆卸的曲柄滑块机构，先沿导轨移除前导向件，再拆出滑块。曲柄半径 8 mm，连杆长度 28 mm";
+  const contract = deriveRequirementContract({ request: originalRequest });
+  const inputs = {
+    spec: extracted.spec,
+    contractSnapshot: { contract, request: originalRequest },
+    contractGate: { evidenceCurrent: true },
+  };
+  const bundle = await buildAssemblyBundle({ ...inputs, scadSource: blockedSource });
+  const report = summarizeAssemblyEvidence(bundle);
+  const blocked = report.disassembly.operations.find(operation => operation.operationId === "remove_guide");
+  expect(blocked?.measuredStatus).toBe("FAIL");
+  const witness = selectCollisionWitness({
+    report,
+    schemaVersion: 1,
+    checkerVersion: ASSEMBLY_EVIDENCE_CHECKER_VERSION,
+    checkedAt: new Date().toISOString(),
+    requirementFingerprint: "a".repeat(64),
+    snapshotSha256: "b".repeat(64),
+  }, "remove_guide", blocked!.path!.blockedAt.poseIndex);
+  expect(witness?.obstacleInstanceId).toBe("frame");
+  expect(witness?.poseIndex).toBeGreaterThan(0);
+
+  const frozenKey = source.replace("if (placed) rotate([0, motion_angle, 0])", "if (placed) rotate([0, 0, 0])");
+  expect(frozenKey).not.toBe(source);
+  const repairInput = {
+    originalRequest, scadSource: blockedSource, spec: extracted.spec, contract,
+    maxAttempts: 1 as const, signal: new AbortController().signal,
+    collisionFeedback: { witness: witness!, note: "Clear the added rail obstruction." },
+  };
+  const regressed = await runProductionAssemblyRepair({
+    ...repairInput,
+    modelProposal: async () => ({ scad: frozenKey }),
+  });
+  expect(regressed.final.manifest.evidence.disassembly.status, regressed.final.manifest.evidence.disassembly.reason).toBe("PASS");
+  expect(regressed.final.manifest.evidence.rigidMotion.status).toBe("PASS");
+  expect(regressed.final.manifest.evidence.sourceMotion.status).toBe("FAIL");
+  expect(regressed.findings).toContainEqual(expect.objectContaining({
+    kind: "motion", instanceIds: expect.arrayContaining(["eccentric_key"]), atDeg: 40,
+  }));
+  expect(regressed.reviewBlockReason).toContain("Source-pose check FAIL");
+
+  const result = await runProductionAssemblyRepair({
+    ...repairInput,
+    modelProposal: async ({ findings, prompt }) => {
+      expect(findings.some(finding => finding.kind === "path")).toBe(true);
+      expect(prompt).toContain("remove_guide");
+      return { scad: source };
+    },
+  });
+  expect(result.attempts).toHaveLength(2);
+  expect(result.finalScad).toBe(source);
+  expect(result.findings).toEqual([]);
+  expect(result.final.manifest.evidence.disassembly.status, result.final.manifest.evidence.disassembly.reason).toBe("PASS");
+  expect(result.final.manifest.evidence.rigidMotion.status).toBe("PASS");
+  expect(result.final.manifest.evidence.sourceMotion.status).toBe("PASS");
+  expect(result.final.manifest.sourceMotion?.results.map(item => item.status)).toEqual(["PASS", "PASS", "PASS"]);
+  expect(result.reviewBlockReason).toBeUndefined();
+  expect(result.attempts[1].evidence.requiredDimensionChecks).toMatchObject([
+    { id: "crank-radius", status: "PASS", measuredMm: 8, targetMm: { min: 7.999, max: 8.001 } },
+    { id: "rod-length", status: "PASS", measuredMm: 28, targetMm: { min: 27.999, max: 28.001 } },
+  ]);
+  expect(result.evidenceComplete).toBe(false);
+  const repaired = await buildAssemblyBundle({ ...inputs, scadSource: result.finalScad! });
+  const verification = verifyAssemblyBundle(repaired.zip);
+  expect(verification.sourceSha256).toBe(result.finalScadSha256!);
+  expect(verification.specificationSha256).toBe(report.specificationSha256);
+  expect(verification.contractCurrent).toBe(true);
+  expect(verification.partCount).toBe(6);
+}, 480000);
 
 const request = "做一个曲柄滑块机构，曲柄半径 8 mm，连杆长度 28 mm，直径间隙 0.1 到 0.6 mm，能转 360 度";
 const fixturePath = "benchmarks/assembly/slider_crank_declared.scad";
@@ -111,3 +228,44 @@ test("the assembly bundle records rigid, source and composite motion for the dec
     expect(bundle.manifest.evidence.sourceMotion.reason).toMatch(/aborted|budget/i);
   }
 }, 600000);
+
+test("guided slider-crank ZIP reconstructs its independently rendered zero pose and rejects a different pose", async () => {
+  const scadSource = await readFile("benchmarks/assembly/slider_crank_guided.scad", "utf8");
+  const embedded = extractEmbeddedAssemblySpec(scadSource);
+  if (embedded.status !== "valid") throw new Error("Guided slider-crank has no valid declaration");
+  const bundle = await buildAssemblyBundle({ scadSource, spec: embedded.spec });
+
+  const renderReference = async (motionAngle: number) => {
+    const [reference] = await renderAssemblyParts({
+      scadSource,
+      parameters: { motion_angle: motionAngle },
+      parts: [{ partId: "reference", selector: "all" }],
+    });
+    return reference;
+  };
+  const zero = await renderReference(0);
+  const matched = reconstructAssemblyBundle({ zip: bundle.zip, referenceStl: zero.stl }).report;
+  expect(matched).toMatchObject({
+    archiveIntegrity: "PASS",
+    archiveSha256: bundle.sha256,
+    sourceSha256: bundle.manifest.sourceSha256,
+    specificationSha256: bundle.manifest.specificationSha256,
+    reconstruction: "COMPLETE",
+    missingPurchasedInstances: [],
+    reference: { status: "PASS", artifactSha256: zero.sha256 },
+  });
+  expect(matched.instances.map(instance => instance.id)).toEqual(embedded.spec.instances.map(instance => instance.id));
+  expect(matched.triangleCount).toBe(zero.triangleCount);
+
+  const turned = await renderReference(40);
+  expect(turned.sha256).not.toBe(zero.sha256);
+  const mismatched = reconstructAssemblyBundle({ zip: bundle.zip, referenceStl: turned.stl, referenceSurfaceWitness: true }).report;
+  expect(mismatched.archiveIntegrity).toBe("PASS");
+  expect(mismatched.reference).toMatchObject({
+    status: "FAIL", artifactSha256: turned.sha256, bboxErrorMm: 0,
+    surfaceDifference: { status: "DIFFERENT", posedSha256: turned.sha256 },
+  });
+  const witness = mismatched.reference.surfaceDifference;
+  if (witness?.status !== "DIFFERENT") throw new Error("Missing same-bounds pose witness");
+  expect(witness.minimumDistanceMm).toBeGreaterThan(witness.toleranceMm + witness.arithmeticGuardMm);
+}, 60_000);

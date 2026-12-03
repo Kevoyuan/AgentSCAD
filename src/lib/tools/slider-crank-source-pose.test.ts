@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { extractEmbeddedAssemblySpec } from "../assembly/embedded-spec";
 import type { AssemblySpec } from "../assembly/assembly-spec";
 import { buildSliderCrankSourcePoseProtocol, buildSliderCrankSourcePoseProtocolFromSpec, sliderCrankAnalyticPose } from "./slider-crank-source-pose";
 import { automaticSliderCrankKinematics } from "../assembly/automatic-slider-crank";
@@ -176,4 +178,28 @@ test("the dispatcher selects the hinge protocol first and the slider protocol fo
   expect(dispatched.protocol.cases).toHaveLength(5);
   const unsupported: AssemblySpec = { ...slider, connections: [], motions: [] };
   expect(buildSourcePoseProtocol(unsupported).status).toBe("NOT_RUN");
+});
+
+test("guided slider-crank derives key and guide poses from their declared carriers", () => {
+  const source = readFileSync("benchmarks/assembly/slider_crank_guided.scad", "utf8");
+  const embedded = extractEmbeddedAssemblySpec(source);
+  if (embedded.status !== "valid") throw new Error("Invalid guided fixture");
+  const { spec } = embedded;
+  const result = buildSliderCrankSourcePoseProtocolFromSpec({ spec, anglesDeg: [0, 90] });
+  if (result.status !== "READY") throw new Error(result.reason);
+  const [zero, turned] = result.protocol.cases.map(pose => pose.transforms);
+  expect(Object.keys(turned).sort()).toEqual(spec.instances.map(instance => instance.id).sort());
+  const retainedKey = spec.instances.find(instance => instance.id === "eccentric_key");
+  if (!retainedKey) throw new Error("Guided fixture lacks the retained key");
+  expect(zero.eccentric_key).toEqual(retainedKey.transform);
+  expect(turned.eccentric_key).toEqual([0, 0, 1, 8, 0, 1, 0, 5, -1, 0, 0, 0, 0, 0, 0, 1]);
+  expect(turned.guide_front).toEqual(zero.guide_front);
+  expect(automaticSliderCrankKinematics(spec)).toBeNull();
+
+  const missing = structuredClone(spec);
+  delete missing.motions[0].sourceInput!.workingPoseAttachments!.guide_front;
+  expect(buildSliderCrankSourcePoseProtocolFromSpec({ spec: missing, anglesDeg: [0, 90] }).status).toBe("NOT_RUN");
+  const conflicting = structuredClone(spec);
+  conflicting.motions[0].sourceInput!.workingPoseAttachments!.eccentric_key = "frame";
+  expect(buildSliderCrankSourcePoseProtocolFromSpec({ spec: conflicting, anglesDeg: [0, 90] }).status).toBe("NOT_RUN");
 });

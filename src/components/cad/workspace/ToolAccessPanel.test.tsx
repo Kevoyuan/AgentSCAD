@@ -29,6 +29,7 @@ test("tool-access panel renders declaration bounds without requesting on load", 
   expect(html).toContain("radius 0.500 mm");
   expect(html).toContain("from direction [0.000, 0.000, 1.000]");
   expect(html).toContain("Run sampled tool-access check");
+  expect(html).toContain("Load saved tool-access evidence");
   expect(html).toContain("disabled=\"\"");
   expect(html).not.toContain("Tool access: PASS");
 });

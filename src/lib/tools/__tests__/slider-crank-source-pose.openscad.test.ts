@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import type { AssemblySpec } from "../../assembly/assembly-spec";
 import { verifySourcePoses } from "../source-pose-verification";
-import { buildSliderCrankSourcePoseProtocol } from "../slider-crank-source-pose";
+import { extractEmbeddedAssemblySpec } from "../../assembly/embedded-spec";
+import { checkReconstructedMesh } from "../../assembly/reconstructed-mesh-check";
+import { renderAssemblyParts } from "../assembly-part-renderer";
+import { buildSliderCrankSourcePoseProtocol, buildSliderCrankSourcePoseProtocolFromSpec } from "../slider-crank-source-pose";
 
 const identity: AssemblySpec["instances"][number]["transform"] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const fixturePath = "benchmarks/assembly/slider_crank.scad";
@@ -65,3 +68,53 @@ test("the 180-degree sample records an unobservable phase instead of a pass", as
   expect(reasons.join(" ")).toContain("crank1");
   expect(reasons.join(" ")).toContain("surface-difference witness");
 }, 180000);
+
+test("guided poses include the working key and guide, and distinguish a static key", async () => {
+  const scadSource = await readFile("benchmarks/assembly/slider_crank_guided.scad", "utf8");
+  const embedded = extractEmbeddedAssemblySpec(scadSource);
+  if (embedded.status !== "valid") throw new Error("Invalid guided fixture");
+  const { spec } = embedded;
+  const built = buildSliderCrankSourcePoseProtocolFromSpec({ spec, anglesDeg: [0, 40], budgetMs: 90000 });
+  if (built.status !== "READY") throw new Error(built.reason);
+  const report = await verifySourcePoses({ scadSource, spec, ...built.protocol });
+  expect(report.results).toHaveLength(2);
+  for (const pose of report.results) {
+    expect(pose.status, JSON.stringify(pose)).toBe("PASS");
+    expect(pose.comparisons?.map(row => row.instanceId).sort()).toEqual(spec.instances.map(part => part.id).sort());
+    expect(pose.assembly?.status).toBe("PASS");
+  }
+
+  const frozenKey = scadSource.replace("if (placed) rotate([0, motion_angle, 0])", "if (placed) rotate([0, 0, 0])");
+  expect(frozenKey).not.toBe(scadSource);
+  const selector = { partId: "eccentric_key", selector: "eccentric_key" };
+  const [local] = await renderAssemblyParts({ scadSource, parts: [selector] });
+  const [posed] = await renderAssemblyParts({
+    scadSource: frozenKey, parts: [selector], parameters: { motion_angle: 40, agentscad_pose: true },
+  });
+  expect(checkReconstructedMesh({
+    local: local.stl, posed: posed.stl, transform: built.protocol.cases[1].transforms.eccentric_key,
+  }).status).toBe("FAIL");
+}, 120000);
+
+test("guided source motion reports a witnessed crank-axis mismatch even without a verified phase", async () => {
+  const source = await readFile("benchmarks/assembly/slider_crank_guided.scad", "utf8");
+  const embedded = extractEmbeddedAssemblySpec(source);
+  if (embedded.status !== "valid") throw new Error("Invalid guided fixture");
+  const { spec } = embedded;
+  const built = buildSliderCrankSourcePoseProtocolFromSpec({ spec, anglesDeg: [0, 40], budgetMs: 90000 });
+  if (built.status !== "READY") throw new Error(built.reason);
+  const scadSource = source.replace(
+    'if (id == "crank") rotate([0, placed ? motion_angle : 0, 0])',
+    'if (id == "crank") rotate([placed ? motion_angle : 0, 0, 0])',
+  );
+  expect(scadSource).not.toBe(source);
+  const report = await verifySourcePoses({ scadSource, spec, ...built.protocol });
+  expect(report.status).toBe("FAIL");
+  expect(report.results[0]?.status).toBe("PASS");
+  const mismatch = report.results[1];
+  expect(mismatch?.reason).toContain("crank:");
+  expect(mismatch?.comparisons?.find(row => row.instanceId === "crank")).toMatchObject({
+    result: { status: "FAIL" },
+    observability: { status: "NOT_RUN" },
+  });
+}, 120000);

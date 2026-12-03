@@ -159,14 +159,14 @@ const otherEndpoint = (connection: AssemblySpec["connections"][number], instance
 
 /**
  * Builds the canonical (crank axis +Y through the origin, slider axis +Z)
- * protocol from a declared four-instance assembly. The declaration supplies the
+ * protocol from a declared four-instance core and optional working attachments. The declaration supplies the
  * radius and rod length through its own connection frames; the builder only
  * accepts a declaration whose assembled pose already matches that construction,
  * so a mismatched declaration is refused rather than silently interpreted.
  */
 export function buildSliderCrankSourcePoseProtocolFromSpec(input: SliderCrankSpecProtocolInput): SliderCrankSpecProtocol {
-  const kinematics = automaticSliderCrankKinematics(input.spec);
-  if (!kinematics) return { status: "NOT_RUN", reason: "The declared assembly is not a four-instance grounded slider-crank." };
+  const kinematics = automaticSliderCrankKinematics(input.spec, true);
+  if (!kinematics) return { status: "NOT_RUN", reason: "The declared assembly is not a grounded slider-crank with a four-instance core and explicitly bound attachments." };
   const spec = input.spec;
   const motion = spec.motions.find((item) => item.inputConnectionId === kinematics.crankAxisConnectionId);
   if (!motion?.sourceInput) return { status: "NOT_RUN", reason: "The input revolute motion has no source parameter and pose-selector binding." };
@@ -206,10 +206,25 @@ export function buildSliderCrankSourcePoseProtocolFromSpec(input: SliderCrankSpe
     return { status: "NOT_RUN", reason: "The declared instance poses do not match the canonical zero-angle slider-crank construction." };
   const anglesDeg = input.anglesDeg.map(stableNumber);
   const poses = anglesDeg.map((angleDeg) => sliderCrankAnalyticPose({ crankRadiusMm: radius, rodLengthMm: rodLength, angleDeg }));
-  const transformsOf = (pose: SliderCrankAnalyticPose) => ({
-    [frame.id]: stableMatrix(frame.transform), [crank.id]: stableMatrix(pose.crank),
-    [rod.id]: stableMatrix(pose.rod), [slider.id]: stableMatrix(pose.slider),
+  const attachments = Object.entries(motion.sourceInput.workingPoseAttachments ?? {}).map(([child, parent]) => {
+    const carrier = spec.instances.find(instance => instance.id === parent)!.transform;
+    const local = spec.instances.find(instance => instance.id === child)!.transform;
+    const inverse = [0, 1, 2].flatMap(col => [
+      carrier[col], carrier[4 + col], carrier[8 + col],
+      -(carrier[col] * carrier[3] + carrier[4 + col] * carrier[7] + carrier[8 + col] * carrier[11]),
+    ]).concat([0, 0, 0, 1]);
+    return { child, parent, relative: multiplyMatrices(inverse, local) };
   });
+  const transformsOf = (pose: SliderCrankAnalyticPose) => {
+    const transforms = {
+      [frame.id]: stableMatrix(frame.transform), [crank.id]: stableMatrix(pose.crank),
+      [rod.id]: stableMatrix(pose.rod), [slider.id]: stableMatrix(pose.slider),
+    };
+    for (const { child, parent, relative } of attachments) {
+      transforms[child] = stableMatrix(multiplyMatrices(transforms[parent], relative));
+    }
+    return transforms;
+  };
   return {
     status: "READY",
     connectionId: kinematics.crankAxisConnectionId,

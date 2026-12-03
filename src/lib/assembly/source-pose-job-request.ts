@@ -152,7 +152,7 @@ export function bindSourcePoseJobRequest(input: {
 }
 
 /**
- * Bind the canonical four-instance slider-crank declared by the Job. Nine
+ * Bind the declared slider-crank core and its working-pose attachments. Nine
  * angles and all expected poses are derived server-side from the declared
  * motion range and analytic loop, never supplied by the browser.
  */
@@ -169,8 +169,8 @@ export function bindSliderCrankSourcePoseJobRequest(input: {
   if (spec.parts.some(part => part.source !== "generated")) {
     return reject("Slider-crank source-pose inspection requires generated geometry for every declared part.");
   }
-  const kinematics = automaticSliderCrankKinematics(spec);
-  if (!kinematics) return reject("The declared assembly is not a four-instance grounded slider-crank.");
+  const kinematics = automaticSliderCrankKinematics(spec, true);
+  if (!kinematics) return reject("The declared assembly is not a grounded slider-crank with a four-instance core and explicitly bound attachments.");
   const motion = spec.motions.find(item => item.inputConnectionId === kinematics.crankAxisConnectionId);
   if (!motion?.sourceInput || motion.range.unit !== "deg" || motion.range.max <= motion.range.min) {
     return reject("The slider-crank input needs a finite degree range and a source-parameter binding.");
@@ -187,7 +187,7 @@ export function bindSliderCrankSourcePoseJobRequest(input: {
   const span = motion.range.max - motion.range.min;
   const stableAngle = (value: number) => Number(value.toFixed(12));
   const anglesDeg = Array.from({ length: 9 }, (_, index) => stableAngle(motion.range.min + span * index / 9));
-  const derived = buildSliderCrankSourcePoseProtocolFromSpec({ spec, anglesDeg, budgetMs: 120000 });
+  const derived = buildSliderCrankSourcePoseProtocolFromSpec({ spec, anglesDeg, budgetMs: spec.instances.length > 4 ? 170000 : 120000 });
   if (derived.status !== "READY") return reject(derived.reason);
   return {
     request,

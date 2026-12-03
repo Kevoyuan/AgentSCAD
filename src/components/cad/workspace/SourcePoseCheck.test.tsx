@@ -8,11 +8,67 @@ import { validateAssemblySpec } from "@/lib/assembly/assembly-spec";
 import { extractEmbeddedAssemblySpec } from "@/lib/assembly/embedded-spec";
 import { fetchSliderCrankSourcePoseCheck, fetchSourcePoseCheck, SourcePoseCheck } from "./SourcePoseCheck";
 import { SOURCE_POSE_CHECKER_VERSION } from "@/lib/assembly/source-pose-version";
+import { bindExternalGearPair } from "@/lib/assembly/gear-pair-binding";
+import { bindFixedRingPlanetary } from "@/lib/assembly/planetary-gear-binding";
 
 const sha = "a".repeat(64);
 const specSha = "b".repeat(64);
 const query = { jobId: "test-job", sourceSha256: sha, specSha256: specSha,
   connectionId: "hinge", sourceParameter: "hinge_angle", rotationDeg: 15 };
+
+test("planetary entry requires an unambiguous fixed ring, orbit and explicit index marker bands", async () => {
+  const embedded = extractEmbeddedAssemblySpec(await readFile("benchmarks/assembly/planetary_gear.scad", "utf8"));
+  if (embedded.status !== "valid") throw new Error("Planetary fixture invalid");
+  const { spec } = embedded;
+  expect(bindFixedRingPlanetary(spec)?.anglesDeg).toEqual([-60, -30, 0, 30, 60]);
+  expect(bindFixedRingPlanetary({ ...spec, groundedInstanceId: "carrier" })).toBeNull();
+  const ambiguous = structuredClone(spec);
+  delete ambiguous.motions[0].sourceInput!.planetaryMarkerBands;
+  expect(bindFixedRingPlanetary(ambiguous)).toBeNull();
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: "en", setLocale() {}, t: createTranslator("en") }}>
+      <SourcePoseCheck jobId={query.jobId} sourceSha256={sha} specSha256={specSha} spec={spec} />
+    </I18nContext.Provider>,
+  );
+  expect(html).toContain("Fixed-ring planetary inspection");
+  expect(html).toContain("Run planetary check");
+  expect(html).toContain('disabled=""');
+});
+
+test("three planet instances may share one design but must declare distinct orbit centres", async () => {
+  const embedded = extractEmbeddedAssemblySpec(await readFile("benchmarks/assembly/planetary_3x.scad", "utf8"));
+  if (embedded.status !== "valid") throw new Error("Three-planet fixture invalid");
+  const { spec } = embedded;
+  expect(spec.parts).toHaveLength(4);
+  expect(bindFixedRingPlanetary(spec)?.planets.map(planet => planet.partId)).toEqual(["planet0", "planet1", "planet2"]);
+  const duplicate = structuredClone(spec);
+  duplicate.instances[5].transform = duplicate.instances[4].transform;
+  duplicate.connections.find(joint => joint.id === "planet_bearing_2")!.frameA!.origin =
+    duplicate.connections.find(joint => joint.id === "planet_bearing_1")!.frameA!.origin;
+  expect(bindFixedRingPlanetary(duplicate)).toBeNull();
+});
+
+test("external gears expose an explicit check only for the supported declaration", async () => {
+  const embedded = extractEmbeddedAssemblySpec(await readFile("benchmarks/assembly/gear_pair.scad", "utf8"));
+  if (embedded.status !== "valid") throw new Error("Gear fixture invalid");
+  const { spec } = embedded;
+  expect(bindExternalGearPair(spec)?.anglesDeg).toEqual([-60, -30, 0, 30, 60]);
+
+  const unsupported = structuredClone(spec);
+  unsupported.connections[0].ratio = 0.5;
+  expect(bindExternalGearPair(unsupported)).toBeNull();
+
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: "en", setLocale() {}, t: createTranslator("en") }}>
+      <SourcePoseCheck jobId={query.jobId} sourceSha256={sha} specSha256={specSha} spec={spec} />
+    </I18nContext.Provider>,
+  );
+  expect(html).toContain("External gear-pair inspection");
+  expect(html).toContain("input_deg");
+  expect(html).toContain("Run gear-pair check");
+  expect(html).toContain("Load gear evidence history");
+  expect(html).toContain('disabled=""');
+});
 
 test("source-pose inspection controls are explicit and never render/request on page load", async () => {
   const parsed = validateAssemblySpec(JSON.parse(await readFile("scripts/eval/assembly-fixtures/axial-hinge.spec.json", "utf8")));
@@ -145,8 +201,8 @@ test("slider-crank POST sends no client transforms and requires nine bound resul
       roles: { frame: "frame1", crank: "crank1", rod: "rod1", slider: "slider1" },
       crankRadiusMm: 8,
       rodLengthMm: 28,
-      poses: anglesDeg.map((angleDeg) => ({
-        id: `angle-${angleDeg}`,
+      poses: anglesDeg.map((angleDeg, index) => ({
+        id: `angle-${index}`,
         angleDeg,
         status: "PASS",
         reason: "measured",
@@ -164,8 +220,8 @@ test("slider-crank POST sends no client transforms and requires nine bound resul
       sourceSha256: sha,
       status: "PASS",
       protocolSha256: "e".repeat(64),
-      method: "source-pose-correspondence/v6",
-      results: anglesDeg.map(angleDeg => ({ id: `angle-${angleDeg}`, status: "PASS", reason: "measured" })),
+      method: "source-pose-correspondence/v7",
+      results: anglesDeg.map((_, index) => ({ id: `angle-${index}`, status: "PASS", reason: "measured" })),
     },
     productMotionApproval: "NOT_RUN",
     physicalFunctionApproval: "NOT_RUN",
@@ -188,4 +244,24 @@ test("slider-crank POST sends no client transforms and requires nine bound resul
   const short = await fetchSliderCrankSourcePoseCheck({ jobId: "slider-job", sourceSha256: sha, specSha256: specSha },
     async () => Response.json({ ...response, report: { ...response.report, results: response.report.results.slice(0, 8) } }));
   expect(short.error).toContain("nine-pose protocol");
+  const interrupted = {
+    ...response,
+    report: { ...response.report, status: "FAIL", results: [
+      response.report.results[0], { id: "execution", status: "FAIL", reason: "Part guide_front produced an empty STL" },
+    ] },
+    binding: { ...response.binding, poses: response.binding.poses.map((pose, index) =>
+      index === 0 ? pose : { ...pose, status: "NOT_RUN", reason: "No result was recorded for this pose." }) },
+  };
+  const incomplete = await fetchSliderCrankSourcePoseCheck({ jobId: "slider-job", sourceSha256: sha, specSha256: specSha },
+    async () => Response.json(interrupted));
+  expect(incomplete.data?.report.status).toBe("FAIL");
+  expect(incomplete.data?.report.results[1]?.reason).toContain("guide_front");
+  expect(incomplete.data?.binding.poses.map(pose => pose.status)).toEqual(["PASS", ...Array(8).fill("NOT_RUN")]);
+  const guidedInput = { jobId: "slider-job", sourceSha256: sha, specSha256: specSha,
+    instanceIds: ["frame1", "crank1", "rod1", "slider1", "eccentric_key", "guide_front"] };
+  const guided = { ...response, binding: { ...response.binding, poses: response.binding.poses.map(pose => ({
+    ...pose, transforms: { ...pose.transforms, eccentric_key: identity, guide_front: identity },
+  })) } };
+  expect((await fetchSliderCrankSourcePoseCheck(guidedInput, async () => Response.json(guided))).error).toBeUndefined();
+  expect((await fetchSliderCrankSourcePoseCheck(guidedInput, async () => Response.json(response))).error).toContain("nine-pose protocol");
 });

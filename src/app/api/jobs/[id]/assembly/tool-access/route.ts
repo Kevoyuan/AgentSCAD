@@ -8,6 +8,15 @@ import { JobExecutionConflict, JobExecutionStopped } from "@/lib/pipeline/job-ex
 import { renderAssemblyParts } from "@/lib/tools/assembly-part-renderer";
 import { checkSampledToolAccess } from "@/lib/assembly/tool-access";
 
+import { db } from "@/lib/db";
+import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
+import { readAssemblySpecification } from "@/lib/pipeline/assembly-spec-record";
+import { readRequirementContract } from "@/lib/requirements/requirement-contract-record";
+import { fingerprintRequirementState } from "@/lib/assembly/evidence-snapshot-record";
+import {
+  appendToolAccessEvidence, createToolAccessEvidence, readToolAccessEvidenceHistory,
+} from "@/lib/assembly/tool-access-record";
+
 export const maxDuration = 180;
 const SHA = z.string().regex(/^[a-f0-9]{64}$/);
 const Body = z.object({
@@ -90,6 +99,32 @@ async function withinDeadline<T>(
   }
 }
 
+export async function GET(request: NextRequest, { params }: Context) {
+  try {
+    const access = await getJobAccessScope(request);
+    if (!access) return NextResponse.json({ error: "Browser session required" }, { status: 401 });
+    const { id } = await params;
+    const job = await db.job.findFirst({
+      where: { id, ...jobAccessFilter(access) },
+      select: { state: true, scadSource: true, inputRequest: true },
+    });
+    if (!job) return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    const current = await readAssemblySpecification(id, job.scadSource);
+    const requirements = await readRequirementContract(id, job.inputRequest);
+    const entries = await readToolAccessEvidenceHistory(id, {
+      sourceSha256: current.currentSourceSha256,
+      specSha256: current.stale ? null : current.specSha256,
+      contractSha256: requirements.contractSha256,
+      requirementFingerprint: fingerprintRequirementState(requirements),
+      isDelivered: job.state === "DELIVERED",
+    });
+    return NextResponse.json({ entries }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Error reading tool-access history", error);
+    return NextResponse.json({ error: "Tool-access history could not be read." }, { status: 500 });
+  }
+}
+
 /**
  * Explicitly runs the current declaration's sampled cylindrical-tool probes.
  * This is a geometric reachability observation, not continuous motion, force,
@@ -134,7 +169,7 @@ export async function POST(request: NextRequest, { params }: Context) {
         { status: 422 },
       );
     }
-    const report = await withinDeadline(lease.signal, async signal => {
+    const { report, measuredParts, rendered } = await withinDeadline(lease.signal, async signal => {
       const rendered = await renderAssemblyParts({
         scadSource: lease!.job.scadSource!,
         parameters: { agentscad_pose: false },
@@ -152,22 +187,30 @@ export async function POST(request: NextRequest, { params }: Context) {
           stl,
         };
       });
-      return checkSampledToolAccess({
-        declaration,
-        instances,
-        signal,
-      });
+      return {
+        report: checkSampledToolAccess({ declaration, instances, signal }),
+        rendered,
+        measuredParts: rendered.map(({ partId, sha256 }) => ({ partId, stlSha256: sha256 })),
+      };
     });
+    const limitations = "Only the declared finite cylindrical-tool samples were tested against the current generated meshes. The result does not prove a continuous path, hand or tool clearance, approach force, reachable torque, manufacturing tolerance, physical assembly or user acceptance.";
+    const evidence = createToolAccessEvidence({
+      report, measuredParts, sourceSha256, specSha256, requirements: lease.requirements, limitations,
+    });
+    await lease.verifyUnchanged();
+    const saved = await appendToolAccessEvidence(id, evidence, rendered);
     await lease.verifyUnchanged();
     return NextResponse.json({
       ...report,
+      evidenceSha256: evidence.evidenceSha256,
+      savedAt: saved.createdAt.toISOString(),
       sourceSha256,
       specSha256,
       contractSha256: lease.requirements.contractSha256,
       confirmedRequirementCurrent: lease.requirements.evidenceCurrent,
       productMotionApproval: "NOT_RUN",
       physicalFunctionApproval: "NOT_RUN",
-      limitations: "Only the declared finite cylindrical-tool samples were tested against the current generated meshes. The result does not prove a continuous path, hand or tool clearance, approach force, reachable torque, manufacturing tolerance, physical assembly or user acceptance.",
+      limitations,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof ToolAccessBudgetExceeded) {
@@ -184,7 +227,7 @@ export async function POST(request: NextRequest, { params }: Context) {
     }
     console.error("Tool-access inspection failed", error);
     return NextResponse.json(
-      { error: "Sampled tool-access inspection failed; no evidence was stored or approved." },
+      { error: "Sampled tool-access inspection could not be completed." },
       { status: 500 },
     );
   } finally {
