@@ -7,6 +7,65 @@ import { buildAssemblyBundle } from "../../assembly/assembly-bundle";
 import { assessAssemblyRequirements } from "../../validation/assembly-requirement-assertions";
 import { unzipSync, strFromU8 } from "fflate";
 import { deriveRequirementContract } from "../../requirements/extract-requirements";
+import { runProductionAssemblyRepair } from "../../assembly/assembly-repair-job";
+import { selectCollisionWitness } from "../../assembly/collision-repair-selection";
+import { summarizeAssemblyEvidence } from "../../assembly/assembly-evidence-report";
+import { ASSEMBLY_EVIDENCE_CHECKER_VERSION } from "../../assembly/evidence-snapshot-record";
+import { verifyAssemblyBundle } from "../../assembly/verify-assembly-bundle";
+
+test("guided slider-crank repairs a measured removal collision without changing its declaration", async () => {
+  const source = await readFile("benchmarks/assembly/slider_crank_guided.scad", "utf8");
+  const extracted = extractEmbeddedAssemblySpec(source);
+  if (extracted.status !== "valid") throw new Error("Missing guided declaration");
+  const blockedSource = source.replace("module frame_local() {\n  union() {", `module frame_local() {
+  union() {
+    translate([10.0, 9.3, 43.5]) cube([1.2, 1.3, 9]);
+    translate([8.2, 9.3, 44.5]) cube([3.0, 1.3, 8]);`);
+  const originalRequest = "做一个可拆卸的曲柄滑块机构，先沿导轨移除前导向件，再拆出滑块";
+  const contract = deriveRequirementContract({ request: originalRequest });
+  const inputs = {
+    spec: extracted.spec,
+    contractSnapshot: { contract, request: originalRequest },
+    contractGate: { evidenceCurrent: true },
+  };
+  const bundle = await buildAssemblyBundle({ ...inputs, scadSource: blockedSource });
+  const report = summarizeAssemblyEvidence(bundle);
+  const blocked = report.disassembly.operations.find(operation => operation.operationId === "remove_guide");
+  expect(blocked?.measuredStatus).toBe("FAIL");
+  const witness = selectCollisionWitness({
+    report,
+    schemaVersion: 1,
+    checkerVersion: ASSEMBLY_EVIDENCE_CHECKER_VERSION,
+    checkedAt: new Date().toISOString(),
+    requirementFingerprint: "a".repeat(64),
+    snapshotSha256: "b".repeat(64),
+  }, "remove_guide", blocked!.path!.blockedAt.poseIndex);
+  expect(witness?.obstacleInstanceId).toBe("frame");
+  expect(witness?.poseIndex).toBeGreaterThan(0);
+
+  const result = await runProductionAssemblyRepair({
+    originalRequest, scadSource: blockedSource, spec: extracted.spec, contract,
+    maxAttempts: 1, signal: new AbortController().signal,
+    collisionFeedback: { witness: witness!, note: "Clear the added rail obstruction." },
+    modelProposal: async ({ findings, prompt }) => {
+      expect(findings.some(finding => finding.kind === "path")).toBe(true);
+      expect(prompt).toContain("remove_guide");
+      return { scad: source };
+    },
+  });
+  expect(result.attempts).toHaveLength(2);
+  expect(result.finalScad).toBe(source);
+  expect(result.findings).toEqual([]);
+  expect(result.final.manifest.evidence.disassembly.status).toBe("PASS");
+  expect(result.final.manifest.evidence.rigidMotion.status).toBe("PASS");
+  expect(result.evidenceComplete).toBe(false);
+  const repaired = await buildAssemblyBundle({ ...inputs, scadSource: result.finalScad! });
+  const verification = verifyAssemblyBundle(repaired.zip);
+  expect(verification.sourceSha256).toBe(result.finalScadSha256!);
+  expect(verification.specificationSha256).toBe(report.specificationSha256);
+  expect(verification.contractCurrent).toBe(true);
+  expect(verification.partCount).toBe(6);
+}, 180000);
 
 const request = "做一个曲柄滑块机构，曲柄半径 8 mm，连杆长度 28 mm，直径间隙 0.1 到 0.6 mm，能转 360 度";
 const fixturePath = "benchmarks/assembly/slider_crank_declared.scad";

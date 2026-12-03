@@ -416,7 +416,7 @@ export function ChecksModule({
         if (changed) setRequirementChange(current => ({ jobId: job.id, validationResults: job.validationResults ?? null, hash, revision: (current?.revision ?? 0) + 1 }))
       }} />
 
-      <JobAssemblyDetails canCheck={(job.state === 'DELIVERED' || job.state === 'HUMAN_REVIEW') && !isProcessing && !hasDraftChanges && !!job.scadSource} key={job.id} jobId={job.id} revision={`${job.updatedAt ?? ''}:${requirementChange?.jobId === job.id ? requirementChange.revision : 0}`} canExport={job.state === 'DELIVERED' && !hasDraftChanges && !isProcessing} />
+      <JobAssemblyDetails key={job.id} jobId={job.id} revision={`${job.updatedAt ?? ''}:${requirementChange?.jobId === job.id ? requirementChange.revision : 0}`} canExport={job.state === 'DELIVERED' && !hasDraftChanges && !isProcessing} />
 
       {/* ── Outputs: pinned footer ───────────────────────────────────────── */}
       {/* One row, three equal actions, no wrapping and no mid-button cut by the

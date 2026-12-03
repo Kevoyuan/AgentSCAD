@@ -76,7 +76,7 @@ export interface AssemblyEvidenceManifest {
 
 interface DeclaredPathResults {
   results: Array<{ operationId: string; instanceId: string; status: string; reason: string;
-    path?: { blockedAt?: { poseIndex: number; obstacleId: string }; poses: number[][] } }>;
+    path?: { blockedAt?: { poseIndex: number; obstacleId: string; replayFrame?: unknown; collision?: string; testedPairs?: number }; poses: number[][] } }>;
 }
 
 /**
@@ -90,6 +90,16 @@ export function collectAssemblyFindings(input: {
   kinematics: { path: DisassemblyPathEvidence; motion: MotionRangeEvidence } | null;
 }): AssemblyFinding[] {
   const findings: AssemblyFinding[] = [];
+  const rigidMotion = input.manifest.evidence.rigidMotion;
+  if (!input.kinematics && rigidMotion?.status === "FAIL") {
+    findings.push({
+      kind: "motion", layer: "motion", connectionId: null, instanceIds: [],
+      measured: rigidMotion.reason,
+      required: "Every declared rigid-motion sample must be free of interference.",
+      atMm: null, atDeg: null,
+      message: `Multi-joint rigid motion failed. ${rigidMotion.reason} Preserve the declared motion and instances during repair.`,
+    });
+  }
   const sourceMotion = input.manifest.evidence.sourceMotion;
   if (sourceMotion?.status === "FAIL") {
     const report = input.manifest.sourceMotion;

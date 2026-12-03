@@ -29,7 +29,33 @@ test("one local mesh is placed separately for each instance during declared remo
   const bad=checkDeclaredPoseDisassembly({spec:fixture(true),meshes:{shared:mesh}});
   expect(bad.status).toBe("FAIL");
   expect(bad.results[0].status).toBe("PASS");
-  expect(bad.results[1].path && "blockedAt" in bad.results[1].path && bad.results[1].path.blockedAt.obstacleId).toBe("base");
+  expect(bad.results[1].path?.blockedAt?.obstacleId).toBe("base");
+});
+
+test("an explicit continuous-translation requirement adds whole-interval evidence",()=>{
+  const result=checkDeclaredPoseDisassembly({
+    spec:fixture(),meshes:{shared:mesh},requireContinuousTranslation:true,
+  });
+  expect(result.status).toBe("PASS");
+  expect(result.results.every(result => result.path?.continuousTranslation?.status === "PASS")).toBe(true);
+  const rotating=fixture();
+  rotating.operations[0].waypoints=[
+    rotating.operations[0].waypoints[0],
+    multiplyMatrices(rotating.operations[0].waypoints[0],rotationAboutAxis([0,0,0],[0,0,1],Math.PI/180)),
+  ];
+  const sparse=checkDeclaredPoseDisassembly({spec:rotating,meshes:{shared:mesh},requireContinuousTranslation:true});
+  expect(sparse.status).toBe("NOT_RUN");
+  expect(sparse.reason).toContain("not continuously certified");
+  expect(sparse.results[0].path?.continuousTranslation?.unresolvedIntervals[0].reason).toContain("Rotation");
+
+  const tooSparse=fixture();
+  tooSparse.operations[0].waypoints=[
+    tooSparse.operations[0].waypoints[0],
+    multiplyMatrices(tooSparse.operations[0].waypoints[0],rotationAboutAxis([0,0,0],[0,0,1],10*Math.PI/180)),
+  ];
+  const unsupported=checkDeclaredPoseDisassembly({spec:tooSparse,meshes:{shared:mesh},requireContinuousTranslation:true});
+  expect(unsupported.status).toBe("ERROR");
+  expect(unsupported.reason).toContain("dense waypoints");
 });
 test("unsupported sparse rotations or shifted operations cannot manufacture a successful path",()=>{
   const sparse=fixture();sparse.operations[0].waypoints=[sparse.operations[0].waypoints[0],multiplyMatrices(sparse.operations[0].waypoints[24],rotationAboutAxis([0,0,0],[0,0,1],Math.PI/2))];

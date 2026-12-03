@@ -175,10 +175,13 @@ export async function fetchCollisionReplayPair(
   specificationSha256: string,
   target: CollisionReplayTarget,
   request: Request = fetch,
+  savedReplay?: { snapshotId: string; archiveSha256: string },
 ): Promise<CollisionReplayPair> {
   requireReplay(SHA.test(sourceSha256) && SHA.test(specificationSha256), 'Current source/specification hashes required.')
   const query = new URLSearchParams({ sourceSha256, specSha256: specificationSha256 })
-  const response = await request('/api/jobs/' + encodeURIComponent(jobId) + '/assembly/bundle?' + query, {
+  if (savedReplay) query.set('replaySnapshotId', savedReplay.snapshotId)
+  const endpoint = savedReplay ? '/assembly/evidence/snapshots?' : '/assembly/bundle?'
+  const response = await request('/api/jobs/' + encodeURIComponent(jobId) + endpoint + query, {
     credentials: 'include', cache: 'no-store',
   })
   if (response.status === 409) throw new Error('Assembly changed or is processing; inspect the current assembly again.')
@@ -188,5 +191,6 @@ export async function fetchCollisionReplayPair(
   const actualArchive = await sha256(bytes)
   const headerHash = response.headers.get('X-AgentSCAD-Bundle-SHA256')
   requireReplay(headerHash === actualArchive, 'Archive bytes do not match the authenticated bundle response.')
+  requireReplay(!savedReplay || savedReplay.archiveSha256 === actualArchive, 'Archive bytes do not match the saved collision evidence.')
   return prepareCollisionReplayPair(bytes, sourceSha256, specificationSha256, target)
 }

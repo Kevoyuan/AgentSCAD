@@ -89,6 +89,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Bind repair-proposal replay to the current Job source; a changed Job source now redacts stale candidate text instead of continuing to serve it from the saved declaration's older source hash
 - Restore the integrated assembly evidence log, thirteen-family gate records, benchmark report ignore rules and unreleased changelog entries that the compatibility merge resolved to the older side
 
+## [0.6.1.0] - 2026-12-03
+
+### Added
+
+- Hand off a saved removal collision on a declared guided slider-crank to measured repair. Review the candidate before applying it, then rebuild and download a version-bound assembly ZIP.
+- Measure the attached guide and eccentric key in the sampled working motion.
+
 ## [0.6.0.0] - 2026-10-12
 
 ### Added

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
@@ -7,12 +7,16 @@ import { lockAssemblyExport, AssemblyExportRejection } from "@/lib/pipeline/asse
 import { JobExecutionConflict, JobExecutionStopped } from "@/lib/pipeline/job-execution";
 import { assemblySourceHash, readAssemblySpecification } from "@/lib/pipeline/assembly-spec-record";
 import { readRequirementContract } from "@/lib/requirements/requirement-contract-record";
-import { fingerprintRequirementState } from "@/lib/assembly/evidence-snapshot-record";
+import {
+  assemblyEvidenceCheckerVersion, evidenceSnapshotStanding,
+  fingerprintRequirementState, readEvidenceSnapshot,
+} from "@/lib/assembly/evidence-snapshot-record";
+import { selectCollisionWitness } from "@/lib/assembly/collision-repair-selection";
 import { runProductionAssemblyRepair, AssemblyRepairUnsupported } from "@/lib/assembly/assembly-repair-job";
 import {
   ASSEMBLY_REPAIR_CHECKER_VERSION, appendRepairEvent,
   createRepairEvent, readRepairEvents, type RepairLedgerBinding,
-  type RepairEventState,
+  type RepairEventState, type StoredAssemblyRepairEvent,
 } from "@/lib/assembly/repair-ledger";
 
 export const maxDuration=300;
@@ -22,6 +26,13 @@ const Body=z.object({
   sourceSha256:HASH,specSha256:HASH,
   confirmedPaidModelCalls:z.literal(true),
   maxAttempts:z.union([z.literal(1),z.literal(2)]),
+  collisionFeedback: z.object({
+    snapshotId: z.string().min(1).max(200),
+    snapshotSha256: HASH,
+    operationId: z.string().min(1).max(100),
+    poseIndex: z.number().int().nonnegative(),
+    note: z.string().trim().min(1).max(200),
+  }).strict().optional(),
 }).strict();
 class RepairDeadline extends Error{}
 const TOTAL_MS=240_000;
@@ -75,6 +86,7 @@ export async function POST(request:NextRequest,{params}:Context) {
   const {id}=await params;
   let lease:Awaited<ReturnType<typeof lockAssemblyExport>>|undefined;
   let binding:RepairLedgerBinding|undefined;
+  let collisionFeedback: StoredAssemblyRepairEvent["collisionFeedback"];
   let eventIndex=0;
   let hasTerminal=false;
   const persist=async(state:RepairEventState,options:{
@@ -82,7 +94,10 @@ export async function POST(request:NextRequest,{params}:Context) {
     terminal?:Parameters<typeof createRepairEvent>[0]["terminal"];
   }={})=>{
     if(!binding)throw new Error("No frozen repair binding");
-    const event=createRepairEvent({...binding,eventIndex:eventIndex++,state,...options});
+    const event=createRepairEvent({
+      ...binding,eventIndex:eventIndex++,state,...options,
+      collisionFeedback: state === "STARTED" ? collisionFeedback : undefined,
+    });
     await appendRepairEvent(event);
     if(["FINISHED","ERROR","ABORTED"].includes(state))hasTerminal=true;
     return event;
@@ -97,6 +112,30 @@ export async function POST(request:NextRequest,{params}:Context) {
       throw new AssemblyExportRejection(409,"Confirm the current user requirement contract before requesting geometry repair.");
     if(!lease.job.scadSource)throw new AssemblyExportRejection(409,"Delivered source is missing");
     const requirementFingerprint=fingerprintRequirementState(lease.requirements);
+    if (body.data.collisionFeedback) {
+      const selection = body.data.collisionFeedback;
+      const snapshot = await readEvidenceSnapshot(id, selection.snapshotId);
+      if (!snapshot || snapshot.snapshotSha256 !== selection.snapshotSha256 ||
+          !evidenceSnapshotStanding(snapshot, {
+            sourceSha256, specificationSha256: specSha256, requirementFingerprint,
+            checkerVersion: [
+              assemblyEvidenceCheckerVersion("sampled"),
+              assemblyEvidenceCheckerVersion("continuous-translation"),
+            ],
+            isDelivered: true,
+          }).bindingCurrent) {
+        throw new AssemblyExportRejection(409, "Collision evidence changed; select a current saved snapshot.");
+      }
+      const witness = selectCollisionWitness(snapshot, selection.operationId, selection.poseIndex);
+      if (!witness) throw new AssemblyRepairUnsupported("Select a measured blocked pose from the saved snapshot.");
+      const reviewer = await getJobAccessScope(request);
+      if (!reviewer) throw new AssemblyExportRejection(401, "Browser session required");
+      // Use a job-local pseudonym so the ledger does not expose a session identifier.
+      const attribution = reviewer.kind === "admin" ? "admin" : "browser:" +
+        createHash("sha256").update(JSON.stringify([id, reviewer.browserSessionId])).digest("hex");
+      collisionFeedback = { snapshotId: selection.snapshotId, witness, note: selection.note, reviewer: attribution };
+      await lease.verifyUnchanged();
+    }
     binding={
       jobId:id,runId:randomUUID(),sourceSha256,specificationSha256:specSha256,
       contractSha256:lease.requirements.contractSha256,requirementFingerprint,
@@ -108,15 +147,26 @@ export async function POST(request:NextRequest,{params}:Context) {
         scadSource:lease!.job.scadSource!,
         spec:lease!.spec,contract:lease!.requirements.contract,
         modelId:lease!.job.modelId,maxAttempts,signal,
+        collisionFeedback,
         onAttempt:async attempt=>{await persist("ATTEMPT",{attempt});},
       }),
     );
     await lease.verifyUnchanged();
-    const hasCandidate=result.finalScadSha256!==sourceSha256 &&
+    const selectedOperationId = collisionFeedback?.witness.operationId;
+    const selectedOperationStatus = selectedOperationId
+      ? result.final.manifest.declaredDisassembly?.results.find(
+          operation => operation.operationId === selectedOperationId,
+        )?.status ?? "NOT_RUN"
+      : undefined;
+    const hasCandidate=(!collisionFeedback || selectedOperationStatus === "PASS") &&
+      result.finalScadSha256!==sourceSha256 &&
       result.findings.length===0 && ["no-findings","incomplete-evidence"].includes(result.stoppedBecause);
     const candidate=hasCandidate?(result.finalScad ?? null):null;
+    const reason = selectedOperationStatus && selectedOperationStatus !== "PASS"
+      ? `${result.reason} Selected removal operation: ${selectedOperationStatus}.`
+      : result.reason;
     const terminal=await persist("FINISHED",{terminal:{
-      stoppedBecause:result.stoppedBecause,reason:result.reason,
+      stoppedBecause:result.stoppedBecause,reason,
       finalScadSha256:result.finalScadSha256!,
       evidenceComplete:result.evidenceComplete!,
       reviewCandidateScad:candidate,
@@ -129,8 +179,9 @@ export async function POST(request:NextRequest,{params}:Context) {
       requirementFingerprint,
       attempts:result.attempts,
       findings:result.findings,
+      selectedOperationStatus,
       stoppedBecause:result.stoppedBecause,
-      reason:result.reason,evidenceComplete:result.evidenceComplete!,
+      reason,evidenceComplete:result.evidenceComplete!,
       verifiedCandidate:hasCandidate?{
         scadSource:candidate,scadSha256:result.finalScadSha256,
         allRepairFindingsClosed:true,

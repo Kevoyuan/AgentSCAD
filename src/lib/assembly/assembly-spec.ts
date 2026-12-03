@@ -48,6 +48,31 @@ const part = z.object({
   material: text.nullable(),
 }).strict();
 const instance = z.object({ id, partId: id, subassemblyId: id.nullable(), transform }).strict();
+const toolApproach = z.object({
+  id,
+  instanceId: id,
+  /** World direction from outside the target toward its centre. */
+  direction: axis,
+}).strict();
+const toolAccess = z.object({
+  toolRadiusMm: finite.positive().max(100),
+  toolLengthMm: finite.positive().max(1000),
+  segments: z.number().int().min(8).max(64).optional(),
+  /** Distance from the target-face extreme to the tool tip at the first sample. */
+  fromMm: finite.nonnegative(),
+  /** Declared final tip offset from the target-face extreme. */
+  contactMm: finite.nonnegative(),
+  contactToleranceMm: finite.nonnegative().max(5).optional(),
+  samples: z.number().int().min(4).max(64).optional(),
+  approaches: z.array(toolApproach).min(1).max(8),
+}).strict().superRefine((value, ctx) => {
+  if (!(value.fromMm > value.contactMm)) {
+    ctx.addIssue({ code: "custom", path: ["fromMm"], message: "Tool start distance must exceed the final contact distance" });
+  }
+  if (new Set(value.approaches.map(item => item.id)).size !== value.approaches.length) {
+    ctx.addIssue({ code: "custom", path: ["approaches"], message: "Tool approach IDs must be unique" });
+  }
+});
 /** Rendering subset only. Passing it never validates connections or operations. */
 export const AssemblyDiagnosticLayoutSchema = z.object({
   schemaVersion:z.literal(1),units:z.literal("mm"),coordinateSystem:z.literal("right-handed"),
@@ -76,6 +101,26 @@ const connection = z.object({
    * their exact hash; without it a fit measurement must be told the role.
    */
   boreInstanceId: id.optional(),
+  /**
+   * Explicit lateral tolerance for independently binding the bore axis to one
+   * circular void contour. Omission keeps intended-feature identity NOT_RUN.
+   */
+  boreIdentityToleranceMm: finite.positive().max(5).optional(),
+  /**
+   * Maximum spacing for axial centre samples between measured stations.
+   * Omission keeps continuity between stations NOT_RUN.
+   */
+  boreContinuityMaxGapMm: finite.positive().max(5).optional(),
+  /**
+   * Optional angular samples on two interior-radius rings at each axial probe.
+   * Zero or omission keeps centre-line-only sampling.
+   */
+  boreContinuityRadialSamples: z.number().int().min(0).max(64).optional(),
+  /**
+   * Fraction of the measured inscribed radius to certify as a continuously
+   * empty cylindrical channel between measured stations.
+   */
+  boreContinuousClearanceRadiusFactor: finite.min(0.1).max(0.98).optional(),
   /** Signed millimetre offsets along frameA's axis, not world Z or frameB.
    * Proposed measurement scope, never proof of the whole mating surface. */
   fitStationsMm: z.array(finite).min(2).max(16)
@@ -91,6 +136,8 @@ const motion = z.object({
     parameter: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/)
       .refine(value => !["agentscad_part", "agentscad_pose"].includes(value), "Reserved source control"),
     poseSelectors: z.record(id, id).refine(value => Object.keys(value).length <= 8, "Too many pose selectors"),
+    /** Component → carrier instance during the sampled working motion. */
+    workingPoseAttachments: z.record(id, id).refine(value => Object.keys(value).length <= 4, "Too many working-pose attachments").optional(),
   }).strict().optional(),
 }).strict();
 const manufacturing = z.object({
@@ -148,6 +195,8 @@ export const AssemblySpecSchema = z.object({
   operations: z.array(operation).max(1000),
   /** Optional declared geometric experiments, never load or physical qualification. */
   translationProbes: z.array(translationProbe).max(64).optional(),
+  /** Optional sampled cylindrical-tool reachability declaration. */
+  toolAccess: toolAccess.optional(),
   manufacturing: manufacturing.nullable(),
   assumptions: z.array(text).max(100),
   unknowns: z.array(text).max(100),
@@ -195,10 +244,30 @@ export const AssemblySpecSchema = z.object({
     if (c.boreInstanceId !== undefined && c.boreInstanceId !== c.a && c.boreInstanceId !== c.b) {
       issue(["connections", i, "boreInstanceId"], "Bore instance must be one of the connection's instances");
     }
+    if (c.boreIdentityToleranceMm !== undefined && c.boreInstanceId === undefined) {
+      issue(["connections", i, "boreIdentityToleranceMm"], "A bore identity tolerance requires boreInstanceId");
+    }
+    if (c.boreContinuityMaxGapMm !== undefined && c.boreInstanceId === undefined) {
+      issue(["connections", i, "boreContinuityMaxGapMm"], "A bore continuity gap requires boreInstanceId");
+    }
+    if (c.boreContinuityRadialSamples !== undefined &&
+        (c.boreInstanceId === undefined || c.boreContinuityMaxGapMm === undefined)) {
+      issue(["connections", i, "boreContinuityRadialSamples"], "Bore radial continuity samples require boreInstanceId and boreContinuityMaxGapMm");
+    }
+    if (c.boreContinuousClearanceRadiusFactor !== undefined && c.boreInstanceId === undefined) {
+      issue(["connections", i, "boreContinuousClearanceRadiusFactor"], "A continuous bore clearance certificate requires boreInstanceId");
+    }
   });
   spec.motions.forEach((m, i) => {
     if (!connections.has(m.inputConnectionId)) issue(["motions", i, "inputConnectionId"], "Unknown input connection ID");
     if (m.sourceInput) {
+      const attachments = m.sourceInput.workingPoseAttachments ?? {};
+      for (const [child, carrier] of Object.entries(attachments)) {
+        if (!instances.has(child) || !instances.has(carrier) || child === spec.groundedInstanceId ||
+            child === carrier || Object.hasOwn(attachments, carrier))
+          issue(["motions", i, "sourceInput", "workingPoseAttachments", child],
+            "An attachment needs distinct declared instances and a non-attached carrier");
+      }
       const selectors = m.sourceInput.poseSelectors;
       const expectedInstances = [...instances].sort();
       const actualInstances = Object.keys(selectors).sort();
@@ -221,6 +290,9 @@ export const AssemblySpecSchema = z.object({
   spec.translationProbes?.forEach((probe, i) => {
     if (!instances.has(probe.instanceId)) issue(["translationProbes", i, "instanceId"], "Unknown instance ID");
     if (probe.instanceId === spec.groundedInstanceId) issue(["translationProbes", i, "instanceId"], "Cannot probe the grounded instance as moving");
+  });
+  spec.toolAccess?.approaches.forEach((approach, i) => {
+    if (!instances.has(approach.instanceId)) issue(["toolAccess", "approaches", i, "instanceId"], "Unknown instance ID");
   });
 });
 

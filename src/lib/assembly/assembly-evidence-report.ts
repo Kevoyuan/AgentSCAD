@@ -24,6 +24,7 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
     const path = operation.path as any;
     const blockedAt = path && "blockedAt" in path ? path.blockedAt : null;
     const undecidedAt = path && "undecidedAt" in path ? path.undecidedAt : null;
+    const continuous = path?.continuousTranslation ?? null;
     return {
       operationId: operation.operationId,
       instanceId: operation.instanceId,
@@ -37,6 +38,18 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
         rotationStepDeg: path.rotationStepDeg,
         coverage: path.coverage,
         testedTrianglePairs: path.testedTrianglePairs,
+        continuousTranslation: continuous ? {
+          method: continuous.method,
+          status: continuous.status,
+          testedIntervals: continuous.testedIntervals,
+          certifiedSegments: continuous.certifiedSegments,
+          minimumClearanceMm: continuous.minimumClearanceMm,
+          maxDepth: continuous.maxDepth,
+          maxIntervals: continuous.maxIntervals,
+          unresolvedIntervals: continuous.unresolvedIntervals.slice(0, 8),
+          omittedUnresolvedIntervals: Math.max(0, continuous.unresolvedIntervals.length - 8),
+          reason: continuous.reason,
+        } : null,
         blockedAt: blockedAt ?? null,
         undecidedAt: undecidedAt ?? null,
       } : null,
@@ -47,6 +60,7 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
     archiveSha256: bundle.sha256,
     sourceSha256: manifest.sourceSha256,
     specificationSha256: manifest.specificationSha256,
+    evidenceMode: manifest.evidenceMode,
     contract: {
       evidenceCurrent: manifest.contract.evidenceCurrent,
       reason: manifest.contract.reason,
@@ -85,7 +99,9 @@ export function summarizeAssemblyEvidence(bundle: Bundle) {
     limitations: [
       "Result applies to these source/specification/archive hashes only; no persistent job verdict was written.",
       "Contract-uncertain measured PASS is not an approved PASS. Only manifest.evidence carries the gated standing.",
-      "Declared removal checks sampled geometry; no continuous clearance, thread engagement, tool access or physical function.",
+      manifest.evidenceMode === "continuous-translation"
+        ? "Continuous-translation mode proves only disjoint swept-AABB intervals for unchanged orientations. Rotation, envelope overlap, through-hole conservatism and budget exhaustion remain NOT_RUN; thread engagement, tool access and physical function are not checked."
+        : "Declared removal checks sampled geometry only; continuous clearance, thread engagement, tool access and physical function are not checked.",
       "A collision witness is only a midpoint of intersecting triangle centroids, not the exact contact point, collision penetration depth, or a continuous sweep.",
       "Missing fit/motion measurements are NOT_RUN and must not be promoted to PASS.",
       "Section topology now independently observes solid vs void at discrete stations; a matching observed role is not independent identification of the intended CAD feature or calibrated fit uncertainty. Auto-bound fit stays NOT_RUN.",

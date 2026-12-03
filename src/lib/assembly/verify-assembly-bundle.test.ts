@@ -71,11 +71,35 @@ describe("independent assembly export verification", () => {
     expect(result.status).toBe("PASS");
     expect(result.archiveSha256).toBe(original.sha256);
     expect(result.specificationSha256).toBe(original.manifest.specificationSha256);
+    expect(result.bundleSchemaVersion).toBe(2);
+    expect(result.sourceVerified).toBe(true);
     expect(result.partCount).toBe(2);
     expect(result.instanceCount).toBe(3);
     expect(result.parts.find(part => part.id === "lid")?.quantity).toBe(2);
     expect(result.contractCurrent).toBeNull();
     expect(result.limitations.join(" ")).toContain("not establish fit");
+    expect(result.limitations.join(" ")).not.toContain("Source SCAD is absent");
+  });
+
+  test("independently verifies archived source and preserves legacy v1 readability", async () => {
+    const original = await bundle();
+    expectFailure(edit(original.zip, files => {
+      files["model.scad"] = strToU8("cube(2);");
+    }), "HASH_MISMATCH");
+    expectFailure(edit(original.zip, files => {
+      delete files["model.scad"];
+    }), "MISSING_ENTRY");
+
+    const legacy = edit(original.zip, files => {
+      delete files["model.scad"];
+      mutateManifest(files, manifest => {
+        manifest.bundleSchemaVersion = 1;
+      });
+    });
+    const result = verifyAssemblyBundle(legacy);
+    expect(result.bundleSchemaVersion).toBe(1);
+    expect(result.sourceVerified).toBe(false);
+    expect(result.limitations.join(" ")).toContain("Legacy schema v1 has no model.scad");
   });
 
   test("supports purchased parts without inventing a purchased STL", async () => {

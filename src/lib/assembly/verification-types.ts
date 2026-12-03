@@ -4,7 +4,7 @@ export const ASSEMBLY_VERIFICATION_FIELD="__assembly_verification_record";
 export const ASSEMBLY_VERIFICATION_POINTER_FIELD="__assembly_verification_current";
 export const ASSEMBLY_EVIDENCE_LAYERS=["requirements","identity","geometry","reconstruction","jointFrames","assembly","assemblyPath","disassembly","rigidMotion","sourceMotion","motion","physical"] as const;
 export const ASSEMBLY_VERIFIER_SOURCES=[
-  "src/lib/assembly/verification-types.ts","src/lib/assembly/prepare-assembly.ts","src/lib/assembly/prepare-contract-assembly.ts","src/lib/assembly/automatic-hinge-kinematics.ts",
+  "src/lib/assembly/verification-types.ts","src/lib/assembly/evidence-mode.ts","src/lib/assembly/prepare-assembly.ts","src/lib/assembly/prepare-contract-assembly.ts","src/lib/assembly/automatic-hinge-kinematics.ts",
   "src/lib/assembly/assembly-bundle.ts","src/lib/assembly/assembly-spec.ts","src/lib/assembly/fit-measurement.ts",
   "src/lib/assembly/embedded-spec.ts",
   "src/lib/assembly/source-diagnostics.ts",
