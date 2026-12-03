@@ -1,12 +1,14 @@
 /**
  * Threaded-fastener bench: square-profile helical geometry and measured lead.
- * Geometry and engagement/advance are scored independently; the tool's optional
- * exit/coaxiality layers are outside this task.
+ * The tasks score sampled geometry, engagement/advance, a bench-side coaxiality
+ * estimate, and withdrawal when the task declares an exit contract.
  */
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { renderAssemblyParts } from "../../src/lib/tools/assembly-part-renderer";
+import type { RenderedAssemblyPart } from "../../src/lib/tools/assembly-part-renderer";
+import { usesOpenScadWasm } from "../../src/lib/tools/openscad-backend";
+import openScadPolicy from "../../config/openscad-wasm-runtime.json";
 import { meshBounds, readBinaryStl, type TriangleMesh } from "../../src/lib/geometry/stl-mesh";
 import { crossSectionCenter } from "../geometry";
 import { sampleThreadedFastener } from "../../src/lib/tools/thread-measurement";
@@ -31,8 +33,10 @@ export interface ThreadMeasurements {
   internal: { status: string | null; pitchMm: number | null; hand: string | null; majorDiameterMm: number | null; minorDiameterMm: number | null };
   engagement: string | null; motion: string | null;
   leadPerTurnMm: number | null; advanceResidualMm: number | null; turnsCovered: number | null;
-  coaxiality: { status: string; reason: string; boltOffsetMm: number | null; nutOffsetMm: number | null; toleranceMm: number } | null;
+  coaxiality: { status: string; reason: string; boltOffsetMm: number | null; nutOffsetMm: number | null; toleranceMm: number;
+    bands?: { bolt: ThreadOffsetBand[]; nut: ThreadOffsetBand[] } } | null;
 }
+type ThreadOffsetBand = { startMm: number; endMm: number; offsetMm: number | null };
 export interface ThreadReport {
   schemaVersion: "thread-bench.case.v1"; taskId: string; submission: string; expected: ExpectedOutcome;
   sourcePath: string; sourceSha256: string; status: EvidenceStatus; gatePassed: boolean; results: Result[];
@@ -92,45 +96,88 @@ export async function loadThreadSubmissions(taskId: string, root = threadSubmiss
   return Promise.all(names.map(async (name) => { const sourcePath = path.join(directory, name); return { taskId, id: name.replace(/\.scad$/, ""), sourcePath, source: await readFile(sourcePath, "utf8") }; }));
 }
 let cachedOpenscadVersion: string | null = null;
-function openscadVersion(): string { if (cachedOpenscadVersion !== null) return cachedOpenscadVersion; const r = Bun.spawnSync(["openscad", "--version"], { stdout: "pipe", stderr: "pipe" }); cachedOpenscadVersion = r.success ? r.stdout.toString().trim() : "unavailable"; return cachedOpenscadVersion; }
+function openscadVersion(): string {
+  if (usesOpenScadWasm()) return `${openScadPolicy.version}-wasm`;
+  if (cachedOpenscadVersion !== null) return cachedOpenscadVersion;
+  try {
+    const result = Bun.spawnSync([process.env.OPENSCAD_BIN || "openscad", "--version"], { stdout: "pipe", stderr: "pipe" });
+    const version = result.success ? result.stdout.toString().trim() || result.stderr.toString().trim() : "";
+    cachedOpenscadVersion = version || "unavailable";
+  } catch {
+    cachedOpenscadVersion = "unavailable";
+  }
+  return cachedOpenscadVersion;
+}
 function statusOf(value: unknown): string | null { return value && typeof value === "object" && typeof (value as { status?: unknown }).status === "string" ? (value as { status: string }).status : null; }
 function numeric(value: unknown): number | null { return typeof value === "number" && Number.isFinite(value) ? value : null; }
 
-/**
- * Measured thread-to-body coaxiality: within a two-pitch band of the threaded
- * section the full helix covers a whole turn, so the lateral bounding-box centre
- * of that band is the thread axis; the body axis comes from the bolt head or the
- * nut outside the thread band. This is sampled line-of-sight geometry, not a
- * calibrated metrology measurement.
- */
-function measureThreadCoaxiality(task: ThreadTask, rendered: Awaited<ReturnType<typeof renderAssemblyParts>>): ThreadMeasurements["coaxiality"] {
+function sampleThreadOffsetBands(mesh: TriangleMesh, start: number, end: number, pitch: number, radialLimit: number,
+  body: { x: number; y: number } | null): ThreadOffsetBand[] {
+  const width = 2 * pitch;
+  if (!body || end - start < width) return [];
+  const farStart = end - width;
+  // The bands may overlap, but their centres must be separated by a full pitch.
+  const starts = farStart - start >= pitch ? [start, farStart] : [start];
+  return starts.map(startMm => {
+    const endMm = startMm + width;
+    const centre = crossSectionCenter(mesh, (x, y, z) => z >= startMm && z <= endMm && Math.hypot(x, y) <= radialLimit);
+    const offsetMm = centre ? Math.hypot(centre.x - body.x, centre.y - body.y) : NaN;
+    return { startMm, endMm, offsetMm: Number.isFinite(offsetMm) ? offsetMm : null };
+  });
+}
+
+/** Multi-band lateral-offset estimates against the selected body reference. */
+export function measureThreadCoaxiality(task: ThreadTask, rendered: RenderedAssemblyPart[], helicesMeasured: boolean): ThreadMeasurements["coaxiality"] {
   if (!task.coaxiality) return null;
-  const boltRendered = rendered.find((part) => part.partId === task.selectors.bolt);
-  const nutRendered = rendered.find((part) => part.partId === task.selectors.nut);
+  const boltRendered = rendered.find((part) => part.partId === "bolt");
+  const nutRendered = rendered.find((part) => part.partId === "nut");
   if (!boltRendered || !nutRendered) return { status: "NOT_RUN", reason: "A thread part selector rendered no mesh.", boltOffsetMm: null, nutOffsetMm: null, toleranceMm: task.coaxiality.toleranceMm };
+  if (!helicesMeasured) return { status: "NOT_RUN", reason: "Both thread helices must be observed before estimating their offsets.", boltOffsetMm: null, nutOffsetMm: null, toleranceMm: task.coaxiality.toleranceMm };
   const bolt = readBinaryStl(boltRendered.stl);
   const nut = readBinaryStl(nutRendered.stl);
-  const pitch = task.geometry.external.pitchMm;
-  const bandMm = Math.min(2 * pitch, task.geometry.external.threadRangeMm.max - task.geometry.external.threadRangeMm.min);
-  const boltStart = task.geometry.external.threadRangeMm.min + 0.5;
-  const boltCenter = crossSectionCenter(bolt, (x, y, z) => z >= boltStart && z <= boltStart + bandMm && Math.hypot(x, y) <= task.geometry.external.majorDiameterMm.max / 2 + 0.6);
-  const boltBody = crossSectionCenter(bolt, (_x, _y, z) => z <= task.geometry.external.threadRangeMm.min - 0.5);
+  const { external, internal } = task.geometry;
+  const boltBody = crossSectionCenter(bolt, (_x, _y, z) => z <= external.threadRangeMm.min - 0.5);
   const nutBounds = meshBounds(nut);
-  const nutBandStart = nutBounds.min[2] + 0.3;
-  const nutBandEnd = Math.min(nutBounds.max[2] - 0.3, nutBandStart + bandMm);
-  const nutCenter = crossSectionCenter(nut, (x, y, z) => z >= nutBandStart && z <= nutBandEnd && Math.hypot(x, y) <= task.geometry.internal.majorDiameterMm.max / 2 + 0.6);
-  const nutBody = crossSectionCenter(nut, (x, y, z) => z >= nutBounds.min[2] && z <= nutBounds.max[2] && Math.hypot(x, y) > task.geometry.internal.majorDiameterMm.max / 2 + 2);
-  if (!boltCenter || !boltBody || !nutCenter || !nutBody) return { status: "NOT_RUN", reason: "The thread or body reference section could not be sampled for coaxiality.", boltOffsetMm: null, nutOffsetMm: null, toleranceMm: task.coaxiality.toleranceMm };
-  const boltOffsetMm = Math.hypot(boltCenter.x - boltBody.x, boltCenter.y - boltBody.y);
-  const nutOffsetMm = Math.hypot(nutCenter.x - nutBody.x, nutCenter.y - nutBody.y);
-  const passed = boltOffsetMm <= task.coaxiality.toleranceMm && nutOffsetMm <= task.coaxiality.toleranceMm;
-  return { status: "PASS", reason: passed ? `Thread axis within ${task.coaxiality.toleranceMm} mm of the body axis on both parts.` : `Thread axis is offset from the body axis (bolt ${boltOffsetMm.toFixed(3)} mm, nut ${nutOffsetMm.toFixed(3)} mm; limit ${task.coaxiality.toleranceMm} mm).`, boltOffsetMm, nutOffsetMm, toleranceMm: task.coaxiality.toleranceMm };
+  const nutBody = crossSectionCenter(nut, (x, y) => Math.hypot(x, y) > internal.majorDiameterMm.max / 2 + 2);
+  const bands = {
+    bolt: sampleThreadOffsetBands(bolt, external.threadRangeMm.min + 0.5, external.threadRangeMm.max - 0.5,
+      external.pitchMm, external.majorDiameterMm.max / 2 + 0.6, boltBody),
+    nut: sampleThreadOffsetBands(nut, nutBounds.min[2] + 0.3, nutBounds.max[2] - 0.3,
+      internal.pitchMm, internal.majorDiameterMm.max / 2 + 0.6, nutBody),
+  };
+  const offsets = (entries: ThreadOffsetBand[]) => entries.flatMap(band => band.offsetMm === null ? [] : [band.offsetMm]);
+  const boltOffsets = offsets(bands.bolt);
+  const nutOffsets = offsets(bands.nut);
+  const boltOffsetMm = boltOffsets.length ? Math.max(...boltOffsets) : null;
+  const nutOffsetMm = nutOffsets.length ? Math.max(...nutOffsets) : null;
+  const toleranceMm = task.coaxiality.toleranceMm;
+  const status = [...boltOffsets, ...nutOffsets].some(offset => offset > toleranceMm) ? "FAIL"
+    : boltOffsets.length === 2 && nutOffsets.length === 2 ? "PASS" : "NOT_RUN";
+  const reason = status === "FAIL" ? `A sampled thread band exceeds the ${toleranceMm} mm lateral-offset limit.`
+    : status === "PASS" ? `Both sampled bands on each part are within ${toleranceMm} mm of the body reference.`
+    : "Two separated two-pitch bands could not be measured on each part.";
+  return { status, reason, boltOffsetMm, nutOffsetMm, toleranceMm, bands };
+}
+
+export function observeThreadCoaxiality(coaxiality: ThreadMeasurements["coaxiality"], artifactSha256: string, toolVersion: string): Observation {
+  const id = "thread-coaxiality";
+  if (!coaxiality) return { id, status: "NOT_RUN", reason: "No coaxiality contract declared." };
+  const evidence = {
+    id, artifactSha256, toolVersion,
+    method: "Lateral bounding-box centres of separated two-pitch bands against the bolt-head or nut-body reference at pose 0.",
+    reason: coaxiality.reason,
+  };
+  if (coaxiality.status !== "PASS" && coaxiality.status !== "FAIL") {
+    return { ...evidence, status: coaxiality.status === "ERROR" ? "ERROR" : "NOT_RUN", coverage: "Bolt and nut thread bodies." };
+  }
+  return { ...evidence, status: "MEASURED", value: coaxiality.status === "PASS",
+    coverage: `Maximum sampled offset: bolt ${coaxiality.boltOffsetMm?.toFixed(3) ?? "?"} mm, nut ${coaxiality.nutOffsetMm?.toFixed(3) ?? "?"} mm; limit ${coaxiality.toleranceMm} mm.` };
 }
 
 export async function scoreThreadSubmission(task: ThreadTask, submission: Submission): Promise<ThreadReport> {
   const sourceSha256 = sha256(submission.source);
-  const provenance = { createdAt: new Date().toISOString(), backend: process.env.AGENTSCAD_OPENSCAD_BACKEND === "wasm" ? "wasm" : "native", openscad: openscadVersion(), runtime: `bun ${process.env.BUN_VERSION ?? "unknown"}`, platform: process.platform };
-  const unknowns = ["A PASS covers nine commanded turns and the listed square-profile geometry contract; it is not ISO metric metrology, torque, preload, strength, wear, self-locking or physical manufacture.", "The tool's overall status may remain NOT_RUN for exit layers outside this task; geometry, engagement/advance and the bench-side coaxiality measurement are scored here.", "Coaxiality is sampled from a two-pitch band's lateral bounding-box centre against the body axis; it is not calibrated metrology, a machining tolerance, thread-flank inspection or a functional fit."];
+  const provenance = { createdAt: new Date().toISOString(), backend: usesOpenScadWasm() ? "wasm" : "native", openscad: openscadVersion(), runtime: `bun ${Bun.version}`, platform: process.platform };
+  const unknowns = ["A PASS covers the commanded turns and the listed square-profile geometry contract; it is not ISO metric metrology, torque, preload, strength, wear, self-locking or physical manufacture.", "The tool's overall status may remain NOT_RUN for exit layers outside this task; geometry, engagement/advance and the bench-side coaxiality measurement are scored here.", "The separated bands estimate lateral offsets relative to the body reference. They do not establish a calibrated axis, continuous alignment, a machining tolerance, thread-flank geometry or physical fit."];
   const empty: ThreadMeasurements = { parts: 0, exit: null, external: { status: null, pitchMm: null, hand: null, majorDiameterMm: null, minorDiameterMm: null }, internal: { status: null, pitchMm: null, hand: null, majorDiameterMm: null, minorDiameterMm: null }, engagement: null, motion: null, leadPerTurnMm: null, advanceResidualMm: null, turnsCovered: null, coaxiality: null };
   const baseReport = (status: EvidenceStatus, results: Result[], measurements: ThreadMeasurements): ThreadReport => {
     const scored = scoreEvidence(results.map((r) => ({ id: r.id, status: r.status })));
@@ -141,12 +188,20 @@ export async function scoreThreadSubmission(task: ThreadTask, submission: Submis
     return baseReport(aggregateStatus(results), results, empty);
   };
   let sample: Awaited<ReturnType<typeof sampleThreadedFastener>>;
-  try { sample = await sampleThreadedFastener({ scadSource: submission.source, selectors: task.selectors, geometry: task.geometry, motion: task.motion, turns: task.turns, ...(task.poseParameters ? { poseParameters: task.poseParameters } : {}), ...(task.exit ? { exit: task.exit } : {}) }); }
+  const parts: RenderedAssemblyPart[] = [];
+  try {
+    sample = await sampleThreadedFastener({
+      scadSource: submission.source, selectors: task.selectors, geometry: task.geometry, motion: task.motion, turns: task.turns,
+      parameters: { agentscad_pose: false },
+      poseParameters: task.poseParameters,
+      exit: task.exit,
+      async onArtifacts(label, rendered) {
+        if (label === "static") parts.push(...rendered);
+      },
+    });
+  }
   catch (error) { return blocked(`Thread sample failed: ${error instanceof Error ? error.message : String(error)}`); }
-  let parts: Awaited<ReturnType<typeof renderAssemblyParts>>;
-  try { parts = await renderAssemblyParts({ scadSource: submission.source, parts: [{ partId: "bolt", selector: task.selectors.bolt }, { partId: "nut", selector: task.selectors.nut }], parameters: { ...(task.poseParameters ?? {}), agentscad_pose: false } }); }
-  catch (error) { return blocked(`Bolt/nut meshes did not render: ${error instanceof Error ? error.message : String(error)}`); }
-  const coaxiality = measureThreadCoaxiality(task, parts);
+  const coaxiality = measureThreadCoaxiality(task, parts, sample.external.pitchMm !== null && sample.internal.pitchMm !== null);
   const measurements: ThreadMeasurements = {
     parts: parts.length, exit: statusOf(sample.exit), coaxiality,
     external: { status: statusOf(sample.external), pitchMm: numeric(sample.external.pitchMm), hand: sample.external.hand ?? null, majorDiameterMm: numeric(sample.external.majorDiameterMm), minorDiameterMm: numeric(sample.external.minorDiameterMm) },
@@ -155,7 +210,7 @@ export async function scoreThreadSubmission(task: ThreadTask, submission: Submis
     leadPerTurnMm: numeric(sample.motion.leadPerTurnMm), advanceResidualMm: numeric(sample.motion.advanceResidualMm), turnsCovered: numeric(sample.motion.turnsCovered),
   };
   const artifactSha256 = sha256(parts.map((part) => part.sha256).join(":"));
-  const toolVersion = `thread-bench/1 openscad:${openscadVersion()}`;
+  const toolVersion = `thread-bench/3 openscad:${openscadVersion()}`;
   const distinct = new Set(parts.map((part) => part.sha256)).size;
   const distinctObservation: Observation = { id: "distinct-exported-parts", status: "MEASURED", value: distinct, artifactSha256, method: "Part hashes from the bolt and nut selectors.", toolVersion, coverage: `${parts.length} part(s).`, ...(distinct === 2 ? {} : { reason: `Only ${distinct} distinct parts.` }) };
   const frameValues = [statusOf(sample.external), statusOf(sample.internal)];
@@ -169,16 +224,7 @@ export async function scoreThreadSubmission(task: ThreadTask, submission: Submis
   const exitStatus = statusOf(sample.exit);
   const exitMeasured = exitStatus === "PASS" || exitStatus === "FAIL";
   const exitObservation: Observation = { id: "disassembly-path", status: !exitMeasured ? "NOT_RUN" : "MEASURED", ...(exitMeasured ? { value: exitStatus === "PASS" } : {}), artifactSha256, method: "Frozen full-withdrawal exit sample over the declared turns.", toolVersion, coverage: "One frozen exit contract.", ...(exitStatus === "PASS" ? {} : { reason: sample.exit?.reason ?? `exit ${exitStatus ?? "missing"}.` }) };
-  const coaxialityObservation: Observation = coaxiality === null
-    ? { id: "thread-coaxiality", status: "NOT_RUN", reason: "No coaxiality contract declared." }
-    : coaxiality.status === "PASS"
-      ? { id: "thread-coaxiality", status: "MEASURED", value: coaxiality.boltOffsetMm !== null && coaxiality.nutOffsetMm !== null && coaxiality.boltOffsetMm <= coaxiality.toleranceMm && coaxiality.nutOffsetMm <= coaxiality.toleranceMm, artifactSha256, toolVersion,
-          method: "Lateral bounding-box centre of a two-pitch thread band against the bolt-head or nut-body axis at pose 0.",
-          coverage: `bolt ${coaxiality.boltOffsetMm?.toFixed(3) ?? "?"} mm, nut ${coaxiality.nutOffsetMm?.toFixed(3) ?? "?"} mm; limit ${coaxiality.toleranceMm} mm.`,
-          ...(coaxiality.reason.includes("offset") ? { reason: coaxiality.reason } : {}) }
-      : { id: "thread-coaxiality", status: coaxiality.status === "ERROR" ? "ERROR" : "NOT_RUN", reason: coaxiality.reason, artifactSha256, toolVersion,
-          method: "Lateral bounding-box centre of a two-pitch thread band against the bolt-head or nut-body axis at pose 0.",
-          coverage: "Bolt and nut thread bodies." };
+  const coaxialityObservation = observeThreadCoaxiality(coaxiality, artifactSha256, toolVersion);
   const observations: Record<string, Observation> = { "distinct-exported-parts": distinctObservation, "measured-joint-frames": frameObservation, "rigid-motion": motionObservation, "disassembly-path": exitObservation, "thread-coaxiality": coaxialityObservation };
   const results: Result[] = task.requirements.map((requirement) => {
     const evaluated = evaluateRequirement({ id: requirement.id, layer: requirement.layer, required: requirement.required, applicable: requirement.applicable, expected: requirement.expected }, observations[requirement.id]);

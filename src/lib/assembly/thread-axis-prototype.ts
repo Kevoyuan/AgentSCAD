@@ -4,6 +4,17 @@ import { buildBvh,classifyClosedSolidPoint,placeBvh } from "../geometry/mesh-col
 import { selectEnclosingContour } from "../geometry/section-contours";
 import { fitCircleXZ as fitCircle2D } from "./slider-crank-motion";
 
+function fitSectionCenterline(stations: Array<{z: number; center: [number, number]}>) {
+  const meanZ=stations.reduce((s,p)=>s+p.z,0)/stations.length;
+  const meanX=stations.reduce((s,p)=>s+p.center[0],0)/stations.length,meanY=stations.reduce((s,p)=>s+p.center[1],0)/stations.length;
+  const denom=stations.reduce((s,p)=>s+(p.z-meanZ)**2,0);
+  if(denom<0.5)return null;
+  const dx=stations.reduce((s,p)=>s+(p.z-meanZ)*(p.center[0]-meanX),0)/denom;
+  const dy=stations.reduce((s,p)=>s+(p.z-meanZ)*(p.center[1]-meanY),0)/denom;
+  const residualMm=Math.max(...stations.map(p=>Math.hypot(p.center[0]-(meanX+dx*(p.z-meanZ)),p.center[1]-(meanY+dy*(p.z-meanZ)))));
+  return {point:[meanX,meanY,meanZ],slope:[dx,dy],residualMm};
+}
+
 export interface ExploratoryFeatureBinding {
   /** Caller-selected point in every selected XY section, in mesh coordinates. */
   seedMm: [number, number];
@@ -113,18 +124,54 @@ export function exploreThreadAxis(stl:Buffer,offsetsMm:number[],binding?:Explora
     stations.push({z,center:[best.x,best.y],radiusMm:best.r,radialRmsMm:best.rms,coverageDeg:best.coverage,points:best.support.length,
       candidatePoints:points.length,candidatePointsSha256:createHash("sha256").update(JSON.stringify(points)).digest("hex")});
   }
-  const meanZ=stations.reduce((s,p)=>s+p.z,0)/stations.length;
-  const meanX=stations.reduce((s,p)=>s+p.center[0],0)/stations.length,meanY=stations.reduce((s,p)=>s+p.center[1],0)/stations.length;
-  const denom=stations.reduce((s,p)=>s+(p.z-meanZ)**2,0);
-  if(denom<0.5)return {status:"NOT_RUN" as const,reason:"Stations are too close to estimate an axis",stations};
-  const dx=stations.reduce((s,p)=>s+(p.z-meanZ)*(p.center[0]-meanX),0)/denom;
-  const dy=stations.reduce((s,p)=>s+(p.z-meanZ)*(p.center[1]-meanY),0)/denom;
-  const residualMm=Math.max(...stations.map(p=>Math.hypot(p.center[0]-(meanX+dx*(p.z-meanZ)),p.center[1]-(meanY+dy*(p.z-meanZ)))));
+  const axis = fitSectionCenterline(stations);
+  if (!axis) return {status:"NOT_RUN" as const, reason:"Stations are too close to estimate an axis", stations};
   return {status:"NOT_RUN" as const,reason:"Exploratory fit only: no independently calibrated bias/uncertainty bound, so alignment cannot pass or fail",stations,
-    axis:{point:[meanX,meanY,meanZ],slope:[dx,dy],residualMm},seed,binding:binding ? {seedMm:[...seed],role:binding.role,sampling:binding.sampling??"ray-hits",circleFit:binding.circleFit??"three-point",
+    axis,seed,binding:binding ? {seedMm:[...seed],role:binding.role,sampling:binding.sampling??"ray-hits",circleFit:binding.circleFit??"three-point",
       method:binding.sampling==="enclosing-contour-endpoints"?"enclosing-contour-from-declared-seed/v1":"nearest-surface-from-declared-seed/v1"} : null,
     artifactSha256:createHash("sha256").update(stl).digest("hex"),
     coverage:"Three or more selected Z sections; radius filter 4–5.3 mm; 0.03 mm radial band; at least 12 unique points and 120 degrees of arc. Bound role uses closed-shell union membership. Ray methods use 720 nearest-surface rays within 20 mm and assume a star-shaped section. Endpoint sampling takes both endpoints of first-hit segments; endpoint visibility is unverified. Contour sampling uses the smallest enclosing degree-two loop with a 1e-7 mm join tolerance and anchors filtering/search to its bounding-box center. Nested cavities are filled conservatively. Segment-interior self-crossing, feature identity and calibrated uncertainty remain unverified."};
+}
+
+/**
+ * Compare opposing thread phases around each requested station. If the
+ * section-center error rotates with the helix, its first-order contribution
+ * cancels while the midpoint of a linear axis stays at the requested height.
+ * Tessellation and contour selection can leave substantial residual bias.
+ */
+export function explorePhasePairedThreadBoreAxis(
+  stl: Buffer, stationOffsetsMm: readonly number[], pitchMm: number, binding: ExploratoryFeatureBinding,
+) {
+  if (!Number.isFinite(pitchMm) || pitchMm <= 0 || binding.role !== "bore")
+    throw new Error("Phase pairing needs a positive finite pitch and a bound bore");
+  if (stationOffsetsMm.length < 3 || stationOffsetsMm.length > 8 ||
+      stationOffsetsMm.some((offset, index) => !Number.isFinite(offset) || (index > 0 && offset <= stationOffsetsMm[index - 1])))
+    throw new Error("Phase pairing needs 3–8 increasing station offsets");
+  const pairs = stationOffsetsMm.map(offset => [offset - pitchMm / 4, offset + pitchMm / 4] as const);
+  const expanded = pairs.flat().sort((a, b) => a - b);
+  if (new Set(expanded).size !== expanded.length)
+    throw new Error("Phase pairing needs two distinct samples per station");
+  const measured = exploreThreadAxis(stl, expanded, binding);
+  if (!("axis" in measured) || !measured.axis) return measured;
+  const { axis: _unpairedAxis, ...raw } = measured;
+  const sections = new Map(expanded.map((offset, index) => [offset, raw.stations[index]]));
+  const pairedStations = pairs.map(([before, after]) => {
+    const a = sections.get(before)!, b = sections.get(after)!;
+    return {
+      z: (a.z + b.z) / 2,
+      center: [(a.center[0] + b.center[0]) / 2, (a.center[1] + b.center[1]) / 2] as [number, number],
+      sampleHeightsMm: [a.z, b.z],
+    };
+  });
+  const axis = fitSectionCenterline(pairedStations);
+  return {
+    ...raw,
+    method: "opposed-half-pitch-bore-sections/v1",
+    pitchMm,
+    pairedStations,
+    ...(axis ? { axis } : {}),
+    reason: axis ? "Exploratory phase-paired fit without a calibrated uncertainty bound" : "Paired stations are too close to estimate an axis",
+  };
 }
 
 /** Compares exploratory lines only where the measured station intervals overlap.

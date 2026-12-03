@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "purpose": "Check transfer of opposing-phase sampling to a non-grid pitch, different bore tilt, and changed station schedule.",
+  "geometry": {
+    "minorRadiusMm": 4.15,
+    "majorRadiusMm": 4.75,
+    "outerRadiusMm": 5.25,
+    "heightMm": 6,
+    "pitchMm": 1.37,
+    "centerMm": [
+      -0.1,
+      0.03
+    ],
+    "boreSlopePerMm": [
+      0.036,
+      -0.041
+    ],
+    "outerCenterMm": [
+      0,
+      0
+    ]
+  },
+  "angularMultipliers": [
+    2,
+    4
+  ],
+  "layersPerMm": [
+    16,
+    32
+  ],
+  "phaseDeg": [
+    19,
+    73
+  ],
+  "stationsMm": [
+    [
+      0.65,
+      2.02,
+      3.39,
+      4.76
+    ],
+    [
+      0.68,
+      1.83,
+      3.12,
+      4.99
+    ]
+  ],
+  "circleFit": "least-squares-support",
+  "testUnboundControl": false,
+  "truth": "Bore axis x = -0.10 + 0.036z and y = 0.03 - 0.041z. The body axis is x = y = 0.",
+  "decision": "Record every paired and ordinary fit. Compare errors on identical meshes and center heights. All estimates remain diagnostic.",
+  "testPhasePairing": true
+}
