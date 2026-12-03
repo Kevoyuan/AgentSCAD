@@ -92,3 +92,33 @@ overall: PASS; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PA
   explicit user request may publish.
 - Record the final commit hash, test counts, gate verdict and known gaps in the
   handoff when this change lands.
+
+## Integration merge 2026-12-03 — local assembly work into `main`
+
+| Item | Value |
+|---|---|
+| Integration branch | `integration/main-merge-2026-12-03`, created from `origin/main` `6947dcc` (v0.6.1.0) |
+| Merged branch | `codex/two-hole-identity-product-entry` at `1ff6b28` (59 commits above merge base `0353a5f`) |
+| Conflicts | 19 files / 48 blocks, resolved without `-X ours` and without committed markers |
+| Typecheck | PASS |
+| Lint | PASS |
+| Unit suite | **1407 PASS / 3 SKIP / 0 FAIL** (212 files) |
+| Production build | PASS (`bun run build`) |
+| Serial native OpenSCAD suite | **NOT RUN** — explicit user exception |
+| Thirteen-family gate | **NOT RUN** — explicit user exception |
+| CI wait before merge | **SKIPPED** — explicit user exception |
+
+Conflict policy: the local lineage superset was taken where it extends released
+behaviour (checker version `assembly-evidence/v18-*`, the `PoseWitness` witness
+type, the repair mechanism-dimension guard, assembly revision comparison, gear
+and planetary evidence, sampled tool access and source-pose diagnostics). The
+assembly evidence log and the reported limitations of `verify-assembly-bundle`
+keep both sides. One `sameReplayPose` helper that both sides added was
+de-duplicated.
+
+Known gaps are unchanged: no complete V8 assembly, no independent hidden
+evaluation, no paid-model trial on this tree, no physical manufacture or
+endurance evidence and no user acceptance. The full merge gate was not run on
+this tree, so the last recorded thirteen-family gate (125 cases, 422/618
+observed layers, generated 2026-11-22) remains the newest gate record and does
+not describe this tree.
