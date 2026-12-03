@@ -84,6 +84,18 @@ export function mergeStl(...buffers: Buffer[]): Buffer {
   return out;
 }
 
+/** Translate every STL vertex without changing winding or triangle structure. */
+export function translateStl(stl: Buffer, dx: number, dy: number, dz = 0): Buffer {
+  const copy = Buffer.from(stl);
+  for (let triangle = 0; triangle < copy.readUInt32LE(80); triangle++) for (let vertex = 0; vertex < 3; vertex++) {
+    const offset = 84 + triangle * 50 + 12 + vertex * 12;
+    copy.writeFloatLE(copy.readFloatLE(offset) + dx, offset);
+    copy.writeFloatLE(copy.readFloatLE(offset + 4) + dy, offset + 4);
+    copy.writeFloatLE(copy.readFloatLE(offset + 8) + dz, offset + 8);
+  }
+  return copy;
+}
+
 /** Row-major 4x4 rotation about +Z. */
 export function rotationZ(degrees: number): number[] {
   const radians = (degrees * Math.PI) / 180;

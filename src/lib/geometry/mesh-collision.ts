@@ -249,17 +249,29 @@ function coplanarTrianglesOverlap(a: Vec3[], b: Vec3[], normal: Vec3, epsilon: n
  * the planes' intersection line.
  */
 export function trianglesIntersect(a0: Vec3, a1: Vec3, a2: Vec3, b0: Vec3, b1: Vec3, b2: Vec3, epsilon = DEFAULT_EPSILON_MM): boolean {
-  const normalB = unitNormal(b0, b1, b2);
-  const normalA = unitNormal(a0, a1, a2);
+  return intersectWithNormals(a0, a1, a2, b0, b1, b2,
+    unitNormal(a0, a1, a2), unitNormal(b0, b1, b2), epsilon);
+}
+
+function intersectWithNormals(
+  a0: Vec3, a1: Vec3, a2: Vec3, b0: Vec3, b1: Vec3, b2: Vec3,
+  normalA: Vec3 | null, normalB: Vec3 | null, epsilon: number,
+): boolean {
   if (!normalA || !normalB) return false;
 
-  const da = [dot3(normalB, a0) - dot3(normalB, b0), dot3(normalB, a1) - dot3(normalB, b0), dot3(normalB, a2) - dot3(normalB, b0)];
-  if ((da[0] > epsilon && da[1] > epsilon && da[2] > epsilon) || (da[0] < -epsilon && da[1] < -epsilon && da[2] < -epsilon)) return false;
-  const db = [dot3(normalA, b0) - dot3(normalA, a0), dot3(normalA, b1) - dot3(normalA, a0), dot3(normalA, b2) - dot3(normalA, a0)];
-  if ((db[0] > epsilon && db[1] > epsilon && db[2] > epsilon) || (db[0] < -epsilon && db[1] < -epsilon && db[2] < -epsilon)) return false;
+  const planeB = dot3(normalB, b0);
+  const d0 = dot3(normalB, a0) - planeB;
+  const d1 = dot3(normalB, a1) - planeB;
+  const d2 = dot3(normalB, a2) - planeB;
+  if ((d0 > epsilon && d1 > epsilon && d2 > epsilon) || (d0 < -epsilon && d1 < -epsilon && d2 < -epsilon)) return false;
+  const planeA = dot3(normalA, a0);
+  const e0 = dot3(normalA, b0) - planeA;
+  const e1 = dot3(normalA, b1) - planeA;
+  const e2 = dot3(normalA, b2) - planeA;
+  if ((e0 > epsilon && e1 > epsilon && e2 > epsilon) || (e0 < -epsilon && e1 < -epsilon && e2 < -epsilon)) return false;
 
-  const aOnPlane = da.every((value) => Math.abs(value) <= epsilon);
-  const bOnPlane = db.every((value) => Math.abs(value) <= epsilon);
+  const aOnPlane = Math.abs(d0) <= epsilon && Math.abs(d1) <= epsilon && Math.abs(d2) <= epsilon;
+  const bOnPlane = Math.abs(e0) <= epsilon && Math.abs(e1) <= epsilon && Math.abs(e2) <= epsilon;
   if (aOnPlane || bOnPlane) return coplanarTrianglesOverlap([a0, a1, a2], [b0, b1, b2], normalB, epsilon);
 
   const direction = cross3(normalA, normalB);
@@ -298,8 +310,8 @@ export function trianglesIntersect(a0: Vec3, a1: Vec3, a2: Vec3, b0: Vec3, b1: V
     return [min, max];
   };
 
-  const intervalA = interval([a0, a1, a2], da);
-  const intervalB = interval([b0, b1, b2], db);
+  const intervalA = interval([a0, a1, a2], [d0, d1, d2]);
+  const intervalB = interval([b0, b1, b2], [e0, e1, e2]);
   if (!intervalA || !intervalB) return false;
   return Math.max(intervalA[0], intervalB[0]) <= Math.min(intervalA[1], intervalB[1]) + epsilon;
 }
@@ -587,6 +599,59 @@ function readTriangle(coordinates: Float64Array, triangle: number, matrix: Mat4)
   ];
 }
 
+type PlacedTriangles = {
+  bounds: Float64Array;
+  nodeBounds: Float64Array;
+  facets?: { vertices: [Vec3, Vec3, Vec3]; normal: Vec3 | null }[];
+};
+const MAX_CACHED_FACETS = 50_000;
+const placedTriangles = new WeakMap<PlacedBvh, PlacedTriangles>();
+
+function trianglesInQuerySpace(placed: PlacedBvh): PlacedTriangles {
+  const cached = placedTriangles.get(placed);
+  if (cached) return cached;
+  const { mesh } = placed.bvh;
+  const bounds = new Float64Array(mesh.triangleCount * 6);
+  // Larger inputs retain bounds only to cap vertex-object and normal storage.
+  const facets: PlacedTriangles["facets"] = mesh.triangleCount <= MAX_CACHED_FACETS ? [] : undefined;
+  for (let triangle = 0; triangle < mesh.triangleCount; triangle++) {
+    const points = readTriangle(mesh.coordinates, triangle, placed.matrix);
+    const [a, b, c] = points;
+    facets?.push({ vertices: points, normal: isDegenerate(mesh.coordinates, triangle) ? null : unitNormal(a, b, c) });
+    for (let axis = 0; axis < 3; axis++) {
+      bounds[triangle * 6 + axis] = Math.min(a[axis], b[axis], c[axis]);
+      bounds[triangle * 6 + axis + 3] = Math.max(a[axis], b[axis], c[axis]);
+    }
+  }
+  const { bvh } = placed;
+  const nodeBounds = new Float64Array(bvh.nodeCount * 6);
+  // Children follow their parents in the flat BVH. Refit from actual world
+  // vertices so rotated leaf boxes do not retain the empty corners of local boxes.
+  for (let node = bvh.nodeCount - 1; node >= 0; node--) {
+    const offset = node * 6;
+    const count = bvh.count[node];
+    for (let axis = 0; axis < 3; axis++) {
+      let low = Infinity, high = -Infinity;
+      if (count) {
+        for (let i = 0; i < count; i++) {
+          const triangle = bvh.order[bvh.start[node] + i] * 6;
+          low = Math.min(low, bounds[triangle + axis]);
+          high = Math.max(high, bounds[triangle + axis + 3]);
+        }
+      } else {
+        const left = bvh.start[node] * 6, right = bvh.right[node] * 6;
+        low = Math.min(nodeBounds[left + axis], nodeBounds[right + axis]);
+        high = Math.max(nodeBounds[left + axis + 3], nodeBounds[right + axis + 3]);
+      }
+      nodeBounds[offset + axis] = low;
+      nodeBounds[offset + axis + 3] = high;
+    }
+  }
+  const prepared = { bounds, nodeBounds, facets };
+  placedTriangles.set(placed, prepared);
+  return prepared;
+}
+
 function centroidOf(triangle: [Vec3, Vec3, Vec3]): Vec3 {
   return [(triangle[0][0] + triangle[1][0] + triangle[2][0]) / 3, (triangle[0][1] + triangle[1][1] + triangle[2][1]) / 3, (triangle[0][2] + triangle[1][2] + triangle[2][2]) / 3];
 }
@@ -596,7 +661,7 @@ function centroidOf(triangle: [Vec3, Vec3, Vec3]): Vec3 {
  * actually known. A BVH overlap alone never counts as a collision, and running
  * out of budget is never reported as clearance.
  */
-export function bvhIntersects(a: PlacedBvh, b: PlacedBvh, options: { epsilonMm?: number; maxPairTests?: number } = {}): CollisionResult {
+export function bvhIntersects(a: PlacedBvh, b: PlacedBvh, options: { epsilonMm?: number; maxPairTests?: number; pruneTriangleBounds?: boolean } = {}): CollisionResult {
   const epsilon = options.epsilonMm ?? DEFAULT_EPSILON_MM;
   if (!Number.isFinite(epsilon) || epsilon < 0) throw new Error("epsilonMm must be finite and non-negative");
   const budget = options.maxPairTests ?? DEFAULT_MAX_PAIR_TESTS;
@@ -615,10 +680,17 @@ export function bvhIntersects(a: PlacedBvh, b: PlacedBvh, options: { epsilonMm?:
 
   const stack: number[] = [0, 0];
   let testedPairs = 0;
+  let candidatePairs = 0;
+  const preparedA = options.pruneTriangleBounds ? trianglesInQuerySpace(a) : null;
+  const preparedB = options.pruneTriangleBounds ? trianglesInQuerySpace(b) : null;
+  const nodeBoundsA = preparedA?.nodeBounds ?? a.worldBounds;
+  const nodeBoundsB = preparedB?.nodeBounds ?? b.worldBounds;
+  // Bound cheap leaf checks independently of the exact triangle-pair budget.
+  const candidateBudget = Math.max(200_000, budget * 16);
   while (stack.length > 0) {
     const nodeB = stack.pop()!;
     const nodeA = stack.pop()!;
-    if (!boxesOverlap(a.worldBounds, nodeA * 6, b.worldBounds, nodeB * 6, epsilon)) continue;
+    if (!boxesOverlap(nodeBoundsA, nodeA * 6, nodeBoundsB, nodeB * 6, epsilon)) continue;
     const leafA = a.bvh.count[nodeA] > 0;
     const leafB = b.bvh.count[nodeB] > 0;
     if (leafA && leafB) {
@@ -628,14 +700,26 @@ export function bvhIntersects(a: PlacedBvh, b: PlacedBvh, options: { epsilonMm?:
         const triangleA = a.bvh.order[startA + i];
         for (let j = 0; j < countB; j++) {
           const triangleB = b.bvh.order[startB + j];
-          testedPairs++;
-          if (testedPairs > budget) {
-            return { ...base, testedPairs, status: "UNKNOWN", blocked: true, pair: null, point: null, budgetExhausted: true, reason: `Stopped after ${budget} triangle-pair tests without finding an intersection; separation is not proven.` };
+          if (preparedA && preparedB) {
+            if (++candidatePairs > candidateBudget) {
+              return { ...base, testedPairs, status: "UNKNOWN", blocked: true, pair: null, point: null,
+                budgetExhausted: true, reason: `Stopped after ${candidateBudget} candidate bounds checks; separation is not proven.` };
+            }
+            if (!boxesOverlap(preparedA.bounds, triangleA * 6, preparedB.bounds, triangleB * 6, epsilon)) continue;
           }
-          if (isDegenerate(a.bvh.mesh.coordinates, triangleA) || isDegenerate(b.bvh.mesh.coordinates, triangleB)) continue;
-          const ta = readTriangle(a.bvh.mesh.coordinates, triangleA, a.matrix);
-          const tb = readTriangle(b.bvh.mesh.coordinates, triangleB, b.matrix);
-          if (trianglesIntersect(ta[0], ta[1], ta[2], tb[0], tb[1], tb[2], epsilon)) {
+          if (testedPairs + 1 > budget) {
+            return { ...base, testedPairs: preparedA ? testedPairs : testedPairs + 1, status: "UNKNOWN", blocked: true, pair: null, point: null, budgetExhausted: true, reason: `Stopped after ${budget} triangle-pair tests without finding an intersection; separation is not proven.` };
+          }
+          testedPairs++;
+          const facetA = preparedA?.facets?.[triangleA];
+          const facetB = preparedB?.facets?.[triangleB];
+          if ((facetA ? !facetA.normal : isDegenerate(a.bvh.mesh.coordinates, triangleA)) ||
+              (facetB ? !facetB.normal : isDegenerate(b.bvh.mesh.coordinates, triangleB))) continue;
+          const ta = facetA?.vertices ?? readTriangle(a.bvh.mesh.coordinates, triangleA, a.matrix);
+          const tb = facetB?.vertices ?? readTriangle(b.bvh.mesh.coordinates, triangleB, b.matrix);
+          const hit = intersectWithNormals(...ta, ...tb,
+            facetA?.normal ?? unitNormal(...ta), facetB?.normal ?? unitNormal(...tb), epsilon);
+          if (hit) {
             const ca = centroidOf(ta), cb = centroidOf(tb);
             return {
               ...base, testedPairs, status: "INTERSECT", blocked: true, pair: { a: triangleA, b: triangleB },
@@ -649,8 +733,8 @@ export function bvhIntersects(a: PlacedBvh, b: PlacedBvh, options: { epsilonMm?:
       continue;
     }
     // Descend the larger node first so the traversal finds near hits sooner.
-    const sizeA = leafA ? 0 : (a.worldBounds[nodeA * 6 + 3] - a.worldBounds[nodeA * 6]) + (a.worldBounds[nodeA * 6 + 4] - a.worldBounds[nodeA * 6 + 1]) + (a.worldBounds[nodeA * 6 + 5] - a.worldBounds[nodeA * 6 + 2]);
-    const sizeB = leafB ? 0 : (b.worldBounds[nodeB * 6 + 3] - b.worldBounds[nodeB * 6]) + (b.worldBounds[nodeB * 6 + 4] - b.worldBounds[nodeB * 6 + 1]) + (b.worldBounds[nodeB * 6 + 5] - b.worldBounds[nodeB * 6 + 2]);
+    const sizeA = leafA ? 0 : (nodeBoundsA[nodeA * 6 + 3] - nodeBoundsA[nodeA * 6]) + (nodeBoundsA[nodeA * 6 + 4] - nodeBoundsA[nodeA * 6 + 1]) + (nodeBoundsA[nodeA * 6 + 5] - nodeBoundsA[nodeA * 6 + 2]);
+    const sizeB = leafB ? 0 : (nodeBoundsB[nodeB * 6 + 3] - nodeBoundsB[nodeB * 6]) + (nodeBoundsB[nodeB * 6 + 4] - nodeBoundsB[nodeB * 6 + 1]) + (nodeBoundsB[nodeB * 6 + 5] - nodeBoundsB[nodeB * 6 + 2]);
     if (!leafA && (leafB || sizeA >= sizeB)) {
       stack.push(a.bvh.right[nodeA], nodeB, a.bvh.start[nodeA], nodeB);
     } else {

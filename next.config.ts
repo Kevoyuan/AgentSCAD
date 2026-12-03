@@ -1,5 +1,9 @@
 import type { NextConfig } from "next";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import openScadPolicy from "./config/openscad-wasm-runtime.json";
+
+const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
 const openScadRuntimeFiles = [
   `.openscad-runtime/${openScadPolicy.runtime_filename}`,
@@ -30,6 +34,10 @@ const nextConfig: NextConfig = {
      in the project root that .gitignore misses, and a build artifact full of
      minified bytes makes it emit invalid CSS and fail the build. */
   distDir: process.env.AGENTSCAD_BUILD_DIR || ".next",
+  /* Keep Turbopack scoped to this repository. An unrelated lockfile in a parent
+     directory otherwise makes it trace the whole workspace and emits a massive
+     standalone output. */
+  turbopack: { root: projectRoot },
   /* The Next dev badge sits bottom-left and covers the readout plate (measured at
      1440x900: it paints over the "Triangles" row). It is a dev-only chrome overlay,
      not product UI, so it is disabled rather than worked around in layout. */

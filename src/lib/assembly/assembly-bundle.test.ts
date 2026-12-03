@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "crypto";
 import { strFromU8, unzipSync } from "fflate";
 import { AssemblyIdentityError, buildAssemblyBundle, mechanismDimensionLines } from "./assembly-bundle";
+import { summarizeAssemblyEvidence } from "./assembly-evidence-report";
 import { prismStl } from "../geometry/__tests__/prism";
 import { boxStl as solidBox, mergeStl, tubeStl } from "../geometry/__tests__/solids";
 import { deriveRequirementContract } from "../requirements/extract-requirements";
@@ -47,7 +48,16 @@ describe("assembly part bundle", () => {
     const declaration={...spec([{id:"bore",selector:"bore",source:"generated"},{id:"shaft",selector:"shaft",source:"generated"}]),connections:[joint]};
     const parts={bore:tubeStl({innerRadius:3.2,outerRadius:5,height:10,segments:64}),shaft:prismStl({radius:3,height:12,z0:-1,segments:64})};
     const run=(currentSpec:unknown,confirmed:boolean,currentRequest=request)=>buildAssemblyBundle({scadSource:"cube(1);",spec:currentSpec,render:renderWith(parts),contractSnapshot:{contract,request:currentRequest},contractGate:{evidenceCurrent:confirmed}});
-    expect((await run(declaration,true)).manifest.fits).toHaveLength(1);
+    const confirmed = await run(declaration,true);
+    expect(confirmed.manifest.fits).toHaveLength(1);
+    expect(summarizeAssemblyEvidence(confirmed)).toMatchObject({
+      sourceSha256: confirmed.manifest.sourceSha256,
+      specificationSha256: confirmed.manifest.specificationSha256,
+      fits: [{
+        connectionId: "joint", boreInstanceId: "bore-1", shaftInstanceId: "shaft-1",
+        stationsMm: confirmed.manifest.fits[0].stationsMm, stationFrame: { instanceId: "bore-1" },
+      }],
+    });
     expect((await run(declaration,false)).manifest.fits).toHaveLength(0);
     expect((await run(declaration,true,"a different request")).manifest.fits).toHaveLength(0);
     const missingRole=structuredClone(declaration) as {connections:Array<{boreInstanceId?:string}>};
@@ -223,6 +233,8 @@ describe("declared disassembly in the archive", () => {
     expect(manifest.declaredDisassembly.measuredStatus).toBe("PASS");
     expect(manifest.evidence.disassembly.status).toBe("PASS");
     expect(manifest.declaredDisassembly.results[0].path.posesEvaluated).toBeGreaterThan(72);
+    expect(manifest.declaredDisassembly.budgetMs).toBe(15_000);
+    expect(manifest.declaredDisassembly.results[0].path.maxPairTestsPerPose).toBe(200_000);
     expect(manifest.declaredDisassembly.specificationSha256).toBe(manifest.specificationSha256);
     const unconfirmed=await buildAssemblyBundle({...args,contractGate:{evidenceCurrent:false,reason:"Not confirmed."}});
     const gated=JSON.parse(strFromU8(unzipSync(unconfirmed.zip)["manifest.json"]));

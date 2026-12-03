@@ -6,6 +6,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { digestPublicTasks } from "../public-task-digests";
 import {
   gearSubmissionsDirectory,
   gearTasksDirectory,
@@ -98,6 +99,7 @@ async function main(): Promise<void> {
   await writeFile(jsonPath, `${JSON.stringify({
     schemaVersion: "gear-bench.report.v1",
     createdAt: new Date().toISOString(),
+    taskDigests: digestPublicTasks(selected),
     tasksDirectory: path.relative(process.cwd(), gearTasksDirectory()),
     summary: {
       cases: reports.length,

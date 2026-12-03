@@ -15,13 +15,16 @@ import { prepareAssembly } from "./prepare-assembly";
 import { prepareContractAssembly } from "./prepare-contract-assembly";
 import { automaticSliderCrankKinematics } from "./automatic-slider-crank";
 import { resolveContractFitRequirements } from "../requirements/contract-bridge";
-import type { RequirementContract } from "../requirements/requirement-contract";
+import { requirementsInScope, type RequirementContract } from "../requirements/requirement-contract";
+import { assessMechanismDimension, isMechanismDimensionRequirement } from "../validation/assembly-requirement-assertions";
 import { repairMeasuredFailures, type AssemblyMeasurement, type RepairLoopAttempt } from "./repair-loop";
 import type { AssemblyFinding } from "./repair-findings";
 import { runRepair } from "../repair/repair-controller";
 import { canonicalJson } from "../canonical-json";
 import type { CollisionRepairWitness } from "./collision-repair-selection";
 import { ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION } from "./evidence-snapshot-record";
+import { buildSliderCrankSourcePoseProtocolFromSpec } from "../tools/slider-crank-source-pose";
+import { verifySourcePoses } from "../tools/source-pose-verification";
 
 export class AssemblyRepairUnsupported extends Error {
   constructor(message:string){super(message);this.name="AssemblyRepairUnsupported";}
@@ -75,10 +78,21 @@ export async function runProductionAssemblyRepair(input:ProductionAssemblyRepair
   // Fixed outside all candidate closures — NEVER follow the proposed source's
   // declared fit bandwidth, sampling granularity or motion range.
   const frozenFitRequirements=fitBinding.requirements;
+  const frozenDimensions = requirementsInScope(input.contract).filter(requirement =>
+    requirement.required && requirement.applicable && isMechanismDimensionRequirement(requirement.id));
   const motion = slider
     ? { connectionId: slider.crankAxisConnectionId, sliderCrank: true, motionSteps: 9 }
     : { connectionId: hinge!.id, pathSteps: 12, motionSteps: 24 };
   const prepare = slider ? prepareContractAssembly : prepareAssembly;
+  const sliderMotion = input.spec.motions.find(item => item.inputConnectionId === slider?.crankAxisConnectionId);
+  const range = sliderMotion?.range;
+  const sourcePoseCheck = slider && range?.unit === "deg"
+    ? buildSliderCrankSourcePoseProtocolFromSpec({
+        spec: parsed.data,
+        anglesDeg: [0, 1 / 9, 1 / 3].map(fraction => range.min + (range.max - range.min) * fraction),
+        budgetMs: 70000,
+      })
+    : null;
   const requireContinuousTranslation = input.collisionFeedback?.witness.checkerVersion
     === ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION;
   const measureGeometry = async (scad: string, spec: AssemblySpec): Promise<AssemblyMeasurement> => {
@@ -90,7 +104,22 @@ export async function runProductionAssemblyRepair(input:ProductionAssemblyRepair
       requireContinuousTranslation,
       options:{signal:input.signal},
     });
-    return {spec,manifest:result.manifest,kinematics:result.kinematics,fitRequirements:frozenFitRequirements};
+    let manifest: AssemblyMeasurement["manifest"] = result.manifest;
+    if (sourcePoseCheck?.status === "READY") {
+      const observed = await verifySourcePoses({
+        ...sourcePoseCheck.protocol, scadSource: scad, spec, options: { signal: input.signal },
+      });
+      input.signal.throwIfAborted();
+      manifest = {
+        ...manifest,
+        sourceMotion: observed,
+        evidence: { ...manifest.evidence, sourceMotion: {
+          status: observed.status,
+          reason: `Repair source-pose check: ${observed.results.map(item => `${item.id} ${item.status}: ${item.reason}`).join(" ")} ${observed.coverage}`,
+        } },
+      };
+    }
+    return {spec,manifest,kinematics:result.kinematics,fitRequirements:frozenFitRequirements};
   };
   const measure=async(scad:string):Promise<AssemblyMeasurement>=>{
     input.signal.throwIfAborted();
@@ -115,9 +144,13 @@ export async function runProductionAssemblyRepair(input:ProductionAssemblyRepair
         throw new AssemblyRepairUnsupported("Current measurement could not reproduce the selected collision. Save a new snapshot before requesting repair.");
       }
     }
-    return result;
+    if (!frozenDimensions.length) return result;
+    return { ...result, manifest: {
+      ...result.manifest,
+      requiredDimensionChecks: frozenDimensions.map(requirement => assessMechanismDimension(requirement, result.manifest.mechanismDimensions)),
+    } };
   };
-  return repairMeasuredFailures({
+  const result = await repairMeasuredFailures({
     originalRequest:input.originalRequest,scad:input.scadSource,
     strictEmbeddedSpec:true,maxAttempts:input.maxAttempts,maxWallMs:240_000,
     contract:input.contract,signal:input.signal,measure,
@@ -161,6 +194,14 @@ export async function runProductionAssemblyRepair(input:ProductionAssemblyRepair
       };
     },
   });
+  const sourceEvidence = result.final.manifest.evidence.sourceMotion;
+  const sourcePoseBlock = slider && sourceEvidence?.status !== "PASS"
+    ? `Source-pose check ${sourceEvidence?.status ?? "NOT_RUN"}. ${sourceEvidence?.reason ?? "No sampled source-pose evidence."}`
+    : undefined;
+  const dimensionBlocks = result.final.manifest.requiredDimensionChecks
+    ?.filter(check => check.status !== "PASS").map(check => `${check.id}: ${check.status}. ${check.reason}`) ?? [];
+  const reviewBlockReason = [sourcePoseBlock, ...dimensionBlocks].filter(Boolean).join(" ") || undefined;
+  return { ...result, evidenceComplete: result.evidenceComplete && !reviewBlockReason, reviewBlockReason };
 }
 
 function sameReplayPose(live: unknown, original: CollisionRepairWitness["frame"]): boolean {

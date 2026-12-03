@@ -157,6 +157,19 @@ test("declared helical trajectory expands from the instance pose and checks the 
   const result=checkDeclaredPoseDisassembly({spec,meshes:{shared:mesh},budgetMs:10000});
   expect(result.status).toBe("PASS");
   expect(result.results[0].path?.posesEvaluated).toBe(73);
+  const shifted = structuredClone(spec);
+  Object.assign(shifted.operations[0], { screwTrajectory: { ...trajectory, axis: { ...trajectory.axis, origin: [13, 0, 10_000] } } });
+  const shiftedResult = checkDeclaredPoseDisassembly({spec:shifted,meshes:{shared:mesh},budgetMs:10000});
+  expect(shiftedResult.status).toBe("PASS");
+  expect(shiftedResult.screwExpansions).toEqual(result.screwExpansions);
+  expect(shiftedResult.screwExpansions[0]).toMatchObject({ poseCount: 73, radiusMm: 0, axialTravelMm: 6 });
+  expect(shiftedResult.screwExpansions[0].actualStepDeg).toBeCloseTo(5, 10);
+  const nearOriginPoses = result.results[0].path!.poses;
+  const shiftedPoses = shiftedResult.results[0].path!.poses;
+  expect(shiftedPoses).toHaveLength(nearOriginPoses.length);
+  expect(Math.max(...shiftedPoses.flatMap((pose, index) =>
+    pose.map((value, component) => Math.abs(value - nearOriginPoses[index][component])),
+  ))).toBeLessThan(1e-9);
   // A blocking part half way along the screw cannot be missed by endpoint testing.
   spec.instances[0].transform=translationMatrix([13,0,3]);
   expect(checkDeclaredPoseDisassembly({spec,meshes:{shared:mesh},budgetMs:10000}).status).toBe("FAIL");

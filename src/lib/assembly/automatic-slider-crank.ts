@@ -4,8 +4,8 @@ import { validateAssemblySpec, type AssemblySpec } from "./assembly-spec";
  * Recognizes the four-instance core of a grounded slider-crank: frame–crank revolute,
  * crank–rod revolute, rod–slider revolute, slider–frame prismatic. Every
  * connection needs frames on both sides, and the single motion must drive the
- * grounded revolute with a source binding. Only pose consumers opt into
- * attached instances. The result is a declaration reading,
+ * grounded revolute with a source binding. Consumers opt into explicitly
+ * bound working-pose attachments. The result is a declaration reading,
  * not proof that the rendered geometry satisfies it.
  */
 export interface AutomaticSliderCrankKinematics {

@@ -99,7 +99,7 @@ export async function verifySourcePoses(input: {
         assembly?: Awaited<ReturnType<typeof checkAssemblyReconstruction>>;
     }> = [];
     const base = {
-        method: "source-pose-correspondence/v6", sourceSha256: sha(scadSource), protocolSha256: sha(canonicalJson(setup)),
+        method: "source-pose-correspondence/v7", sourceSha256: sha(scadSource), protocolSha256: sha(canonicalJson(setup)),
         protocol: setup, budgetMs, coverage: "Fixed cases compare listed pose-selector surfaces with caller-provided rigid poses by bidirectional convex cover, then union of these already world-placed source meshes with the complete assembly at the same inputs. Seed-derived challenge cases require the same complete surface correspondence as fixed cases. Changed expected orientations additionally need a surface-change witness against reference orientation at the current instance origin. This excludes certified reference-shape invariance but does not establish unique pose or physical phase. Per-view tolerance and reconstruction kernel/boundary limitations remain separate. Retessellation may remain NOT_RUN. No full requirement coverage, continuous trajectory, collision, forces or physical qualification."
     };
     try {
@@ -204,12 +204,18 @@ export async function verifySourcePoses(input: {
             const status = comparisons.some(item => item.result.status === "FAIL") || assembly?.status === "FAIL" ? "FAIL"
                 : assembly?.status === "ERROR" ? "ERROR"
                 : comparisons.every(item => item.result.status === "PASS" && item.observability.status !== "NOT_RUN") && assembly?.status === "PASS" ? "PASS" : "NOT_RUN";
+            const failedViews = comparisons.filter(row => row.result.status === "FAIL")
+                .map(row => `${row.instanceId}: ${row.result.reason}`);
+            const unresolvedViews = comparisons.filter(row => row.observability.status === "NOT_RUN")
+                .map(row => `${row.instanceId}: ${row.observability.reason}`);
+            const assemblyReason = assembly ? `Complete assembly at the same input: ${assembly.reason}` : "";
             results.push({
                 id: item.id, status,
-                reason: comparisons.some(row => row.observability.status === "NOT_RUN")
-                    ? comparisons.filter(row => row.observability.status === "NOT_RUN").map(row => `${row.instanceId}: ${row.observability.reason}`).join(" ")
-                    : assembly ? `Complete assembly at the same input: ${assembly.reason}`
-                    : "Assembly reconstruction was not executed after a view failure or deadline",
+                reason: failedViews.length
+                    ? failedViews.join(" ")
+                    : assembly?.status === "FAIL" || assembly?.status === "ERROR"
+                        ? assemblyReason
+                        : unresolvedViews.join(" ") || assemblyReason || "Assembly reconstruction was not executed after a view failure or deadline",
                 comparisons, assembly
             });
         }
@@ -227,9 +233,10 @@ export async function verifySourcePoses(input: {
     const crankRows = results.flatMap(item => item.comparisons ?? []).filter(row => row.instanceId.startsWith("crank"));
     const hasCrankObservable = crankRows.length === 0 || crankRows.some(row => row.observability?.status === "OBSERVED");
     const hasObservableChange = results.some(item => item.comparisons?.some(row => row.observability?.status === "OBSERVED"));
-    const status = crankRows.length > 0 && !hasCrankObservable ? "NOT_RUN"
-        : results.some(item => item.status === "FAIL") ? "FAIL" : results.some(item => item.status === "ERROR") ? "ERROR"
-        : timedOut || !hasObservableChange || results.length !== setup.cases.length || results.some(item => item.status !== "PASS") ? "NOT_RUN" : "PASS";
+    const status = results.some(item => item.status === "FAIL") ? "FAIL"
+        : results.some(item => item.status === "ERROR") ? "ERROR"
+        : timedOut || !hasCrankObservable || !hasObservableChange ||
+            results.length !== setup.cases.length || results.some(item => item.status !== "PASS") ? "NOT_RUN" : "PASS";
     return {
         ...base, status, timedOut, hasObservableChange, durationMs: Date.now() - started, results
     };

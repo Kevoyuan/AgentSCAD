@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import { checkAssemblyReconstruction } from "../assembly-reconstruction";
-import { boxStl } from "../../geometry/__tests__/solids";
+import { boxStl, mergeStl } from "../../geometry/__tests__/solids";
 import { translationMatrix } from "../../assembly/path-and-motion";
 
 const cube=boxStl([0,0,0],[2,3,4]);
@@ -52,4 +52,31 @@ test("an exact oriented triangle match needs no Boolean and claims no measured v
     render:async()=>{throw new Error("No Boolean should execute");}});
   expect(result.status).toBe("PASS");expect(result.comparison).toBe("exact-oriented-triangles");
   expect(result.residualVolumeMm3).toBeNull();expect(result.differenceSha256).toBeNull();
+});
+
+test("bounded correspondence accepts small coordinate drift but requires the same oriented faces", async () => {
+  const shifted = (mm: number) => boxStl([mm, 0, 0], [2 + mm, 3, 4]);
+  const render = async () => "WARNING: Boolean test fallback";
+  const compare = (assemblyMesh: Buffer) => checkAssemblyReconstruction({
+    spec: declaration(), meshes: { item: cube }, assemblyMesh, render,
+  });
+  const near = await compare(shifted(2e-6));
+  expect(near.status).toBe("PASS");
+  expect(near.comparison).toBe("bounded-oriented-vertex-correspondence");
+  expect(near.maxVertexErrorMm!).toBeCloseTo(2e-6, 6);
+  expect((await compare(shifted(0.001))).comparison).toBe("mesh-symmetric-difference");
+
+  const secondBox = boxStl([0, 0, 6], [1, 1, 7]);
+  const reversed = Buffer.from(secondBox);
+  for (let offset = 84; offset < reversed.length; offset += 50) {
+    const second = Buffer.from(reversed.subarray(offset + 24, offset + 36));
+    reversed.copyWithin(offset + 24, offset + 36, offset + 48);
+    second.copy(reversed, offset + 36);
+  }
+  const wrongWinding = await checkAssemblyReconstruction({
+    spec: declaration(), meshes: { item: mergeStl(cube, secondBox) },
+    assemblyMesh: mergeStl(shifted(2e-6), reversed), render,
+  });
+  expect(wrongWinding.comparison).toBe("mesh-symmetric-difference");
+  expect(wrongWinding.status).toBe("ERROR");
 });

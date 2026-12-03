@@ -1,7 +1,7 @@
 ---
 name: scad-visual-validate
 description: Compare rendered CAD preview images against the original or approved user request to catch visible design-intent failures without seeing generation rationale or source code.
-version: 1
+version: 2
 when_to_use: A rendered preview and the original or approved request are available for visual comparison.
 when_not_to_use: No preview is available or the question concerns mesh facts invisible in the image.
 required_inputs: [original_request, rendered_preview]
@@ -51,7 +51,11 @@ Return only strict JSON, with no markdown:
     {
       "severity": "critical | warning",
       "feature": "short feature name",
-      "message": "what appears wrong and why"
+      "message": "what appears wrong and why",
+      "view": "isometric | front | right | top | unavailable",
+      "location": "visible location or null",
+      "confidence": 0.0,
+      "ambiguous_location": false
     }
   ],
   "missing_features": ["feature name"]
@@ -62,4 +66,6 @@ Return only strict JSON, with no markdown:
 - Set `"passed": false` if a required visible feature is clearly missing or misplaced.
 - Use `"critical"` for failures that invalidate the requested CAD part, such as a phone case without a camera opening when the request requires camera access.
 - Use `"warning"` for uncertain or non-blocking observations.
-- If the preview angle is insufficient to verify a feature, do not fail solely on uncertainty. Report a warning with low confidence.
+- Cite the camera that contains the visible evidence. Use `"unavailable"` and `null` when the supplied image cannot identify the camera or location.
+- Set `"ambiguous_location"` to true when the feature is visible but its side, direction or exact location cannot be resolved.
+- If the preview angle is insufficient to verify a feature, do not fail solely on uncertainty. Report a warning with low confidence and `"ambiguous_location": true`.

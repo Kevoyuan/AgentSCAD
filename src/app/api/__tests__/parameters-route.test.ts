@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -23,6 +23,7 @@ if (process.env.AGENTSCAD_BOOLEAN_PARAMETER_CHILD !== "1") {
   const { NextRequest } = await import("next/server");
   const { db } = await import("@/lib/db");
   const { PATCH } = await import("@/app/api/jobs/[id]/parameters/route");
+  const { extractParameterDefsFromScad } = await import("@/lib/tools/scad-parameter-extractor");
   const { createHash, randomUUID } = await import("node:crypto");
   afterAll(async () => db.$disconnect());
 
@@ -76,7 +77,6 @@ if (process.env.AGENTSCAD_BOOLEAN_PARAMETER_CHILD !== "1") {
     expect((await patch({ axial_offset: -0.9 })).status).toBe(200);
     expect((await db.job.findUniqueOrThrow({ where: { id: job.id } })).scadSource).toContain("axial_offset = -0.9;");
     // Keep genuine source bounds and unrelated legacy/user bounds enforced.
-    const { extractParameterDefsFromScad } = await import("@/lib/tools/scad-parameter-extractor");
     const boundedSource = "axial_offset = 0; // [0:0.1:1]\nmodule body() {}";
     const bounded = extractParameterDefsFromScad(boundedSource);
     await db.job.update({ where: { id: job.id }, data: {
@@ -92,5 +92,50 @@ if (process.env.AGENTSCAD_BOOLEAN_PARAMETER_CHILD !== "1") {
       expect((await patch({ axial_offset: -0.9 })).status).toBe(422);
     }
 
+  });
+
+  test("two-hole hinge edits persist through the authenticated parameter route", async () => {
+    const token = randomUUID();
+    const browserSessionId = createHash("sha256").update(`agentscad-job-session:v1:${token}`).digest("hex");
+    const source = readFileSync("benchmarks/assembly/two_hole_hinge_parameterized.scad", "utf8");
+    const schema = extractParameterDefsFromScad(source);
+    const values = Object.fromEntries(schema.map(definition => [definition.key, definition.value]));
+    const job = await db.job.create({ data: {
+      browserSessionId,
+      state: "NEW",
+      inputRequest: "Parameterized two-hole hinge",
+      scadSource: source,
+      parameterSchema: JSON.stringify(schema),
+      parameterValues: JSON.stringify(values),
+    } });
+    const response = await PATCH(new NextRequest("http://localhost/api/parameters", {
+      method: "PATCH",
+      headers: { cookie: `agentscad-job-session=${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ parameters: { pin_diameter: 8, identity_decoy: true } }),
+    }), { params: Promise.resolve({ id: job.id }) });
+    expect(response.status).toBe(200);
+    expect((await response.json()).rendered).toBe(false);
+
+    const invalid = await PATCH(new NextRequest("http://localhost/api/parameters", {
+      method: "PATCH",
+      headers: { cookie: `agentscad-job-session=${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ parameters: { pin_diameter: 10.1, hinge_thickness: 3.5 } }),
+    }), { params: Promise.resolve({ id: job.id }) });
+    expect(invalid.status).toBe(422);
+    const rejected = await invalid.json();
+    expect(rejected.validationErrors).toEqual([
+      "Parameter 'pin_diameter' is above maximum 10",
+      "Parameter 'hinge_thickness' is below minimum 4",
+    ]);
+
+    const saved = await db.job.findUniqueOrThrow({ where: { id: job.id } });
+    expect(saved.scadSource).toMatch(/pin_diameter = 8(?:\.0+)?;/);
+    expect(saved.scadSource).toContain("target_hole_diameter = pin_diameter + target_clearance;");
+    expect(saved.scadSource).toMatch(/identity_decoy = true;/);
+    expect(JSON.parse(saved.parameterValues!)).toMatchObject({ pin_diameter: 8, identity_decoy: true });
+    expect(saved.state).toBe("NEW");
+    expect(saved.llmCallCount).toBe(0);
+    expect((await db.jobOutcome.findMany({ where: { jobId: job.id } })).map(item => item.kind))
+      .toEqual(["user_edited"]);
   });
 }

@@ -524,7 +524,9 @@ export async function scoreV8Submission(task: V8BenchTask, submission: Submissio
           headMinGap = Math.min(headMinGap, gap);
           headMaxGap = Math.max(headMaxGap, gap);
           // Only a too-close cap is a failure: a retracted piston legitimately has a
-          // larger gap, and the scored value is the minimum sampled gap.
+          // larger gap, and the scored value is the minimum sampled gap. The declared
+          // upper bound is an intent note, not a scored side; the sampled minimum is
+          // bounded below by the nearest remaining frame material.
           if (headFirstFailure === null && gap < task.headClearance.minGapMm)
             headFirstFailure = `Slider ${index} at ${angle}°: head gap ${gap.toFixed(3)} mm is below the ${task.headClearance.minGapMm} mm minimum.`;
         }

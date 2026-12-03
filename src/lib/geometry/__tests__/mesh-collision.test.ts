@@ -146,6 +146,10 @@ describe("mesh interference", () => {
     expect(bvhIntersects(placeBvh(bvh, IDENTITY), placeBvh(buildBvh(obstacle), IDENTITY)).status).toBe("SEPARATED");
     const rotated = bvhIntersects(placeBvh(bvh, rotationZ(-90)), placeBvh(buildBvh(obstacle), IDENTITY));
     expect(rotated.status).toBe("INTERSECT");
+    const refit = bvhIntersects(placeBvh(bvh, rotationZ(-90)), placeBvh(buildBvh(obstacle), IDENTITY),
+      { pruneTriangleBounds: true });
+    expect(refit.status).toBe("INTERSECT");
+    expect(refit.pair).not.toBeNull();
     // The same tree served both poses; nothing was rebuilt.
     expect(bvh.nodeCount).toBeGreaterThan(0);
   });
@@ -167,6 +171,20 @@ describe("mesh interference", () => {
     expect(result.blocked).toBe(true);
     expect(result.budgetExhausted).toBe(true);
     expect(result.reason).toContain("separation is not proven");
+  });
+
+  test("leaf triangle bounds preserve contact and containment under a narrow-phase budget", () => {
+    const a = placeBvh(buildBvh(meshOf(twoBoxesStl()), 1_000_000));
+    const between = placeBvh(buildBvh(meshOf(boxStl([1.5, 1.5, 0.2], [2.5, 2.5, 0.8])), 1_000_000));
+    const clear = bvhIntersects(a, between, { pruneTriangleBounds: true, maxPairTests: 5 });
+    expect(clear.status).toBe("SEPARATED");
+    expect(clear.testedPairs).toBe(0);
+
+    const inside = placeBvh(buildBvh(meshOf(boxStl([0.2, 0.2, 0.2], [0.8, 0.8, 0.8]))));
+    expect(bvhIntersects(a, inside, { pruneTriangleBounds: true }).status).toBe("CONTAINED");
+
+    const touching = placeBvh(buildBvh(meshOf(boxStl([1, 0, 0], [2, 1, 1]))));
+    expect(bvhIntersects(a, touching, { pruneTriangleBounds: true }).status).toBe("INTERSECT");
   });
 
   test("an empty mesh is separated with a reason, not an error", () => {

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { JOB_EXECUTION_FIELD } from '@/lib/pipeline/job-execution'
 import { ASSEMBLY_REVISION_FIELD, ASSEMBLY_SPEC_FIELD } from '@/lib/pipeline/assembly-spec-record'
 import { ASSEMBLY_EVIDENCE_REPLAY_ARCHIVE_FIELD } from '@/lib/assembly/evidence-snapshot-record'
+import { TOOL_ACCESS_EVIDENCE_FIELD, TOOL_ACCESS_MESH_FIELD } from '@/lib/assembly/tool-access-record'
+import { GEAR_EVIDENCE_FIELD, GEAR_MESH_FIELD } from '@/lib/assembly/gear-evidence-record'
 import { db } from '@/lib/db'
 import { getJobAccessScope, jobAccessFilter } from '@/lib/job-session'
 
@@ -26,6 +28,7 @@ export async function GET(
     const versions = await db.jobVersion.findMany({
       where: { jobId: id, field: { notIn: [
         JOB_EXECUTION_FIELD, ASSEMBLY_SPEC_FIELD, ASSEMBLY_REVISION_FIELD, ASSEMBLY_EVIDENCE_REPLAY_ARCHIVE_FIELD,
+        TOOL_ACCESS_EVIDENCE_FIELD, TOOL_ACCESS_MESH_FIELD, GEAR_EVIDENCE_FIELD, GEAR_MESH_FIELD,
       ] } },
       orderBy: { createdAt: 'desc' },
       take: 50,

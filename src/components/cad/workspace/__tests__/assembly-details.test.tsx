@@ -3,7 +3,10 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nContext } from '@/components/i18n-provider'
 import { createTranslator } from '@/lib/i18n'
+import { extractEmbeddedAssemblySpec } from '@/lib/assembly/embedded-spec'
 import { CollisionReplayAction } from '../CollisionReplayAction'
+import { AssemblySceneAction } from '../AssemblySceneAction'
+import { AssemblySceneViewer } from '../AssemblySceneViewer'
 import { CollisionReplayDetails, AssemblyDetails, AssemblyRevisions, fetchAssemblyBundle, fetchAssemblyLayout, fetchAssemblyEvidence, fetchAssemblyEvidenceHistory, recordAssemblyEvidenceSnapshot, fetchAssemblyPart, parseAssemblyDraft, saveAssemblyDraft } from '../AssemblyDetails'
 
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -15,9 +18,29 @@ const spec = {
   groundedInstanceId: 'base1', motions: [], operations: [], manufacturing: null, assumptions: [], unknowns: ['Material not specified'],
 }
 const evidence = Object.fromEntries(['identity', 'geometry', 'assembly', 'disassembly', 'motion', 'physical'].map(key => [key, { status: 'NOT_RUN' }]))
-const render = (data: { spec: unknown; stale: boolean; evidence?: Record<string, { status: string }>; provenance?: 'generated' | 'user' | null; embeddedStatus?: 'valid' | 'invalid' | 'absent'; sourceSha256?: string; currentSourceSha256?: string; specSha256?: string }, locale: 'en' | 'zh-CN' = 'en', jobId?: string, canExport = true) => renderToStaticMarkup(
-  <I18nContext.Provider value={{ locale, setLocale() {}, t: createTranslator(locale) }}><AssemblyDetails data={data} jobId={jobId} canExport={canExport} /></I18nContext.Provider>,
+const render = (data: { spec: unknown; stale: boolean; evidence?: Record<string, { status: string }>; provenance?: 'generated' | 'user' | null; embeddedStatus?: 'valid' | 'invalid' | 'absent'; sourceSha256?: string; currentSourceSha256?: string; specSha256?: string; hasGearEvidence?: boolean }, locale: 'en' | 'zh-CN' = 'en', jobId?: string, canExport = true, canInspectReview = false) => renderToStaticMarkup(
+  <I18nContext.Provider value={{ locale, setLocale() {}, t: createTranslator(locale) }}><AssemblyDetails data={data} jobId={jobId} canExport={canExport} canInspectReview={canInspectReview} /></I18nContext.Provider>,
 )
+
+test('saved gear history stays accessible when new measurement is unavailable', async () => {
+  const gear = extractEmbeddedAssemblySpec(await Bun.file('benchmarks/assembly/gear_pair.scad').text())
+  if (gear.status !== 'valid') throw new Error('Gear fixture has no assembly declaration')
+  const data = { spec: gear.spec, stale: false, sourceSha256: 'a'.repeat(64), currentSourceSha256: 'a'.repeat(64), specSha256: 'b'.repeat(64), hasGearEvidence: true }
+  const current = render(data, 'en', 'job')
+  expect(current).toContain('Run gear-pair check')
+  expect(current.match(/Load gear evidence history/g)).toHaveLength(1)
+  for (const unavailable of [
+    { ...data, stale: true, currentSourceSha256: 'c'.repeat(64) },
+    { ...data, spec: null, embeddedStatus: 'absent' as const },
+    { ...data, spec: null, embeddedStatus: 'invalid' as const },
+    { ...data, spec },
+  ]) {
+    const html = render(unavailable, 'en', 'job')
+    expect(html).toContain('Load gear evidence history')
+    expect(html).not.toContain('Run gear-pair check')
+  }
+  expect(render({ spec: null, stale: false, hasGearEvidence: false }, 'en', 'job')).not.toContain('Load gear evidence history')
+})
 
 test('shows independent instances, connections and unexecuted evidence without implying a successful assembly', () => {
   const html = render({ spec, stale: false, evidence })
@@ -68,6 +91,59 @@ test('a collision witness offers an explicit, lazy 3D replay without claiming co
   expect(html).toContain('on demand')
   expect(html).not.toContain('<canvas')
   expect(html).not.toContain('Collision pair 3D replay —')
+})
+
+test('a saved collision offers an explicit full-scene focus without loading on render', () => {
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: 'en', setLocale() {}, t: createTranslator('en') }}>
+      <AssemblySceneAction
+        jobId="job"
+        sourceSha256={'a'.repeat(64)}
+        specSha256={'b'.repeat(64)}
+        savedReplay={{ snapshotId: 'snapshot-1', archiveSha256: 'c'.repeat(64) }}
+        poseFocus={{
+          label: 'remove_pin · sampled collision pose #7',
+          collision: 'INTERSECT',
+          instanceIds: ['pin1', 'base1'],
+          witnessCentroidPointMm: [1, 2, 3],
+          overrides: [
+            { instanceId: 'pin1', matrix: identity, expectedMeshSha256: 'd'.repeat(64) },
+            { instanceId: 'base1', matrix: identity, expectedMeshSha256: 'e'.repeat(64) },
+          ],
+        }}
+      />
+    </I18nContext.Provider>,
+  )
+  expect(html).toContain('View collision in full assembly')
+  expect(html).toContain('verifies both witness mesh hashes')
+  expect(html).toContain('No export or model call')
+  expect(html).not.toContain('<canvas')
+})
+
+test('server-bound sampled source poses expose a lazy full-scene selector', () => {
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: 'en', setLocale() {}, t: createTranslator('en') }}>
+      <AssemblySceneAction
+        jobId="job"
+        sourceSha256={'a'.repeat(64)}
+        specSha256={'b'.repeat(64)}
+        measuredArchive={{ sha256: 'e'.repeat(64), base64: 'dGVzdA==' }}
+        poseSequence={{
+          label: 'Nine-pose slider-crank sample viewer',
+          protocolSha256: 'c'.repeat(64),
+          bindingSha256: 'd'.repeat(64),
+          cases: [
+            { id: 'angle-0', angleDeg: 0, status: 'PASS', reason: 'measured', transforms: { base1: identity } },
+            { id: 'angle-40', angleDeg: 40, status: 'PASS', reason: 'measured', transforms: { base1: identity } },
+          ],
+        }}
+      />
+    </I18nContext.Provider>,
+  )
+  expect(html).toContain('View sampled poses in full assembly')
+  expect(html).toContain('Shows the original part meshes from the sampled source-pose inspection.')
+  expect(html).not.toContain('dGVzdA==')
+  expect(html).not.toContain('<canvas')
 })
 
 test('stale evidence cannot appear current; Chinese labels are available', () => {
@@ -169,6 +245,17 @@ test('the archive download appears only for a current source and refuses ignored
   expect(invalid.error).toContain('unavailable')
 })
 
+test('a current source in human review can be measured without offering export or snapshot creation', () => {
+  const sha = 'a'.repeat(64)
+  const data = { spec, stale: false, sourceSha256: sha, currentSourceSha256: sha, specSha256: 'c'.repeat(64), evidence }
+  const html = render(data, 'en', 'job', false, true)
+  expect(html).toContain('Run assembly geometry checks')
+  expect(html).toContain('View saved evidence')
+  expect(html).not.toContain('Download all parts (ZIP)')
+  expect(html).not.toContain('Save new evidence snapshot')
+  expect(render({ ...data, stale: true }, 'en', 'job', false, true)).not.toContain('Run assembly geometry checks')
+})
+
 test('layout download is shown only for a current fully generated assembly', () => {
   const sha = 'a'.repeat(64)
   const data = { spec: { ...spec, parts: spec.parts.filter(part => part.source === 'generated'), instances: spec.instances.filter(instance => instance.partId === 'base'), connections: [] }, stale: false, sourceSha256: sha, currentSourceSha256: sha, specSha256: 'c'.repeat(64), evidence }
@@ -181,6 +268,131 @@ test('layout download is shown only for a current fully generated assembly', () 
   expect(missingPurchased).toContain('Layout STL unavailable: purchased instances have no geometry')
   expect(missingPurchased).not.toContain('Download assembly layout (STL)')
   expect(missingPurchased).toContain('Download all parts (ZIP)')
+})
+
+test('full assembly 3D scene is explicit and unavailable when instance geometry is missing', () => {
+  const sha = 'a'.repeat(64)
+  const generated = {
+    ...spec,
+    parts: spec.parts.filter(part => part.source === 'generated'),
+    instances: spec.instances.filter(instance => instance.partId === 'base'),
+    connections: [],
+  }
+  const data = {
+    spec: generated,
+    stale: false,
+    sourceSha256: sha,
+    currentSourceSha256: sha,
+    specSha256: 'c'.repeat(64),
+    evidence,
+  }
+  const html = render(data, 'en', 'job')
+  expect(html).toContain('View full assembly in 3D')
+  expect(html).toContain('verifies every STL hash and places every generated instance')
+  expect(html).toContain('No export or model call')
+  expect(html).not.toContain('<canvas')
+  expect(render({ ...data, stale: true }, 'en', 'job')).not.toContain('View full assembly in 3D')
+  expect(render(data, 'en', 'job', false)).not.toContain('View full assembly in 3D')
+  expect(render(data, 'en', undefined)).not.toContain('View full assembly in 3D')
+  const missing = render({ ...data, spec }, 'en', 'job')
+  expect(missing).toContain('Full assembly scene unavailable')
+  expect(missing).not.toContain('View full assembly in 3D')
+})
+
+test('declared tool access appears only for a current complete generated assembly', () => {
+  const sha = 'a'.repeat(64)
+  const toolSpec = {
+    ...spec,
+    parts: spec.parts.map(part => ({ ...part, source: 'generated' })),
+    toolAccess: {
+      toolRadiusMm: 0.5,
+      toolLengthMm: 8,
+      segments: 16,
+      fromMm: 12,
+      contactMm: 0.3,
+      contactToleranceMm: 0.5,
+      samples: 12,
+      approaches: [{ id: 'pin_top', instanceId: 'pin1', direction: [0, 0, 1] }],
+    },
+  }
+  const data = {
+    spec: toolSpec,
+    stale: false,
+    sourceSha256: sha,
+    currentSourceSha256: sha,
+    specSha256: 'c'.repeat(64),
+    evidence,
+  }
+  const html = render(data, 'en', 'job')
+  expect(html).toContain('Sampled tool access')
+  expect(html).toContain('Run sampled tool-access check')
+  expect(html).toContain('disabled=""')
+  expect(html).not.toContain('Tool access: PASS')
+  expect(render({ ...data, stale: true }, 'en', 'job')).not.toContain('Sampled tool access')
+  expect(render(data, 'en', 'job', false)).not.toContain('Sampled tool access')
+  expect(render({ ...data, spec }, 'en', 'job')).not.toContain('Sampled tool access')
+})
+
+test('full assembly scene labels placed instances and declared allowed contacts without approval', () => {
+  const html = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: 'en', setLocale() {}, t: createTranslator('en') }}>
+      <AssemblySceneViewer scene={{
+        parts: [{
+          partId: 'base',
+          name: 'Base',
+          stl: new Uint8Array(),
+          sha256: 'a'.repeat(64),
+          triangleCount: 12,
+        }],
+        instances: [
+          { instanceId: 'base1', partId: 'base', matrix: identity },
+          { instanceId: 'base2', partId: 'base', matrix: identity },
+        ],
+        allowedContacts: [{
+          connectionId: 'joint',
+          a: 'base1',
+          b: 'base2',
+          allowedContact: ['base1', 'base2'],
+        }],
+        focus: {
+          label: 'remove_pin · sampled collision pose #7',
+          collision: 'INTERSECT',
+          instanceIds: ['base1', 'base2'],
+          witnessCentroidPointMm: [1, 2, 3],
+          overrides: [
+            { instanceId: 'base1', matrix: identity, expectedMeshSha256: 'a'.repeat(64) },
+            { instanceId: 'base2', matrix: identity, expectedMeshSha256: 'a'.repeat(64) },
+          ],
+        },
+        poseSequence: {
+          label: 'Nine-pose slider-crank sample viewer',
+          protocolSha256: 'c'.repeat(64),
+          bindingSha256: 'd'.repeat(64),
+          cases: [
+            { id: 'angle-0', angleDeg: 0, status: 'PASS', reason: 'measured', transforms: { base1: identity, base2: identity } },
+            { id: 'angle-40', angleDeg: 40, status: 'PASS', reason: 'measured', transforms: { base1: identity, base2: identity } },
+          ],
+        },
+        sourceSha256: 'b'.repeat(64),
+        specificationSha256: 'c'.repeat(64),
+        archiveSha256: 'd'.repeat(64),
+      }} />
+    </I18nContext.Provider>,
+  )
+  expect(html).toContain('Full generated-part assembly scene')
+  expect(html).toContain('1 part design(s), 2 placed instance(s)')
+  expect(html).toContain('joint: base1 ↔ base2')
+  expect(html).toContain('Contact depth, force, continuous clearance and physical fit remain unverified.')
+  expect(html).toContain('remove_pin · sampled collision pose #7')
+  expect(html).toContain('Highlighted instances')
+  expect(html).toContain('Cyan marker')
+  expect(html).toContain('Sampled source pose')
+  expect(html).toContain('0.000° · PASS')
+  expect(html).toContain('Play sampled sequence')
+  expect(html).toContain('Previous sample')
+  expect(html).toContain('Next sample')
+  expect(html).toContain('Sample 1 of 2')
+  expect(html).not.toContain('<canvas')
 })
 
 test('layout request preserves hashes and reports conflicts and incomplete geometry', async () => {
@@ -269,7 +481,20 @@ test('evidence archive actions are explicit and do not claim verified functional
   expect(html).not.toContain('Matches current versions')
   expect(html).toContain('re-runs the measurements on the server')
   expect(render({ ...data, stale: true }, 'en', 'job')).not.toContain('Save new evidence snapshot')
-  expect(render(data, 'en', 'job', false)).not.toContain('View saved evidence')
+})
+
+test('keeps saved evidence readable while the job awaits review or the assembly is stale', () => {
+  const sha = 'a'.repeat(64)
+  const data = { spec, stale: false, sourceSha256: sha, currentSourceSha256: sha, specSha256: 'b'.repeat(64) }
+  for (const html of [
+    render(data, 'en', 'job', false),
+    render({ ...data, stale: true, currentSourceSha256: 'c'.repeat(64) }, 'en', 'job'),
+  ]) {
+    expect(html).toContain('View saved evidence')
+    expect(html).not.toContain('Save new evidence snapshot')
+    expect(html).not.toContain('View collision in full assembly')
+    expect(html).not.toContain('Download all parts (ZIP)')
+  }
 })
 
 test('snapshot history loading and saving are authenticated and reject mismatched artifacts', async () => {

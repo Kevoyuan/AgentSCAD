@@ -39,6 +39,11 @@ describe("isolated assembly part rendering", () => {
       await fs.writeFile(output, "solid x\n facet normal 0 0 1\n endfacet\nendsolid x\n");
       return "";
     } })).rejects.toThrow("empty or invalid STL");
+    await expect(renderAssemblyParts({
+      scadSource: "cube(1);",
+      parts: [{ partId: "guide_front", selector: "guide" }],
+      render: async () => { throw new Error("OpenSCAD failed: current top level object is empty."); },
+    })).rejects.toThrow("Part guide_front (selector guide) produced an empty STL.");
   });
 
   test("rejects malformed contracts before running OpenSCAD", async () => {

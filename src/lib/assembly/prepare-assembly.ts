@@ -227,6 +227,10 @@ export async function prepareAssembly(input: {
     const measurement = measureRevoluteFit({
       spec, connectionId: requirement.connectionId, meshes,
       boreInstanceId: requirement.boreInstanceId, stationsMm: requirement.stationsMm,
+      boreIdentityToleranceMm: requirement.boreIdentityToleranceMm,
+      boreContinuityMaxGapMm: requirement.boreContinuityMaxGapMm,
+      boreContinuityRadialSamples: requirement.boreContinuityRadialSamples,
+      boreContinuousClearanceRadiusFactor: requirement.boreContinuousClearanceRadiusFactor,
     });
     const assessment = assessFit(measurement, requirement);
     const gated = applyContractGate(assessment.status, assessment.reason, gateReason);
@@ -237,6 +241,8 @@ export async function prepareAssembly(input: {
       status: gated.status,
       reason: gated.reason,
       measuredStatus: assessment.status,
+      boreInstanceId: measurement.bore?.instanceId ?? null,
+      shaftInstanceId: measurement.shaft?.instanceId ?? null,
       stationsMm: measurement.stationsMm,
       stationSource: measurement.stationSource ?? "not-selected",
       stationFrame: measurement.stationFrame ?? null,
@@ -246,6 +252,9 @@ export async function prepareAssembly(input: {
       axisOffsetMm: measurement.axis?.offsetMm ?? null,
       axisAngleDeg: measurement.axis?.angleDeg ?? null,
       seedOffsetMm: measurement.bore?.seedOffsetMm ?? null,
+      boreIdentity: measurement.boreIdentity,
+      boreContinuity: measurement.boreContinuity,
+      continuousBoreClearance: measurement.continuousBoreClearance,
       radialEnclosure: measurement.radialEnclosure ?? null,
       boreRoleCheck: measurement.bore?.roleCheck ?? null,
       shaftRoleCheck: measurement.shaft?.roleCheck ?? null,
@@ -272,7 +281,14 @@ export async function prepareAssembly(input: {
     continuousMaxDepth: input.continuousMaxDepth,
     maxContinuousIntervals: input.maxContinuousIntervals,
   };
-  const declaredDisassembly = checkDeclaredPoseDisassembly(pathOptions);
+  // Native screw-out fixtures need more wall time for dense triangle checks.
+  // Keep one deadline for the sequence without widening geometric tolerances.
+  const hasScrewRemoval = spec.operations.some(operation =>
+    operation.action === "disassemble" && operation.screwTrajectory !== undefined);
+  const declaredDisassembly = checkDeclaredPoseDisassembly({
+    ...pathOptions,
+    budgetMs: hasScrewRemoval ? 15_000 : undefined,
+  });
   const declaredAssembly = checkDeclaredPoseAssembly(pathOptions);
   const declaredAssemblyEvidence = applyContractGate(declaredAssembly.status, declaredAssembly.reason, gateReason);
   const declaredPathEvidence = applyContractGate(declaredDisassembly.status, declaredDisassembly.reason, gateReason);
@@ -325,9 +341,15 @@ export async function prepareAssembly(input: {
   const uncheckedConnections=spec.connections.filter(connection=>!fits.some(fit=>fit.connectionId===connection.id));
   const jointFrameEvidence=combine([...fits.map(fit=>fit.jointFrames.status),...(uncheckedConnections.length?["NOT_RUN" as const]:[])],
     [...fits.map(fit=>`${fit.connectionId}: ${fit.jointFrames.reason}`),...(uncheckedConnections.length?[`No measured axes for: ${uncheckedConnections.map(connection=>connection.id).join(", ")}.`]:[])],"No actual joint feature axes were measured.");
+  const fittedIdentityStatuses = fits.map(fit => fit.boreIdentity.status === "BOUND" ? "PASS" as const : "NOT_RUN" as const);
+  const fittedIdentityReasons = fits.map(fit => `${fit.connectionId}: ${fit.boreIdentity.reason}`);
+  const fittedContinuityStatuses = fits.map(fit => fit.boreContinuity.status);
+  const fittedContinuityReasons = fits.map(fit => `${fit.connectionId}: ${fit.boreContinuity.reason}`);
+  const fittedContinuousClearanceStatuses = fits.map(fit => fit.continuousBoreClearance.status);
+  const fittedContinuousClearanceReasons = fits.map(fit => `${fit.connectionId}: ${fit.continuousBoreClearance.reason}`);
   const assemblyEvidence = combine(
-    [reconstructionEvidence.status,...fits.map((fit) => fit.status as EvidenceStatus),...(spec.connections.length?[jointFrameEvidence.status]:[]), ...(uncheckedConnections.length?["NOT_RUN" as const]:[]),...(spec.translationProbes?.length?[translationProbes.status]:[])],
-    [`reconstruction: ${reconstructionEvidence.reason}`,...fits.map((fit) => `${fit.connectionId}: ${fit.reason}`),...(spec.connections.length?[`joint frames: ${jointFrameEvidence.reason}`]:[]),...(uncheckedConnections.length?[`Connection features were not measured: ${uncheckedConnections.map(connection=>connection.id).join(", ")}.`]:[]),...(spec.translationProbes?.length?[`translation probes: ${translationProbes.reason}`]:[])],
+    [reconstructionEvidence.status,...fits.map((fit) => fit.status as EvidenceStatus),...fittedIdentityStatuses,...fittedContinuityStatuses,...fittedContinuousClearanceStatuses,...(spec.connections.length?[jointFrameEvidence.status]:[]), ...(uncheckedConnections.length?["NOT_RUN" as const]:[]),...(spec.translationProbes?.length?[translationProbes.status]:[])],
+    [`reconstruction: ${reconstructionEvidence.reason}`,...fits.map((fit) => `${fit.connectionId}: ${fit.reason}`),...fittedIdentityReasons,...fittedContinuityReasons,...fittedContinuousClearanceReasons,...(spec.connections.length?[`joint frames: ${jointFrameEvidence.reason}`]:[]),...(uncheckedConnections.length?[`Connection features were not measured: ${uncheckedConnections.map(connection=>connection.id).join(", ")}.`]:[]),...(spec.translationProbes?.length?[`translation probes: ${translationProbes.reason}`]:[])],
     "Declared poses and connections were not checked against geometry.",
   );
   const mechanismDimensions = measureSliderCrankDimensions({ spec, meshes });
@@ -356,10 +378,18 @@ export async function prepareAssembly(input: {
     fits,
     fitBinding: {
       method: "contract-revolute-fit-binding/v1",
-      status: "NOT_RUN" as const,
-      required: false,
-      reason: "The phase compatibility layer does not bind a contract-derived fit requirement.",
-      featureIdentityStatus: "NOT_RUN" as const,
+      status: fits.length ? "READY" as const : "NOT_RUN" as const,
+      required: fits.length > 0,
+      reason: fits.length
+        ? "Candidate fit measurements are bound to declared connection and bore instances. Feature identity is reported separately from numeric fit."
+        : "No frozen fit requirement was supplied.",
+      featureIdentityStatus: fits.length === 0
+        ? "NOT_RUN" as const
+        : fits.some(fit => fit.boreIdentity.status === "AMBIGUOUS")
+          ? "AMBIGUOUS" as const
+          : fits.every(fit => fit.boreIdentity.status === "BOUND")
+            ? "BOUND" as const
+            : "NOT_RUN" as const,
     },
     kinematics,
     sourceMotion,

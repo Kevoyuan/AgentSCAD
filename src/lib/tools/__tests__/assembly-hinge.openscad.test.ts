@@ -303,6 +303,9 @@ describe("original axial hinge with native OpenSCAD", () => {
     // L1: the request becomes a contract, and a human confirms it unchanged.
     const derived = deriveRequirementContract({ request });
     const confirmed = normalizeConfirmedContract(derived, derived);
+    spec.connections[0].boreIdentityToleranceMm = 0.25;
+    spec.connections[0].boreContinuityMaxGapMm = 0.25;
+    spec.connections[0].boreContinuousClearanceRadiusFactor = 0.8;
     const scadSource = `/* AGENTSCAD_ASSEMBLY_V1\n${JSON.stringify(spec)}\nEND_AGENTSCAD_ASSEMBLY */\n${fixture}`;
 
     // L2/L3/L4: fit, path and motion are measured from the rendered meshes.
@@ -388,8 +391,18 @@ describe("original axial hinge with native OpenSCAD", () => {
   test("a measured motion failure is repaired, guarded and measured again", async () => {
     const spec = await hingeSpec();
     spec.connections[0].range = { min: -180, max: 180, unit: "deg" };
+    spec.connections[0].boreIdentityToleranceMm = 0.25;
+    spec.connections[0].boreContinuityMaxGapMm = 0.25;
+    spec.connections[0].boreContinuousClearanceRadiusFactor = 0.8;
     spec.motions[0].range = { min: -180, max: 180, unit: "deg" };
-    const fits = [{ connectionId: "hinge", boreInstanceId: "moving-instance", diametralClearanceMm: { min: 0.35, max: 0.45 } }];
+    const fits = [{
+      connectionId: "hinge",
+      boreInstanceId: "moving-instance",
+      diametralClearanceMm: { min: 0.35, max: 0.45 },
+      boreIdentityToleranceMm: 0.25,
+      boreContinuityMaxGapMm: 0.25,
+      boreContinuousClearanceRadiusFactor: 0.8,
+    }];
 
     // The fixed part is a round base with a stop post at radius 15 mm, 60° round.
     // Only the arm length differs between the two sources.

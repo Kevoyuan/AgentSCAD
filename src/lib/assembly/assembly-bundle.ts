@@ -1,3 +1,4 @@
+import { matchesToolAccessMeshes, parseToolAccessEvidence, type StoredToolAccessEvidence } from "./tool-access-evidence";
 import { createHash } from "crypto";
 import { strToU8, zipSync, type Zippable } from "fflate";
 import { prepareAssembly, type AssemblyFitRequirement } from "./prepare-assembly";
@@ -9,6 +10,7 @@ import { canonicalJson } from "../canonical-json";
 import { prepareContractAssembly } from "./prepare-contract-assembly";
 import type { checkDeclaredPoseDisassembly } from "./declared-pose-disassembly";
 import { createSourcePoseArchive } from "./source-pose-archive";
+import { gearMeshPath, matchesGearDeclaration, matchesGearMesh, parseGearEvidence, type GearEvidence } from "./gear-evidence";
 
 /** Exporting N identical files labelled as different parts would be a lie, so it is refused. */
 export class AssemblyIdentityError extends Error {
@@ -79,6 +81,7 @@ function readme(
     contract?: { evidenceCurrent: boolean | null; reason: string; binding?: { sha256: string; revision: number; requestSha256: string } | null };
     evidence: Record<string, { status: string; reason?: string }>;
     sourcePoseArchive?: { status: string; reason: string; files?: Array<{ path: string }> };
+    gearEvidence?: GearEvidence;
     mechanismDimensions?: { status: string; crankRadiusMm: number | null; rodLengthMm: number | null };
   },
   parts: RenderedAssemblyPart[],
@@ -129,6 +132,10 @@ function readme(
     ...(manifest.sourcePoseArchive ? ["", `Source-pose mesh archive ${manifest.sourcePoseArchive.status}`,
       manifest.sourcePoseArchive.reason,
       ...(manifest.sourcePoseArchive.files?.length ? ["Captured meshes, inputs and hashes are indexed in evidence/source-poses.json."] : [])] : []),
+    ...(manifest.gearEvidence ? ["", `Saved gear sampling: ${manifest.gearEvidence.report.status}`,
+      manifest.gearEvidence.meshRetention === "COMPLETE"
+        ? "Captured gear STL meshes are indexed by input and instance under gear-evidence/. Remeasure with bun run cad:assembly:verify path/to/assembly.zip --remeasure-gear"
+        : "Gear mesh digests are recorded. The capture exceeded the 8 MiB mesh limit."] : []),
     "",
     `sourceSha256: ${manifest.sourceSha256}`,
     `specificationSha256: ${manifest.specificationSha256}`,
@@ -162,6 +169,8 @@ export async function buildAssemblyBundle(input: {
   reconstructionBudgetMs?: number;
   /** Fixes archive timestamps; identical evidence produces identical bytes. */
   modifiedAt?: Date;
+  toolAccessEvidence?: StoredToolAccessEvidence;
+  gearEvidence?: { evidence: GearEvidence; files: ReadonlyMap<string, Buffer> | null };
   /** Runs before selector refusal so a failed check can still be recorded. */
   onPrepared?:(prepared:Awaited<ReturnType<typeof prepareAssembly>>)=>Promise<void|{id:string;reportSha256:string}>;
 }) {
@@ -204,8 +213,35 @@ export async function buildAssemblyBundle(input: {
     files[`${part.partId}.stl`] = [new Uint8Array(part.stl), { level: 0, mtime }];
   }
   const triangles = new Map(prepared.parts.map((part) => [part.partId, part.triangleCount]));
+  const candidate = parseToolAccessEvidence(input.toolAccessEvidence);
+  const toolAccessEvidence = candidate &&
+    candidate.sourceSha256 === prepared.manifest.sourceSha256 &&
+    candidate.specSha256 === prepared.manifest.specificationSha256 &&
+    candidate.contractSha256 === prepared.manifest.contract.binding?.sha256 &&
+    candidate.confirmedRequirementCurrent === prepared.manifest.contract.evidenceCurrent &&
+    matchesToolAccessMeshes(candidate, prepared.spec, new Map(prepared.parts.map(part => [
+      part.partId, createHash("sha256").update(part.stl).digest("hex"),
+    ]))) ? candidate : undefined;
+  const gearCandidate = parseGearEvidence(input.gearEvidence?.evidence);
+  const gearFiles = input.gearEvidence?.files;
+  const gearEvidence = gearCandidate &&
+    gearCandidate.sourceSha256 === prepared.manifest.sourceSha256 &&
+    gearCandidate.specSha256 === prepared.manifest.specificationSha256 &&
+    gearCandidate.contractSha256 === prepared.manifest.contract.binding?.sha256 &&
+    gearCandidate.confirmedRequirementCurrent === prepared.manifest.contract.evidenceCurrent &&
+    matchesGearDeclaration(gearCandidate, prepared.spec) &&
+    (gearCandidate.meshRetention === "OMITTED_LIMIT" || (gearFiles?.size === gearCandidate.meshes.length &&
+      gearCandidate.meshes.every(mesh => {
+        const bytes = gearFiles.get(gearMeshPath(gearCandidate.binding, mesh));
+        return bytes && matchesGearMesh(mesh, bytes);
+      }))) ? gearCandidate : undefined;
+  if (gearEvidence?.meshRetention === "COMPLETE" && gearFiles) {
+    for (const [path, bytes] of gearFiles) files[path] = [new Uint8Array(bytes), { level: 0, mtime }];
+  }
   const manifest = {
     ...prepared.manifest,
+    ...(toolAccessEvidence ? { toolAccessEvidence } : {}),
+    ...(gearEvidence ? { gearEvidence } : {}),
     ...(verificationRecord?{verificationRecord}:{}),
     // Raw render timing remains in the prepared result; it must not change
     // archive bytes when the measured geometry and verdict are identical.

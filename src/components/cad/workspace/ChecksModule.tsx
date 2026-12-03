@@ -35,10 +35,11 @@ import { englishTranslator, type Translator } from '@/lib/i18n'
 import * as React from 'react'
 import { ChevronRight, CheckCircle2, Eye, Info, RefreshCw, XCircle } from 'lucide-react'
 import { Job, JobOutcomeSummary, ValidationResult, getValidationEvidenceStatus, parseJSON } from '@/components/cad/types'
-import { fetchJobOutcomeSummary, recordJobOutcome } from '@/components/cad/api'
+import { fetchJobOutcomeSummary, recordJobOutcome, visualReviewSheetUrl } from '@/components/cad/api'
 import { cn } from '@/lib/utils'
 import { useArtifactSize, downloadArtifact } from './artifacts'
 import { JobAssemblyDetails } from './AssemblyDetails'
+import type { ApplyRepairCandidate } from './AssemblyRepairPanel'
 import { JobRequirementContract } from './RequirementContract'
 import { staleAssemblyValidation } from '@/lib/requirements/validation-staleness'
 import {
@@ -81,6 +82,21 @@ interface VerdictRow {
   word: string
   tone: VerdictTone
   detail: string
+}
+
+interface StoredVisualReview {
+  review_transport?: "preview" | "contact_sheet" | "independent_views"
+  repair_eligible?: boolean
+  review_escalation?: {
+    reason: "low_confidence" | "ambiguous_location" | "missing_view_or_location"
+  }
+  review_packet?: {
+    sourceSha256: string
+    stlSha256: string
+    sheetSha256: string
+    evidenceSha256: string
+    quadrants: string[]
+  }
 }
 
 function classify(result: ValidationResult): VerdictRow {
@@ -148,6 +164,7 @@ export function ChecksModule({
   onOpenVersions,
   onRepair,
   onVisualRepair,
+  onApplyCandidate,
 }: {
   job: Job
   isProcessing: boolean
@@ -158,6 +175,7 @@ export function ChecksModule({
   onRepair?: () => void
   /** the separate user-triggered VLM path */
   onVisualRepair?: () => void
+  onApplyCandidate?: ApplyRepairCandidate
 }) {
   const { t } = useI18n()
   const [requirementChange, setRequirementChange] = React.useState<{ jobId: string; validationResults: string | null; hash: string; revision: number } | null>(null)
@@ -171,6 +189,11 @@ export function ChecksModule({
     () => parseJSON<ValidationResult[]>(visibleJob.validationResults, []),
     [visibleJob.validationResults]
   )
+  const visualReview = React.useMemo(
+    () => parseJSON<StoredVisualReview | null>(visibleJob.visualRepairReportJson, null),
+    [visibleJob.visualRepairReportJson]
+  )
+  const reviewPacket = visualReview?.review_packet
 
   const verdicts = React.useMemo(() => {
     const rows: VerdictRow[] = []
@@ -203,6 +226,9 @@ export function ChecksModule({
   const canJudge = built && !hasBlocker && !isProcessing
   const { summary, decide, pending } = useJobOutcome(job.id, canJudge)
   const decision = summary?.latestDecision?.kind ?? null
+  const openVisualReview = React.useCallback(() => {
+    window.open(visualReviewSheetUrl(job.id), '_blank', 'noopener,noreferrer')
+  }, [job.id])
 
   return (
     <div className="px-[11px]">
@@ -241,7 +267,7 @@ export function ChecksModule({
                 disabled={isProcessing}
                 onClick={onVisualRepair}
                 title={t(
-                  "Visual repair — sends the rendered part to the vision model for a visual review and a repair."
+                  "Visual repair — sends four fixed views to the vision model for a visual review and a repair."
                 )}
                 icon={<Eye className="h-[14px] w-[14px]" aria-hidden="true" />}
               >
@@ -252,7 +278,38 @@ export function ChecksModule({
           <p className="mt-[7px] text-[11px] leading-[1.45] text-[var(--shell-text-label)]">
             {onRepair
               ? t("Rebuilds the failing geometry, then re-runs every check.")
-              : t("Asks the vision model to review the render, then rebuilds the part.")}
+              : t("Asks the vision model to review a four-view sheet, then rebuilds the part.")}
+          </p>
+        </div>
+      )}
+
+      {reviewPacket && built && (
+        <div className="pt-[2px] pb-[9px] border-b border-[color:var(--shell-hairline)]">
+          <SectionHeading
+            meta={t("STL + 4 views")}
+          >
+            {t("Visual review evidence")}
+          </SectionHeading>
+          <ActionButton
+            variant="quiet"
+            onClick={openVisualReview}
+            title={t("Open the labelled 2x2 contact sheet generated from the current STL.")}
+            icon={<Eye className="h-[14px] w-[14px]" aria-hidden="true" />}
+          >
+            {t("View 2x2 review sheet")}
+          </ActionButton>
+          <p className="mt-[6px] font-mono text-[9px] leading-[1.45] text-[var(--shell-text-label)]">
+            {t("STL {0} · sheet {1}", {
+              0: reviewPacket.stlSha256.slice(0, 10),
+              1: reviewPacket.sheetSha256.slice(0, 10),
+            })}
+          </p>
+          <p className="mt-[5px] text-[10px] leading-[1.45] text-[var(--shell-text-label)]">
+            {visualReview.repair_eligible === false
+              ? t("Independent views did not resolve the location. Manual review is required.")
+              : visualReview.review_transport === "independent_views"
+              ? t("Independent views were used after the contact sheet could not localize the finding.")
+              : t("Bounded visual triage. Side or location ambiguity requires independent views or measurement.")}
           </p>
         </div>
       )}
@@ -416,7 +473,9 @@ export function ChecksModule({
         if (changed) setRequirementChange(current => ({ jobId: job.id, validationResults: job.validationResults ?? null, hash, revision: (current?.revision ?? 0) + 1 }))
       }} />
 
-      <JobAssemblyDetails key={job.id} jobId={job.id} revision={`${job.updatedAt ?? ''}:${requirementChange?.jobId === job.id ? requirementChange.revision : 0}`} canExport={job.state === 'DELIVERED' && !hasDraftChanges && !isProcessing} />
+      <JobAssemblyDetails key={job.id} jobId={job.id} revision={`${job.updatedAt ?? ''}:${requirementChange?.jobId === job.id ? requirementChange.revision : 0}`}
+        canExport={job.state === 'DELIVERED' && !hasDraftChanges && !isProcessing}
+        canInspectReview={job.state === 'HUMAN_REVIEW' && !hasDraftChanges && !isProcessing} onApplyCandidate={onApplyCandidate} />
 
       {/* ── Outputs: pinned footer ───────────────────────────────────────── */}
       {/* One row, three equal actions, no wrapping and no mid-button cut by the

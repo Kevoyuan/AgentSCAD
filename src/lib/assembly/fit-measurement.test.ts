@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { tubeStl } from "../geometry/__tests__/solids";
+import { boxStl, mergeStl, translateStl, tubeStl } from "../geometry/__tests__/solids";
 import { prismStl } from "../geometry/__tests__/prism";
 import { assessFit, measureRevoluteFit } from "./fit-measurement";
 import { validateAssemblySpec } from "./assembly-spec";
@@ -7,7 +7,14 @@ import { validateAssemblySpec } from "./assembly-spec";
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const axisFrame = { origin: [0, 0, 0] as [number, number, number], direction: [0, 0, 1] as [number, number, number] };
 
-function spec(options: { shaftTransform?: number[]; frameB?: typeof axisFrame | null } = {}) {
+function spec(options: {
+  shaftTransform?: number[];
+  frameB?: typeof axisFrame | null;
+  boreIdentityToleranceMm?: number;
+  boreContinuityMaxGapMm?: number;
+  boreContinuityRadialSamples?: number;
+  boreContinuousClearanceRadiusFactor?: number;
+} = {}) {
   return {
     schemaVersion: 1, units: "mm", coordinateSystem: "right-handed",
     parts: [
@@ -23,6 +30,31 @@ function spec(options: { shaftTransform?: number[]; frameB?: typeof axisFrame | 
       id: "joint", type: "revolute", a: "bore-instance", b: "shaft-instance",
       frameA: axisFrame, frameB: options.frameB === undefined ? axisFrame : options.frameB,
       range: { min: -45, max: 45, unit: "deg" }, pitchMm: null, ratio: null, allowedContact: [],
+      ...(options.boreIdentityToleranceMm !== undefined
+        ? {
+            boreInstanceId: "bore-instance",
+            boreIdentityToleranceMm: options.boreIdentityToleranceMm,
+          }
+        : {}),
+      ...(options.boreContinuityMaxGapMm !== undefined
+        ? {
+            boreInstanceId: "bore-instance",
+            boreContinuityMaxGapMm: options.boreContinuityMaxGapMm,
+          }
+        : {}),
+      ...(options.boreContinuityRadialSamples !== undefined
+        ? {
+            boreInstanceId: "bore-instance",
+            boreContinuityMaxGapMm: options.boreContinuityMaxGapMm ?? 0.25,
+            boreContinuityRadialSamples: options.boreContinuityRadialSamples,
+          }
+        : {}),
+      ...(options.boreContinuousClearanceRadiusFactor !== undefined
+        ? {
+            boreInstanceId: "bore-instance",
+            boreContinuousClearanceRadiusFactor: options.boreContinuousClearanceRadiusFactor,
+          }
+        : {}),
     }],
     motions: [], operations: [], manufacturing: null, assumptions: [], unknowns: [],
   };
@@ -41,6 +73,7 @@ describe("revolute fit measurement", () => {
     expect(legacy.success).toBe(true);
     if (!legacy.success) throw new Error("Invalid legacy fixture");
     expect(Object.hasOwn(legacy.data.connections[0], "fitStationsMm")).toBe(false);
+    expect(Object.hasOwn(legacy.data.connections[0], "boreIdentityToleranceMm")).toBe(false);
     const base = spec();
     const declared = { ...base, connections: base.connections.map(connection => ({ ...connection, fitStationsMm: [1,3,9] })) };
     const result = measureRevoluteFit({ spec: declared, connectionId: "joint", meshes, boreInstanceId: "bore-instance" });
@@ -74,6 +107,47 @@ describe("revolute fit measurement", () => {
       const declared = { ...base, connections: base.connections.map(connection => ({ ...connection, fitStationsMm })) };
       expect(validateAssemblySpec(declared).success).toBe(false);
     }
+    for (const boreIdentityToleranceMm of [0, -1, 5.01, Infinity]) {
+      const declared = { ...base, connections: base.connections.map(connection => ({
+        ...connection, boreInstanceId: "bore-instance", boreIdentityToleranceMm,
+      })) };
+      expect(validateAssemblySpec(declared).success).toBe(false);
+    }
+    for (const boreContinuityMaxGapMm of [0, -1, 5.01, Infinity]) {
+      const declared = { ...base, connections: base.connections.map(connection => ({
+        ...connection, boreInstanceId: "bore-instance", boreContinuityMaxGapMm,
+      })) };
+      expect(validateAssemblySpec(declared).success).toBe(false);
+    }
+    for (const boreContinuityRadialSamples of [-1, 65, 1.5]) {
+      const declared = { ...base, connections: base.connections.map(connection => ({
+        ...connection, boreInstanceId: "bore-instance", boreContinuityMaxGapMm: 0.25,
+        boreContinuityRadialSamples,
+      })) };
+      expect(validateAssemblySpec(declared).success).toBe(false);
+    }
+    for (const boreContinuousClearanceRadiusFactor of [0.09, 0.99, Number.NaN]) {
+      const declared = { ...base, connections: base.connections.map(connection => ({
+        ...connection, boreInstanceId: "bore-instance", boreContinuousClearanceRadiusFactor,
+      })) };
+      expect(validateAssemblySpec(declared).success).toBe(false);
+    }
+    const missingRole = { ...base, connections: base.connections.map(connection => ({
+      ...connection, boreIdentityToleranceMm: 0.25,
+    })) };
+    expect(validateAssemblySpec(missingRole).success).toBe(false);
+    const missingRoleForGap = { ...base, connections: base.connections.map(connection => ({
+      ...connection, boreContinuityMaxGapMm: 0.25,
+    })) };
+    expect(validateAssemblySpec(missingRoleForGap).success).toBe(false);
+    const radialWithoutGap = { ...base, connections: base.connections.map(connection => ({
+      ...connection, boreInstanceId: "bore-instance", boreContinuityRadialSamples: 16,
+    })) };
+    expect(validateAssemblySpec(radialWithoutGap).success).toBe(false);
+    const factorWithoutRole = { ...base, connections: base.connections.map(connection => ({
+      ...connection, boreContinuousClearanceRadiusFactor: 0.9,
+    })) };
+    expect(validateAssemblySpec(factorWithoutRole).success).toBe(false);
     const outside = { ...base, connections: base.connections.map(connection => ({ ...connection, fitStationsMm: [100,101] })) };
     const result = measureRevoluteFit({ spec: outside, connectionId: "joint", meshes, boreInstanceId: "bore-instance" });
     expect(result.status).toBe("ERROR");
@@ -92,6 +166,191 @@ describe("revolute fit measurement", () => {
     expect(result.axis!.offsetMm).toBeLessThan(1e-3);
     expect(result.axis!.angleDeg).toBeLessThan(1e-3);
     expect(result.bore!.seedOffsetMm).toBeLessThan(1e-3);
+    expect(result.boreIdentity).toMatchObject({
+      status: "NOT_RUN",
+      targetToleranceMm: null,
+      candidateCounts: [],
+    });
+    expect(result.boreContinuity).toMatchObject({
+      status: "NOT_RUN",
+      maxGapMm: null,
+      probeCount: 0,
+    });
+    expect(result.continuousBoreClearance).toMatchObject({
+      status: "NOT_RUN",
+      radiusFactor: null,
+      guardRadiusMm: null,
+    });
+  });
+
+  test("binds the declared bore only when one circular void is independently found", () => {
+    const bore = tubeStl({ innerRadius: 0.2, outerRadius: 0.5, height: 4, segments: 32 });
+    const shaft = prismStl({ radius: 0.15, height: 4, segments: 32, z0: 0 });
+    const result = measureRevoluteFit({
+      spec: spec({ boreIdentityToleranceMm: 0.25 }),
+      connectionId: "joint",
+      meshes: { bore, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(result.status).toBe("MEASURED");
+    expect(result.boreIdentity).toMatchObject({
+      status: "BOUND",
+      candidateCounts: [1, 1, 1],
+      stationsBound: 3,
+    });
+    expect(result.boreIdentity.candidateOffsetsMm).toHaveLength(3);
+    expect(result.boreIdentity.candidateOffsetsMm.every(offsets => offsets.length === 1 && offsets[0] < 1e-4)).toBe(true);
+    expect(result.boreIdentity.maximumCenterOffsetMm).toBeLessThan(1e-4);
+    expect(result.bore!.roleCheck?.status).toBe("OBSERVED");
+    expect(result.bore!.roleCheck?.observedRole).toBe("bore");
+  });
+
+  test("same-size circular voids inside the explicit target tolerance are ambiguous", () => {
+    const target = tubeStl({ innerRadius: 0.2, outerRadius: 0.5, height: 4, segments: 32 });
+    const decoy = translateStl(target, 1.5, 0);
+    const bore = mergeStl(target, decoy);
+    const shaft = prismStl({ radius: 0.15, height: 4, segments: 32, z0: 0 });
+    const narrow = measureRevoluteFit({
+      spec: spec({ boreIdentityToleranceMm: 0.25 }),
+      connectionId: "joint",
+      meshes: { bore, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(narrow.status).toBe("MEASURED");
+    expect(narrow.boreIdentity.status).toBe("BOUND");
+    expect(narrow.boreIdentity.candidateCounts).toEqual([1, 1, 1]);
+
+    const broad = measureRevoluteFit({
+      spec: spec({ boreIdentityToleranceMm: 2 }),
+      connectionId: "joint",
+      meshes: { bore, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(broad.status).toBe("MEASURED");
+    expect(broad.boreIdentity.status).toBe("AMBIGUOUS");
+    expect(broad.boreIdentity.candidateCounts).toEqual([2]);
+    expect(broad.boreIdentity.candidateOffsetsMm[0][0]).toBeLessThan(1e-4);
+    expect(broad.boreIdentity.candidateOffsetsMm[0][1]).toBeCloseTo(1.5, 4);
+    expect(broad.boreIdentity.reason).toContain("2 circular void candidates");
+
+    const boundaryDecoy = mergeStl(target, translateStl(target, 1.5001, 0));
+    const nearBoundary = measureRevoluteFit({
+      spec: spec({ boreIdentityToleranceMm: 1.5 }),
+      connectionId: "joint",
+      meshes: { bore: boundaryDecoy, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(nearBoundary.status).toBe("MEASURED");
+    expect(nearBoundary.boreIdentity.status).toBe("AMBIGUOUS");
+    expect(nearBoundary.boreIdentity.reason).toContain("classification guard");
+
+    const separatedDecoy = mergeStl(target, translateStl(target, 1.5003, 0));
+    const separated = measureRevoluteFit({
+      spec: spec({ boreIdentityToleranceMm: 1.5 }),
+      connectionId: "joint",
+      meshes: { bore: separatedDecoy, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(separated.boreIdentity.status).toBe("BOUND");
+    expect(separated.boreIdentity.nearestOutsideOffsetMm).toBeCloseTo(1.5003, 3);
+    expect(separated.boreIdentity.minimumOutsideMarginMm).toBeGreaterThan(separated.boreIdentity.classificationGuardMm);
+  });
+
+  test("between-station centre sampling detects a solid bridge and never claims full continuity", () => {
+    const bore = tubeStl({ innerRadius: 0.2, outerRadius: 0.5, height: 4, segments: 32 });
+    const shaft = prismStl({ radius: 0.15, height: 4, segments: 32, z0: 0 });
+    const clear = measureRevoluteFit({
+      spec: spec({ boreContinuityMaxGapMm: 0.25 }),
+      connectionId: "joint",
+      meshes: { bore, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(clear.status).toBe("MEASURED");
+    expect(clear.boreContinuity.status).toBe("PASS");
+    expect(clear.boreContinuity.probeCount).toBe(10);
+    expect(clear.boreContinuity.maximumProbeSpacingMm).toBeLessThanOrEqual(0.25);
+    expect(clear.boreContinuity.coverage).toContain("does not prove continuous");
+
+    const bridge = boxStl([-0.1, -0.1, 1.3], [0.1, 0.1, 1.5]);
+    const obstructed = measureRevoluteFit({
+      spec: spec({ boreContinuityMaxGapMm: 0.25 }),
+      connectionId: "joint",
+      meshes: { bore: mergeStl(bore, bridge), shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(obstructed.status).toBe("MEASURED");
+    expect(obstructed.boreContinuity.status).toBe("FAIL");
+    expect(obstructed.boreContinuity.reason).toContain("enters solid material");
+    expect(obstructed.boreContinuity.interruptedAtMm?.[2]).toBeCloseTo(1.4, 4);
+
+    const overBudget = measureRevoluteFit({
+      spec: spec({ boreContinuityMaxGapMm: 0.0005 }),
+      connectionId: "joint",
+      meshes: { bore, shaft },
+      boreInstanceId: "bore-instance",
+      stationsMm: [0.5, 3.5],
+    });
+    expect(overBudget.status).toBe("MEASURED");
+    expect(overBudget.boreContinuity.status).toBe("NOT_RUN");
+    expect(overBudget.boreContinuity.reason).toContain("4096-probe budget");
+  });
+
+  test("radial continuity probes detect an off-centre bridge missed by the axis", () => {
+    const tube = tubeStl({ innerRadius: 0.2, outerRadius: 0.5, height: 4, segments: 32 });
+    const shaft = prismStl({ radius: 0.15, height: 4, segments: 32, z0: 0 });
+    const offCentreBridge = boxStl([0.05, -0.1, 1.35], [0.19, 0.1, 1.45]);
+    const obstructed = mergeStl(tube, offCentreBridge);
+    const centreOnly = measureRevoluteFit({
+      spec: spec({ boreContinuityMaxGapMm: 0.25 }),
+      connectionId: "joint",
+      meshes: { bore: obstructed, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(centreOnly.boreContinuity.status).toBe("PASS");
+
+    const radial = measureRevoluteFit({
+      spec: spec({ boreContinuityMaxGapMm: 0.25, boreContinuityRadialSamples: 16 }),
+      connectionId: "joint",
+      meshes: { bore: obstructed, shaft },
+      boreInstanceId: "bore-instance",
+    });
+    expect(radial.status).toBe("MEASURED");
+    expect(radial.boreContinuity.status).toBe("FAIL");
+    expect(radial.boreContinuity.radialSamples).toBe(16);
+    expect(radial.boreContinuity.maximumSampledRadiusMm).toBeCloseTo(0.1791, 3);
+    expect(radial.boreContinuity.interruptedRingRadiusMm).toBeGreaterThan(0);
+    expect(radial.boreContinuity.interruptedAtMm?.[2]).toBeCloseTo(1.4, 4);
+    expect(radial.boreContinuity.reason).toContain("radial bore probe");
+  });
+
+  test("triangle-cylinder certificates cover a continuous inner channel and reject entering triangles", () => {
+    const tube = tubeStl({ innerRadius: 0.2, outerRadius: 0.5, height: 8, segments: 64 });
+    const shaft = prismStl({ radius: 0.15, height: 8, segments: 64, z0: 0 });
+    const clear = measureRevoluteFit({
+      spec: spec({ boreContinuousClearanceRadiusFactor: 0.9 }),
+      connectionId: "joint",
+      meshes: { bore: tube, shaft },
+      boreInstanceId: "bore-instance",
+      stationsMm: [1, 7],
+    });
+    expect(clear.status).toBe("MEASURED");
+    expect(clear.continuousBoreClearance.status).toBe("PASS");
+    expect(clear.continuousBoreClearance.intervalsCertified).toBe(1);
+    expect(clear.continuousBoreClearance.triangleSlicesTested).toBeGreaterThan(0);
+    expect(clear.continuousBoreClearance.guardRadiusMm).toBeGreaterThan(0.17);
+    expect(clear.continuousBoreClearance.guardRadiusMm).toBeLessThan(0.18);
+
+    const obstructed = mergeStl(tube, boxStl([0.05, -0.1, 3], [0.19, 0.1, 4]));
+    const failed = measureRevoluteFit({
+      spec: spec({ boreContinuousClearanceRadiusFactor: 0.9 }),
+      connectionId: "joint",
+      meshes: { bore: obstructed, shaft },
+      boreInstanceId: "bore-instance",
+      stationsMm: [1, 7],
+    });
+    expect(failed.status).toBe("MEASURED");
+    expect(failed.continuousBoreClearance.status).toBe("FAIL");
+    expect(failed.continuousBoreClearance.intersection?.triangleIndex).toBeGreaterThanOrEqual(0);
   });
 
   test("a frozen band that the geometry does not meet fails, and a wider documented band passes", () => {

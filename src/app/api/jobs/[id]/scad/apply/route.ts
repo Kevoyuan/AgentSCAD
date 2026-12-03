@@ -21,6 +21,10 @@ import {
 import { buildJobQuality } from '@/lib/validation/job-quality'
 import { recordArtifactVersion } from '@/lib/artifacts/artifact-version'
 import type { ParameterDef, RenderedArtifacts } from '@/lib/harness/types'
+import { ASSEMBLY_REPAIR_CHECKER_VERSION, ASSEMBLY_REPAIR_LEDGER_FIELD, parseStoredRepairEvent } from '@/lib/assembly/repair-ledger'
+import { fingerprintRequirementState } from '@/lib/assembly/evidence-snapshot-record'
+import { assemblySourceHash, readAssemblySpecification } from '@/lib/pipeline/assembly-spec-record'
+import { readRequirementContract } from '@/lib/requirements/requirement-contract-record'
 
 export const maxDuration = 300
 
@@ -85,13 +89,40 @@ export async function POST(
     }
 
     const body = await request.json()
-    const nextSource = body?.scadSource
+    const { scadSource: nextSource, repairEventId } = body ?? {}
     if (typeof nextSource !== 'string') {
       return NextResponse.json({ error: 'scadSource must be a string' }, { status: 400 })
     }
 
     if (!canProcessJobState(job.state)) {
       return NextResponse.json({ error: 'Job is already running' }, { status: 409 })
+    }
+    const scadSource = sanitizeGeneratedScadSource(nextSource)
+    if (repairEventId !== undefined) {
+      if (typeof repairEventId !== 'string' || !repairEventId.startsWith('assembly-repair:') || repairEventId.length > 200) {
+        return NextResponse.json({ error: 'Invalid repair review reference' }, { status: 400 })
+      }
+      const row = await db.jobVersion.findFirst({
+        where: { id: repairEventId, jobId: id, field: ASSEMBLY_REPAIR_LEDGER_FIELD },
+        select: { newValue: true },
+      })
+      const event = parseStoredRepairEvent(row?.newValue)
+      if (job.state !== 'DELIVERED' || !event || event.checkerVersion !== ASSEMBLY_REPAIR_CHECKER_VERSION ||
+          event.state !== 'FINISHED' || event.jobId !== id ||
+          event.terminal?.reviewCandidateScad !== scadSource || scadSource !== nextSource ||
+          event.terminal.finalScadSha256 !== assemblySourceHash(scadSource) ||
+          event.sourceSha256 !== assemblySourceHash(job.scadSource)) {
+        return NextResponse.json({ error: 'This repair candidate is unavailable for the current source.' }, { status: 409 })
+      }
+      const [spec, requirements] = await Promise.all([
+        readAssemblySpecification(id, job.scadSource),
+        readRequirementContract(id, job.inputRequest),
+      ])
+      if (spec?.stale || spec?.specSha256 !== event.specificationSha256 || !requirements.evidenceCurrent ||
+          requirements.contractSha256 !== event.contractSha256 ||
+          fingerprintRequirementState(requirements) !== event.requirementFingerprint) {
+        return NextResponse.json({ error: 'The assembly or confirmed requirements changed. Run repair again to review a current candidate.' }, { status: 409 })
+      }
     }
     const execution = await claimJobExecution(job, 'DEBUGGING')
     const encoder = new TextEncoder()
@@ -109,7 +140,6 @@ export async function POST(
         }
 
         try {
-          const scadSource = sanitizeGeneratedScadSource(nextSource)
           const parameterState = inferParameterState(scadSource, job.parameterSchema, job.parameterValues)
 
           await trackVersion(id, 'scadSource', job.scadSource, scadSource, 'ai_apply')

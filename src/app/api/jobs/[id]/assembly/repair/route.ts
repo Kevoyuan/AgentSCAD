@@ -98,9 +98,9 @@ export async function POST(request:NextRequest,{params}:Context) {
       ...binding,eventIndex:eventIndex++,state,...options,
       collisionFeedback: state === "STARTED" ? collisionFeedback : undefined,
     });
-    await appendRepairEvent(event);
+    const saved = await appendRepairEvent(event);
     if(["FINISHED","ERROR","ABORTED"].includes(state))hasTerminal=true;
-    return event;
+    return { event, id: saved.id };
   };
   try{
     const body=Body.safeParse(await readBody(request));
@@ -159,12 +159,15 @@ export async function POST(request:NextRequest,{params}:Context) {
         )?.status ?? "NOT_RUN"
       : undefined;
     const hasCandidate=(!collisionFeedback || selectedOperationStatus === "PASS") &&
+      !result.reviewBlockReason &&
       result.finalScadSha256!==sourceSha256 &&
       result.findings.length===0 && ["no-findings","incomplete-evidence"].includes(result.stoppedBecause);
     const candidate=hasCandidate?(result.finalScad ?? null):null;
-    const reason = selectedOperationStatus && selectedOperationStatus !== "PASS"
-      ? `${result.reason} Selected removal operation: ${selectedOperationStatus}.`
-      : result.reason;
+    const reason = [
+      result.reason,
+      selectedOperationStatus && selectedOperationStatus !== "PASS" && `Selected removal operation: ${selectedOperationStatus}.`,
+      result.reviewBlockReason,
+    ].filter(Boolean).join(" ");
     const terminal=await persist("FINISHED",{terminal:{
       stoppedBecause:result.stoppedBecause,reason,
       finalScadSha256:result.finalScadSha256!,
@@ -173,7 +176,7 @@ export async function POST(request:NextRequest,{params}:Context) {
     }});
     return NextResponse.json({
       schemaVersion:1,checkerVersion:ASSEMBLY_REPAIR_CHECKER_VERSION,
-      runId:binding.runId,terminalEventSha256:terminal.eventSha256,
+      runId:binding.runId,terminalEventSha256:terminal.event.eventSha256, terminalEventId:terminal.id,
       sourceSha256,specSha256,
       contractSha256:binding.contractSha256,
       requirementFingerprint,

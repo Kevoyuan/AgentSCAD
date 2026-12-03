@@ -35,8 +35,12 @@ export function checkDeclaredPoseDisassembly(input: {
   const offline=input.offlineEvaluation===true;
   const maxPairTestsPerPose=input.maxPairTestsPerPose??200000;
   const trajectoryExpansions:Array<{operationId:string;expansion:Omit<ReturnType<typeof sampleRigidTrajectory>,"poses">}>=[];
-  const base={method:"declared-dense-pose-disassembly/v1",specificationSha256:assemblySpecificationHash(spec),
-    maxPairTestsPerPose,offlineEvaluation:offline,trajectoryExpansions,
+  const screwExpansions: Array<{
+    operationId: string; poseCount: number; startAngleDeg: number; endAngleDeg: number;
+    actualStepDeg: number; axialTravelMm: number; radiusMm: number;
+  }> = [];
+  const base={method:"declared-dense-pose-disassembly/v2",specificationSha256:assemblySpecificationHash(spec),
+    maxPairTestsPerPose,offlineEvaluation:offline,trajectoryExpansions,screwExpansions,
     coverage:input.requireContinuousTranslation
       ?"Declared instances and explicit staged rigid or ideal-screw poses. Unchanged-orientation translation intervals additionally require disjoint conservative swept-AABB certificates. Rotating or unresolved intervals remain NOT_RUN. Transport, support, force, friction, thread engagement, tools and physical function are not checked."
       :"Declared instances and explicit, staged rigid or ideal screw sampled poses only. Removed parts are taken to external storage; transport, support, continuous clearance, thread engagement, tools and physical function are not checked."};
@@ -82,7 +86,10 @@ export function checkDeclaredPoseDisassembly(input: {
       const instance=spec.instances.find(i=>i.id===op.instanceId)!;
       // Bound displacement of the instance origin as well as angular travel;
       // an axis offset from that origin can otherwise violate the path checker.
-      const radius=Math.hypot(instance.transform[3]-s.axis.origin[0],instance.transform[7]-s.axis.origin[1],instance.transform[11]-s.axis.origin[2]);
+      const [x, y, z] = [3, 7, 11].map((index, axis) => instance.transform[index] - s.axis.origin[axis]);
+      const length = Math.hypot(...s.axis.direction);
+      const [u, v, w] = s.axis.direction.map(component => component / length);
+      const radius = Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u);
       const originTravelPerDegree=s.leadMm/360+radius*Math.PI/180;
       const maxStepDeg=Math.min(maxRotationStepDeg,maxTranslationStepMm/originTravelPerDegree);
       try {
@@ -92,6 +99,11 @@ export function checkDeclaredPoseDisassembly(input: {
         const expanded=sampleScrewPath({units:"mm",axis:s.axis,hand:s.hand,leadMm:s.leadMm,
           startAngleDeg:s.startAngleDeg,endAngleDeg:s.endAngleDeg,maxStepDeg});
         poses=expanded.poses.map(p=>multiplyMatrices(p,instance.transform)) as typeof poses;
+        screwExpansions.push({
+          operationId: op.id, poseCount: poses.length, radiusMm: radius,
+          startAngleDeg: expanded.startAngleDeg, endAngleDeg: expanded.endAngleDeg,
+          actualStepDeg: expanded.actualStepDeg, axialTravelMm: expanded.axialTravelMm,
+        });
       } catch(error) {
         samplingUnavailable??=`Operation ${op.id} screw trajectory could not be sampled within the pose budget: ${error instanceof Error?error.message:"unknown error"}`;
         poses=[];
@@ -142,6 +154,7 @@ export function checkDeclaredPoseDisassembly(input: {
         obstacleTransforms:Object.fromEntries(others.map(i=>[i.id,i.transform])),
         poses:op.waypoints,maxTranslationStepMm,maxRotationStepDeg,requireSeparatedEnd:true,budgetMs:remainingMs,
         maxPairTestsPerPose,offlineEvaluation:offline,
+        pruneTriangleBounds: Boolean(op.screwTrajectory),
         requireContinuousTranslation:input.requireContinuousTranslation,
         continuousMaxDepth:input.continuousMaxDepth,
         maxContinuousIntervals:input.maxContinuousIntervals,

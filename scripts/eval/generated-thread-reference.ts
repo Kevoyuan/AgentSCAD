@@ -2,6 +2,9 @@
 export interface ThreadReferenceGeometry {
   minorRadiusMm: number; majorRadiusMm: number; outerRadiusMm: number;
   heightMm: number; pitchMm: number; centerMm: [number, number];
+  /** Bore center at z = 0 plus lateral drift per mm of height. */
+  boreSlopePerMm?: [number, number];
+  outerCenterMm?: [number, number];
 }
 type Point = [number, number, number];
 
@@ -12,6 +15,21 @@ export function generateThreadReference(g: ThreadReferenceGeometry, angularMulti
   const count = 20 * angularMultiplier;
   const layers = Math.ceil(g.heightMm * layersPerMm);
   if (layers<1 || layers>512) throw new Error("Reference layer budget exceeded");
+  const outerCenter = g.outerCenterMm ?? g.centerMm;
+  const slope = g.boreSlopePerMm ?? [0, 0];
+  if (outerCenter.length !== 2 || slope.length !== 2 || ![...outerCenter, ...slope].every(Number.isFinite))
+    throw new Error("Invalid separate body center or bore slope");
+  if (g.outerCenterMm || g.boreSlopePerMm) {
+    const maximumBoreExtent = Math.max(...[0, g.heightMm].map(z => Math.hypot(
+      g.centerMm[0] + z * slope[0] - outerCenter[0],
+      g.centerMm[1] + z * slope[1] - outerCenter[1],
+    ))) + g.majorRadiusMm;
+    const halfSector = Math.PI / count;
+    const halfLayerTwist = Math.PI * g.heightMm / (layers * g.pitchMm);
+    if (halfSector + halfLayerTwist >= Math.PI / 2 ||
+        maximumBoreExtent >= g.outerRadiusMm * Math.cos(halfSector + halfLayerTwist))
+      throw new Error("Tilted bore may cross the tessellated outer wall");
+  }
   const vertices: Point[] = [];
   const faces: Array<[number,number,number]> = [];
   const innerRadius = (degrees: number) => {
@@ -24,11 +42,13 @@ export function generateThreadReference(g: ThreadReferenceGeometry, angularMulti
   const index = (layer: number, outer: boolean, node: number) => (layer*2+(outer?1:0))*count+node%count;
   for (let layer=0;layer<=layers;layer++) {
     const z = layer*g.heightMm/layers;
+    const boreCenter = [g.centerMm[0] + z * slope[0], g.centerMm[1] + z * slope[1]];
     for (const outer of [false,true]) for (let node=0;node<count;node++) {
       const theta = node*360/count;
       const angle = (theta+phaseDeg+360*z/g.pitchMm)*Math.PI/180;
       const r = outer?g.outerRadiusMm:innerRadius(theta);
-      vertices.push([g.centerMm[0]+r*Math.cos(angle),g.centerMm[1]+r*Math.sin(angle),z]);
+      const center = outer ? outerCenter : boreCenter;
+      vertices.push([center[0]+r*Math.cos(angle),center[1]+r*Math.sin(angle),z]);
     }
   }
   for (let layer=0;layer<layers;layer++) for (let node=0;node<count;node++) {

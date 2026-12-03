@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { useI18n } from '@/components/i18n-provider'
+import type { MechanismDimensionCheck } from '@/lib/validation/assembly-requirement-assertions'
 import type { CollisionRepairSelection, CollisionRepairWitness } from '@/lib/assembly/collision-repair-selection'
 
 type AttemptView = {
@@ -13,7 +14,7 @@ type AttemptView = {
   phase?:string
   reason?:string
   findings:Array<{kind:string;measured:string|null;required:string|null;message:string}>
-  evidence:{identity:string;assembly:string;motion:string}
+  evidence:{identity:string;assembly:string;motion:string;sourceMotion?:string;requiredDimensionChecks?:MechanismDimensionCheck[]}
   measurementProvenance?:{
     sourceSha256:string;specificationSha256:string
     partArtifactSha256:Record<string,string>;manifestSha256:string
@@ -27,6 +28,7 @@ type RepairResponse = {
   schemaVersion:1
   checkerVersion:string
   runId:string
+  terminalEventId?:string
   sourceSha256:string
   specSha256:string
   stoppedBecause:string
@@ -74,7 +76,7 @@ export async function requestMeasuredAssemblyRepair(input:{
       return {error:issue.error??'Assembly repair could not be completed. Original CAD is unchanged.'}
     }
     const result=await response.json() as RepairResponse
-    if(result.schemaVersion!==1||result.checkerVersion!=='assembly-measured-repair/v1'||
+    if(result.schemaVersion!==1||result.checkerVersion!=='assembly-measured-repair/v2'||
       result.sourceSha256!==input.sourceSha256||result.specSha256!==input.specSha256||
       !Array.isArray(result.attempts)||result.attempts.length<1||result.attempts.length>3||
       result.deliveryChanged!==false||result.physicalFunctionApproval!=='NOT_RUN'||
@@ -87,8 +89,11 @@ export async function requestMeasuredAssemblyRepair(input:{
   }catch{return {error:'Assembly repair request failed. Original CAD is unchanged.'}}
 }
 
-export function AssemblyRepairPanel({jobId,sourceSha256,specSha256,collisionSelection}:{
+export type ApplyRepairCandidate = (source: string, eventId: string) => Promise<void>
+
+export function AssemblyRepairPanel({jobId,sourceSha256,specSha256,collisionSelection,onApplyCandidate}:{
   jobId:string;sourceSha256:string;specSha256:string
+  onApplyCandidate?: ApplyRepairCandidate
   collisionSelection?: {
     reference: CollisionRepairSelection
     witness: CollisionRepairWitness | null
@@ -102,6 +107,8 @@ export function AssemblyRepairPanel({jobId,sourceSha256,specSha256,collisionSele
   const [loading,setLoading]=React.useState(false)
   const [error,setError]=React.useState('')
   const [result,setResult]=React.useState<RepairResponse|null>(null)
+  const candidate = result?.verifiedCandidate
+  const repairEventId = result?.terminalEventId
   const [history,setHistory]=React.useState<HistoryEvent[]>([])
   const [copyFeedback,setCopyFeedback]=React.useState('')
   const [note,setNote]=React.useState('')
@@ -169,9 +176,15 @@ export function AssemblyRepairPanel({jobId,sourceSha256,specSha256,collisionSele
       <p>{result.reason}</p>
       {result.selectedOperationStatus && <p>{t('Selected removal operation')}: {result.selectedOperationStatus}</p>}
       <ol className="space-y-2">{result.attempts.map(item=><li key={item.attempt} className="border-l border-[color:var(--shell-hairline)] pl-2">
-        <p><strong>{t('Attempt')} {item.attempt}</strong> · {item.phase??'measured'} · {item.accepted?'accepted':'rejected'}</p>
+        <p><strong>{t('Attempt')} {item.attempt}</strong> · {item.phase??'measured'}{!item.accepted && ' · rejected'}</p>
         <p>{t('Source SHA-256')}: <code className="break-all">{item.scadSha256}</code></p>
         <p>{t('Measured result')}: identity {item.evidence.identity}; assembly {item.evidence.assembly}; motion {item.evidence.motion}</p>
+        {item.evidence.sourceMotion && <p>{t('Sampled source poses')}: {item.evidence.sourceMotion}</p>}
+        {item.evidence.requiredDimensionChecks?.map(check => <p key={check.id}>
+          {t(check.id === 'crank-radius' ? 'Crank radius' : 'Rod length')}: {check.status}
+          {check.measuredMm !== null && <> · {check.measuredMm.toFixed(3)} mm</>}
+          {check.targetMm && <> · {t('Required range')}: {check.targetMm.min}–{check.targetMm.max} mm</>}
+        </p>)}
         {item.findings.map((finding,i)=><p key={i}>{finding.kind}: {finding.message} ({finding.measured??'—'} / {finding.required??'—'})</p>)}
         {item.modelExecution&&<p>{t('Model usage')}: {item.modelExecution.provider}/{item.modelExecution.model}; {item.modelExecution.promptTokens??'?'}/{item.modelExecution.completionTokens??'?'} tokens</p>}
         {item.measurementProvenance&&<details>
@@ -181,17 +194,23 @@ export function AssemblyRepairPanel({jobId,sourceSha256,specSha256,collisionSele
             <p key={id} className="break-all">{id}: {hash}</p>)}
         </details>}
       </li>)}</ol>
-      {result.verifiedCandidate&&<details>
+      {candidate&&<details>
         <summary>{t('Measured repair candidate — not applied')}</summary>
-        {result.verifiedCandidate.incompleteEvidence&&<p>{t('Some geometry checks remain NOT_RUN; this is a review candidate, not verified complete functionality.')}</p>}
-        <p>{t('Review and copy this complete SCAD source into the CAD editor. Applying it later is a separate explicit operation that rebuilds all artifacts.')}</p>
-        <textarea readOnly value={result.verifiedCandidate.scadSource} rows={7}
+        {candidate.incompleteEvidence&&<p>{t('Some geometry checks remain NOT_RUN; this is a review candidate, not verified complete functionality.')}</p>}
+        <p>{t('Review the candidate source before applying it to rebuild this job.')}</p>
+        <textarea readOnly value={candidate.scadSource} rows={7}
           className="mt-1 w-full rounded border border-[color:var(--shell-hairline)] bg-transparent p-1 font-mono text-xs"/>
         <button type="button" className="rounded border border-[color:var(--shell-hairline)] px-2 py-1"
-          onClick={()=>void navigator.clipboard.writeText(result.verifiedCandidate!.scadSource).then(()=>
+          onClick={()=>void navigator.clipboard.writeText(candidate.scadSource).then(()=>
             setCopyFeedback(t('Copied candidate source'))).catch(()=>setCopyFeedback(t('Copy failed; select the source manually')))}>
           {t('Copy candidate source')}
         </button>
+        {onApplyCandidate && repairEventId &&
+          <button type="button" disabled={loading}
+            className="ml-2 rounded border border-[color:var(--shell-hairline)] px-2 py-1"
+            onClick={() => void onApplyCandidate(candidate.scadSource, repairEventId)}>
+            {t('Apply repair and rebuild')}
+          </button>}
         {copyFeedback&&<p role="status">{copyFeedback}</p>}
       </details>}
       <p>{t('Measured repair is not independent physical functionality, manufacturing acceptance or approval to overwrite the original.')}</p>
@@ -199,7 +218,7 @@ export function AssemblyRepairPanel({jobId,sourceSha256,specSha256,collisionSele
     {history.length>0&&<details className="mt-3">
       <summary>{t('Recorded repair history')} ({history.length})</summary>
       <ul className="mt-2 space-y-1">{history.map(item=><li key={item.id}>
-        <span>{item.event?.state??'CORRUPT'} · {item.integrity} · {item.bindingCurrent?t('Current'):t('Earlier source')}</span>
+        <span>{item.event?.state??'CORRUPT'} · {item.integrity} · {item.bindingCurrent?t('Current'):t('Historical only — NOT current')}</span>
         {item.event?.attempt&&<span> · {t('Attempt')} {item.event.attempt.attempt}: {item.event.attempt.phase??'measured'}</span>}
         {item.event?.terminal&&<span> · {item.event.terminal.stoppedBecause}</span>}
         {item.event?.collisionFeedback && <details className="mt-1">

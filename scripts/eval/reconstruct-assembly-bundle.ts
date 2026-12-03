@@ -30,6 +30,7 @@ try {
   const result = reconstructAssemblyBundle({
     zip: await readFile(inputPath),
     referenceStl: referencePath ? await readFile(referencePath) : undefined,
+    referenceSurfaceWitness: true,
     allowPartial,
   });
   // Do not leave a partially written public output after a failed write.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { freezeHiddenSet } from "./hidden-freeze";
@@ -21,6 +21,12 @@ describe("hidden-set freezer", () => {
       expect(validateHiddenManifest(JSON.parse(await readFile(path.join(root, "hidden.json"), "utf8"))).id).toBe("hidden-freeze-test");
       const loaded = await loadHiddenSet(root);
       expect(loaded.manifest.id).toBe("hidden-freeze-test");
+      expect(loaded.manifest.submissionSetSha256).toMatch(/^[a-f0-9]{64}$/);
+      const submissions = path.join(root, "submissions", "hinge-45-loose");
+      await writeFile(path.join(submissions, "model-synthetic.scad"), "cube(1);");
+      expect((await loadHiddenSet(root)).submissions.get("hinge-45-loose")?.some(({ id }) => id === "model-synthetic")).toBe(true);
+      await writeFile(path.join(submissions, "reference.scad"), "cube(2);");
+      await expect(loadHiddenSet(root)).rejects.toThrow(/submissions changed without re-freezing/);
       await expect(freezeHiddenSet({ directory: root, id: "second", maintainer: "local unit test", independent: false })).rejects.toThrow(/already exists/);
       const forced = await freezeHiddenSet({ directory: root, id: "second", maintainer: "local unit test", independent: false, force: true });
       expect(forced.id).toBe("second");
@@ -213,6 +219,51 @@ describe("hidden-set freezer", () => {
       await cp("bench/assembly/tasks/hinge-45-loose.json", path.join(root, "tasks", "hinge-45-loose.json"), { recursive: true });
       await expect(freezeHiddenSet({ directory: root, id: "no-subs", maintainer: "local unit test", independent: false })).rejects.toThrow(/no submissions/);
       await expect(freezeHiddenSet({ directory: path.join(process.cwd(), "bench", "assembly"), id: "inside", maintainer: "local unit test", independent: false })).rejects.toThrow(/outside the repository/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("checks the independent minimum across distinct packets without evaluating them", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentscad-hidden-intake-"));
+    try {
+      const fixture = await readFile("bench/assembly/tasks/hinge-45-loose.json", "utf8");
+      const packets = [path.join(root, "first"), path.join(root, "second")];
+      for (const [packetIndex, directory] of packets.entries()) {
+        await mkdir(path.join(directory, "tasks"), { recursive: true });
+        for (let index = 0; index < 6; index++) {
+          const task = JSON.parse(fixture);
+          const ordinal = packetIndex * 6 + index;
+          task.id = `intake-fixture-${ordinal}`;
+          task.prompt = `Synthetic hidden intake fixture ${ordinal}.`;
+          task.motion.steps += ordinal + 1;
+          await writeFile(path.join(directory, "tasks", `${task.id}.json`), JSON.stringify(task));
+          const submissions = path.join(directory, "submissions", task.id);
+          await mkdir(submissions, { recursive: true });
+          await writeFile(path.join(submissions, "reference.scad"), "cube(1);");
+        }
+        await freezeHiddenSet({ directory, id: `test-packet-${packetIndex}`, maintainer: "synthetic fixture", independent: true });
+      }
+
+      const check = async (directories: string[]) => {
+        const command = [process.execPath, "bench/assembly/hidden-run.ts", "--check-only", "--require-independent"];
+        for (const directory of directories) command.push("--hidden", directory);
+        const processResult = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
+        const [exit, stdout, stderr] = await Promise.all([
+          processResult.exited, new Response(processResult.stdout).text(), new Response(processResult.stderr).text(),
+        ]);
+        return { exit, stdout, stderr };
+      };
+      const short = await check(packets.slice(0, 1));
+      expect(short.exit).toBe(2);
+      expect(short.stderr).toContain("found 6");
+      const accepted = await check(packets);
+      expect(accepted.exit).toBe(0);
+      expect(JSON.parse(accepted.stdout)).toMatchObject({ distinctIndependentTasks: 12, independentHiddenEvaluation: "NOT_RUN" });
+      expect(accepted.stdout).not.toContain("intake-fixture-");
+      const duplicate = await check([packets[0], packets[0]]);
+      expect(duplicate.exit).toBe(2);
+      expect(duplicate.stderr).toContain("overlap another hidden task");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

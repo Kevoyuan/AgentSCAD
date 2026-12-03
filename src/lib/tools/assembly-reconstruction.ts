@@ -2,21 +2,24 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { validateAssemblySpec } from "../assembly/assembly-spec";
+import { validateAssemblySpec, type AssemblySpec } from "../assembly/assembly-spec";
 import { assemblySpecificationHash } from "../assembly/spec-hash";
-import { readBinaryStl, type TriangleMesh } from "../geometry/stl-mesh";
+import { readBinaryStl, type TriangleMesh, type Vec3 } from "../geometry/stl-mesh";
+import { transformPoint } from "../geometry/mesh-collision";
 import { collectOpenScadWarnings, renderStl, type ScadExecutionOptions } from "./scad-renderer";
 
 const hash = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 const MAX_TRIANGLES = 50_000;
 const MAX_SOURCE_BYTES = 12 * 1024 * 1024;
 const DEFAULT_BUDGET_MS = 15_000;
+const VERTEX_TOLERANCE_MM = 1e-5;
+const MAX_VERTEX_COMPARISONS = 1_000_000;
 
 export interface ReconstructionEvidence {
   status: "PASS" | "FAIL" | "ERROR" | "NOT_RUN";
   reason: string;
-  method: "placed-oriented-triangles-or-boolean/v1";
-  comparison: "exact-oriented-triangles" | "exact-oriented-triangles-float32" | "mesh-symmetric-difference" | null;
+  method: "placed-oriented-triangles-or-boolean/v2";
+  comparison: "exact-oriented-triangles" | "exact-oriented-triangles-float32" | "bounded-oriented-vertex-correspondence" | "mesh-symmetric-difference" | null;
   coverage: string;
   specificationSha256: string | null;
   assemblySha256: string | null;
@@ -27,6 +30,80 @@ export interface ReconstructionEvidence {
   residualVolumeMm3: number | null;
   differenceSha256: string | null;
   diagnostics: string;
+  vertexToleranceMm?: number;
+  maxVertexErrorMm?: number;
+}
+
+const triangleKey = (vertices: number[][]) =>
+  [0, 1, 2].map(i => [vertices[i], vertices[(i + 1) % 3], vertices[(i + 2) % 3]].flat().join(",")).sort()[0];
+
+/** Match unique vertices before checking every oriented face and its multiplicity. */
+function matchPlacedVertices(
+  complete: TriangleMesh,
+  meshes: ReadonlyMap<string, TriangleMesh>,
+  instances: AssemblySpec["instances"],
+  deadline: number,
+): number | null {
+  const cells = new Map<string, Vec3[]>();
+  const deliveredVertices = new Set<string>();
+  const faces = new Map<string, number>();
+  const cellOf = (point: Vec3) => point.map(value => Math.floor(value / VERTEX_TOLERANCE_MM));
+  const vertexAt = (coordinates: Float64Array, offset: number): Vec3 =>
+    [coordinates[offset], coordinates[offset + 1], coordinates[offset + 2]];
+  for (let offset = 0; offset < complete.coordinates.length; offset += 9) {
+    const triangle = [0, 3, 6].map(index => vertexAt(complete.coordinates, offset + index));
+    const key = triangleKey(triangle);
+    faces.set(key, (faces.get(key) ?? 0) + 1);
+    for (const point of triangle) {
+      const vertex = point.join(",");
+      if (deliveredVertices.has(vertex)) continue;
+      deliveredVertices.add(vertex);
+      const key = cellOf(point).join(",");
+      const bucket = cells.get(key) ?? [];
+      bucket.push(point);
+      cells.set(key, bucket);
+    }
+  }
+  const mapped = new Map<string, Vec3>();
+  const used = new Set<Vec3>();
+  let maxError = 0;
+  let comparisons = 0;
+  const match = (point: Vec3): Vec3 | null => {
+    const key = point.join(",");
+    const prior = mapped.get(key);
+    if (prior) return prior;
+    const [cx, cy, cz] = cellOf(point);
+    let found: Vec3 | null = null;
+    for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) for (let z = cz - 1; z <= cz + 1; z++) {
+      for (const candidate of cells.get(`${x},${y},${z}`) ?? []) {
+        if (++comparisons > MAX_VERTEX_COMPARISONS) return null;
+        const distance = Math.hypot(candidate[0] - point[0], candidate[1] - point[1], candidate[2] - point[2]);
+        if (distance > VERTEX_TOLERANCE_MM) continue;
+        if (found || used.has(candidate)) return null;
+        found = candidate;
+        maxError = Math.max(maxError, distance);
+      }
+    }
+    if (found) {
+      mapped.set(key, found);
+      used.add(found);
+    }
+    return found;
+  };
+  for (const instance of instances) {
+    const { coordinates } = meshes.get(instance.partId)!;
+    for (let offset = 0; offset < coordinates.length; offset += 9) {
+      if (Date.now() >= deadline) return null;
+      const triangle = [0, 3, 6].map(index => match(transformPoint(instance.transform, vertexAt(coordinates, offset + index))));
+      if (triangle.some(vertex => vertex === null)) return null;
+      const key = triangleKey(triangle as Vec3[]);
+      const count = faces.get(key);
+      if (!count) return null;
+      if (count === 1) faces.delete(key);
+      else faces.set(key, count - 1);
+    }
+  }
+  return faces.size === 0 && used.size === deliveredVertices.size ? maxError : null;
 }
 
 /** Topological admission only; it does not detect self-intersection or certify CAD semantics. */
@@ -100,7 +177,7 @@ export async function checkAssemblyReconstruction(input: {
 }): Promise<ReconstructionEvidence> {
   const budgetMs = input.budgetMs ?? DEFAULT_BUDGET_MS;
   const result: ReconstructionEvidence = {
-    status: "NOT_RUN", reason: "", method: "placed-oriented-triangles-or-boolean/v1", comparison:null,
+    status: "NOT_RUN", reason: "", method: "placed-oriented-triangles-or-boolean/v2", comparison:null,
     coverage: "Union of all declared local meshes placed by their rigid instance transforms versus the complete delivered mesh at one pose. Exact-empty Boolean residue at kernel precision; no geometric error bound, self-intersection certification, semantic identity, motion or physical claim.",
     specificationSha256: null, assemblySha256: null, partSha256: {}, instanceIds: [], budgetMs,
     residualTriangles: null, residualVolumeMm3: null, differenceSha256: null, diagnostics: "",
@@ -156,7 +233,7 @@ export async function checkAssemblyReconstruction(input: {
     // Exact oriented triangle multisets certify the same placed mesh without
     // rerunning CGAL. There is no rounding, centroid sampling, bbox shortcut or
     // winding reversal here. Retessellated unions fall through to the Boolean.
-    const key=(vertices:number[][])=>[0,1,2].map(i=>[vertices[i],vertices[(i+1)%3],vertices[(i+2)%3]].flat().join(",")).sort()[0];
+    const key = triangleKey;
     const expectedCount=total-complete.triangleCount;
     if(expectedCount===complete.triangleCount) {
       const counts=new Map<string,number>();
@@ -202,6 +279,15 @@ export async function checkAssemblyReconstruction(input: {
         if(Date.now()-started>=budgetMs)return finish("NOT_RUN","Reconstruction exhausted its time budget during float32 triangle comparison.");
         result.comparison="exact-oriented-triangles-float32";result.residualTriangles=0;
         return finish("PASS","Every placed exported triangle matches a delivered triangle at float32 mesh precision, including multiplicity and orientation, at this pose.");
+      }
+      const maxError = matchPlacedVertices(complete, meshes, spec.instances, started + budgetMs);
+      if (maxError !== null && Date.now() - started < budgetMs) {
+        result.comparison = "bounded-oriented-vertex-correspondence";
+        result.vertexToleranceMm = VERTEX_TOLERANCE_MM;
+        result.maxVertexErrorMm = maxError;
+        result.residualTriangles = 0;
+        result.coverage = "One-to-one vertex correspondence and identical oriented triangle connectivity and multiplicity at this pose, within the recorded coordinate tolerance. No Boolean volume, motion or physical function was measured.";
+        return finish("PASS", "Every placed exported face matches an equally oriented delivered face under the bounded vertex correspondence.");
       }
     }
     result.comparison="mesh-symmetric-difference";

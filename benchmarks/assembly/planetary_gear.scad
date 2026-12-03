@@ -11,6 +11,7 @@ module_mm = 2;
 sun_teeth = 12;
 planet_teeth = 12;
 ring_teeth = 36;
+ring_ratio = 0;
 thickness = 6;
 sun_pitch = module_mm * sun_teeth / 2;
 planet_pitch = module_mm * planet_teeth / 2;
@@ -93,7 +94,13 @@ module internal_ring(teeth, pitch_radius, outer_radius) {
 
 module sun_local() { external_gear(sun_teeth, sun_pitch, 3); }
 module planet_local() { external_gear(planet_teeth, planet_pitch, 2); }
-module ring_local() { internal_ring(ring_teeth, ring_pitch, 45); }
+module ring_local() {
+  union() {
+    internal_ring(ring_teeth, ring_pitch, 45);
+    // An outer index tab distinguishes rotation from a tooth-symmetry repeat.
+    translate([45, 0, 0]) cube([8, 4, thickness], center = true);
+  }
+}
 
 module carrier_local() {
   difference() {
@@ -117,18 +124,96 @@ module generated_part() {
       rotate([0, 0, planet_angle]) planet_local();
   } else if (agentscad_part == "carrier_pose") {
     translate([0, 0, carrier_z]) rotate([0, 0, carrier_angle]) carrier_local();
+  } else if (agentscad_part == "ring_pose") {
+    rotate([0, 0, ring_ratio * input_deg]) ring_local();
   } else if (agentscad_part == "ring") {
     ring_local();
+  } else if (agentscad_part == "sun") {
+    sun_local();
+  } else if (agentscad_part == "planet") {
+    planet_local();
+  } else if (agentscad_part == "carrier") {
+    carrier_local();
   } else {
-    ring_local();
-    translate([0, 0, 0]) rotate([0, 0, sun_angle]) sun_local();
-    for (i = [0 : 2]) {
-      a = carrier_angle + i * 120;
-      translate([carrier_radius * cos(a), carrier_radius * sin(a), 0])
-        rotate([0, 0, planet_angle]) planet_local();
-    }
+    rotate([0, 0, ring_ratio * input_deg]) ring_local();
+    rotate([0, 0, sun_angle]) sun_local();
+    translate([carrier_radius * cos(carrier_angle), carrier_radius * sin(carrier_angle), 0])
+      rotate([0, 0, planet_angle]) planet_local();
     translate([0, 0, carrier_z]) rotate([0, 0, carrier_angle]) carrier_local();
   }
 }
 
 generated_part();
+
+/* AGENTSCAD_ASSEMBLY_V1
+{
+  "schemaVersion": 1,
+  "units": "mm",
+  "coordinateSystem": "right-handed",
+  "parts": [
+    {"id": "ring", "name": "Fixed ring", "selector": "ring", "source": "generated", "material": null},
+    {"id": "sun", "name": "Sun gear", "selector": "sun", "source": "generated", "material": null},
+    {"id": "planet", "name": "Observed planet", "selector": "planet", "source": "generated", "material": null},
+    {"id": "carrier", "name": "Carrier", "selector": "carrier", "source": "generated", "material": null}
+  ],
+  "instances": [
+    {"id": "ring", "partId": "ring", "subassemblyId": null, "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]},
+    {"id": "sun", "partId": "sun", "subassemblyId": null, "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]},
+    {"id": "planet", "partId": "planet", "subassemblyId": null, "transform": [1,0,0,24, 0,1,0,0, 0,0,1,0, 0,0,0,1]},
+    {"id": "carrier", "partId": "carrier", "subassemblyId": null, "transform": [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]}
+  ],
+  "subassemblies": [],
+  "connections": [
+    {
+      "id": "sun_input", "type": "revolute", "a": "ring", "b": "sun",
+      "frameA": {"origin": [0,0,0], "direction": [0,0,1]},
+      "frameB": {"origin": [0,0,0], "direction": [0,0,1]},
+      "range": {"min": -60, "max": 60, "unit": "deg"}, "pitchMm": null, "ratio": null, "allowedContact": []
+    },
+    {
+      "id": "carrier_output", "type": "revolute", "a": "ring", "b": "carrier",
+      "frameA": {"origin": [0,0,-4], "direction": [0,0,1]},
+      "frameB": {"origin": [0,0,0], "direction": [0,0,1]},
+      "range": null, "pitchMm": null, "ratio": null, "allowedContact": []
+    },
+    {
+      "id": "planet_bearing", "type": "revolute", "a": "carrier", "b": "planet",
+      "frameA": {"origin": [24,0,4], "direction": [0,0,1]},
+      "frameB": {"origin": [0,0,0], "direction": [0,0,1]},
+      "range": null, "pitchMm": null, "ratio": null, "allowedContact": []
+    },
+    {
+      "id": "external_mesh", "type": "gear", "a": "sun", "b": "planet",
+      "frameA": {"origin": [0,0,0], "direction": [0,0,1]},
+      "frameB": {"origin": [0,0,0], "direction": [0,0,1]},
+      "range": null, "pitchMm": null, "ratio": null, "allowedContact": []
+    },
+    {
+      "id": "internal_mesh", "type": "gear", "a": "ring", "b": "planet",
+      "frameA": {"origin": [0,0,0], "direction": [0,0,1]},
+      "frameB": {"origin": [0,0,0], "direction": [0,0,1]},
+      "range": null, "pitchMm": null, "ratio": null, "allowedContact": []
+    }
+  ],
+  "groundedInstanceId": "ring",
+  "motions": [
+    {
+      "id": "sun_sweep",
+      "inputConnectionId": "sun_input",
+      "range": {"min": -60, "max": 60, "unit": "deg"},
+      "sourceInput": {
+        "parameter": "input_deg",
+        "poseSelectors": {"ring": "ring_pose", "sun": "sun_pose", "carrier": "carrier_pose", "planet": "planet_pose"},
+        "planetaryMarkerBands": {
+          "ring": {"minRadiusMm": 46, "maxRadiusMm": 50},
+          "carrier": {"minRadiusMm": 9.5, "maxRadiusMm": 12.6}
+        }
+      }
+    }
+  ],
+  "operations": [],
+  "manufacturing": null,
+  "assumptions": ["The declared inspection assembly tracks one planet."],
+  "unknowns": ["Mesh sampling does not verify tooth contact, backlash, load or manufacture."]
+}
+END_AGENTSCAD_ASSEMBLY */

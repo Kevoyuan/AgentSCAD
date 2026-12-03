@@ -5,6 +5,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { digestPublicTasks } from "../public-task-digests";
 import {
   loadSliderSubmissions,
   loadSliderTasks,
@@ -97,6 +98,7 @@ async function main(): Promise<void> {
   await writeFile(jsonPath, `${JSON.stringify({
     schemaVersion: "slider-bench.report.v1",
     createdAt: new Date().toISOString(),
+    taskDigests: digestPublicTasks(selected),
     tasksDirectory: path.relative(process.cwd(), sliderTasksDirectory()),
     summary: {
       cases: reports.length,
