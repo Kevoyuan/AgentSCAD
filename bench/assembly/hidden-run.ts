@@ -10,10 +10,13 @@
  *   tasks/*.json
  *   submissions/<task-id>/*.scad
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { canonicalJson, sha256Hex } from "../../src/lib/canonical-json";
 import {
   aggregateHiddenReport,
+  assertDistinctHiddenTasks,
   assertExternalHiddenDirectory,
   defaultHiddenReportPath,
   loadHiddenSet,
@@ -70,13 +73,43 @@ function argument(name: string): string | null {
 }
 
 async function main(): Promise<void> {
-  const directory = argument("--hidden");
-  if (!directory) throw new Error("Usage: bun run bench:hidden -- --hidden <external-dir> [--json <path>] [--self-check] [--require-independent]");
-  const hidden = await loadHiddenSet(directory);
-  const jsonPath = path.resolve(argument("--json") ?? defaultHiddenReportPath());
-  assertExternalHiddenDirectory(path.dirname(jsonPath));
-  const selfCheck = process.argv.includes("--self-check");
+  const checkOnly = process.argv.includes("--check-only");
   const requireIndependent = process.argv.includes("--require-independent");
+  const directories = process.argv.flatMap((arg, index) => arg === "--hidden" ? [process.argv[index + 1]] : []);
+  if (!directories.length || directories.some((directory) => !directory || directory.startsWith("--")) || (!checkOnly && directories.length !== 1)) {
+    throw new Error("Usage: bun run bench:hidden --hidden <external-dir> [--json <path>] [--self-check] [--require-independent], or use --check-only [--hidden <another-dir> ...].");
+  }
+  if (checkOnly && (process.argv.includes("--self-check") || process.argv.includes("--json"))) {
+    throw new Error("--check-only prints the packet summary to stdout and cannot be combined with --self-check or --json.");
+  }
+  const packets = await Promise.all(directories.map(loadHiddenSet));
+  if (requireIndependent && packets.some(({ manifest }) => !manifest.independent)) {
+    throw new Error("Every packet must declare independent maintenance before an independent run.");
+  }
+  if (checkOnly) {
+    const independent = packets.filter(({ manifest }) => manifest.independent);
+    const publicTaskSetSha256 = await assertDistinctHiddenTasks(independent.map(({ manifest, tasks }) => ({ family: manifest.family, tasks })));
+    const distinctIndependentTasks = independent.reduce((sum, { tasks }) => sum + tasks.length, 0);
+    const minimumIndependentTasks = 12;
+    const packetDigests = packets.map(({ manifest }) => sha256Hex(canonicalJson(manifest))).sort();
+    console.log(JSON.stringify({
+      schemaVersion: "assembly-bench.hidden-intake.v1",
+      publicTaskSetSha256,
+      packets: packets.length,
+      packetSetSha256: sha256Hex(canonicalJson(packetDigests)),
+      distinctIndependentTasks,
+      minimumIndependentTasks,
+      independentHiddenEvaluation: "NOT_RUN",
+    }, null, 2));
+    if (requireIndependent && distinctIndependentTasks < minimumIndependentTasks) {
+      throw new Error(`The intake needs ${minimumIndependentTasks} distinct independently declared hidden tasks; found ${distinctIndependentTasks}.`);
+    }
+    return;
+  }
+  const [hidden] = packets;
+  const output = path.resolve(argument("--json") ?? defaultHiddenReportPath());
+  const jsonPath = path.join(assertExternalHiddenDirectory(path.dirname(output)), path.basename(output));
+  const selfCheck = process.argv.includes("--self-check");
 
   const reports: HiddenReport[] = [];
   for (const task of hidden.tasks) {
@@ -87,7 +120,9 @@ async function main(): Promise<void> {
 
   const aggregate = aggregateHiddenReport(hidden.manifest, reports);
   await mkdir(path.dirname(jsonPath), { recursive: true });
-  await writeFile(jsonPath, `${JSON.stringify(aggregate, null, 2)}\n`);
+  const temporary = `${jsonPath}.${randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(aggregate, null, 2)}\n`, { flag: "wx" });
+  await rename(temporary, jsonPath);
 
   console.log(`hidden set: ${aggregate.hiddenId} [${aggregate.family}] (${aggregate.summary.tasks} task(s), ${aggregate.summary.cases} case(s))`);
   console.log(`independent declaration: ${aggregate.independent ? "true (declared, not verified)" : "false"} — ${aggregate.independentHiddenEvaluation}`);
@@ -111,10 +146,6 @@ async function main(): Promise<void> {
     }
   }
 
-  if (requireIndependent && !aggregate.independent) {
-    console.error("\nNOT AN INDEPENDENT HIDDEN EVALUATION: the manifest declares independent: false.");
-    process.exitCode = 2;
-  }
 }
 
 if (import.meta.main) {

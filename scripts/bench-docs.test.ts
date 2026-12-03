@@ -58,4 +58,13 @@ describe("bench docs generation", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  test("labels unverified rows and excludes their case counts from generated totals", () => {
+    const observed = families.map((family) => ({ ...family, selfCheck: true }));
+    const matrix = validateMatrix({ ...fixture, overall: "NOT_RUN", families: observed, unverifiedFamilies: ["f0"] });
+    expect(renderMatrixTable(matrix)).toContain("f0           UNVERIFIED");
+    const summary = renderTotals(matrix);
+    expect(summary).toContain("24 cases");
+    expect(summary).toContain("Totals exclude 1 unverified families");
+  });
 });

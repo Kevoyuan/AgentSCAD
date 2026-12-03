@@ -51,6 +51,7 @@
     "bench:slider:check": "bun bench/slider/run.ts --self-check",
     "bench:hidden": "bun bench/assembly/hidden-run.ts",
     "bench:hidden:freeze": "bun bench/assembly/hidden-freeze.ts",
+    "bench:public:verify": "bun bench/public-freeze.ts",
     "bench:l4": "bun bench/l4/run.ts",
     "bench:l4:check": "bun bench/l4/run.ts --self-check",
     "bench:twin": "bun bench/twin/run.ts",

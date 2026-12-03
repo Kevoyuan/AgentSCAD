@@ -2,6 +2,7 @@
 /** Runs the contract-bound declaration family and its self-check. */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { digestPublicTasks } from "../public-task-digests";
 import { declarationSubmissionsDirectory, declarationTasksDirectory, loadDeclarationSubmissions, loadDeclarationTasks, scoreDeclarationSubmission, type DeclarationBenchTask, type DeclarationCaseReport } from "./bench";
 
 function argument(name: string): string | null {
@@ -50,7 +51,7 @@ async function main(): Promise<void> {
   for (const item of work) { const report = await scoreDeclarationSubmission(item.task, item.submission); reports.push(report); if (verbose) console.log(`ran ${item.task.id} / ${item.submission.id} → ${report.status}`); }
   printMatrix(reports); if (verbose || selfCheck) printReasons(reports);
   await mkdir(path.dirname(jsonPath), { recursive: true });
-  await writeFile(jsonPath, `${JSON.stringify({ schemaVersion: "declaration-bench.report.v1", createdAt: new Date().toISOString(), tasksDirectory: path.relative(process.cwd(), declarationTasksDirectory()), summary: { cases: reports.length, passed: reports.filter((report) => report.status === "PASS").length, failed: reports.filter((report) => report.status === "FAIL" || report.status === "ERROR").length, notRun: reports.filter((report) => report.status === "NOT_RUN").length }, reports }, null, 2)}\n`);
+  await writeFile(jsonPath, `${JSON.stringify({ schemaVersion: "declaration-bench.report.v1", createdAt: new Date().toISOString(), taskDigests: digestPublicTasks(selected), tasksDirectory: path.relative(process.cwd(), declarationTasksDirectory()), summary: { cases: reports.length, passed: reports.filter((report) => report.status === "PASS").length, failed: reports.filter((report) => report.status === "FAIL" || report.status === "ERROR").length, notRun: reports.filter((report) => report.status === "NOT_RUN").length }, reports }, null, 2)}\n`);
   if (!selfCheck) return;
   const failures: string[] = [];
   for (const report of reports) {

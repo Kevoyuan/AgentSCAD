@@ -190,10 +190,11 @@ bun run bench:docs:check            # fail if the docs do not match the matrix
 ```
 
 `bench:refresh` requires an existing complete `bench/matrix.json`, carries every
-untouched family row over verbatim, and records `provenance: family-refresh` with the
-refreshed families and the base full-gate timestamp. It is documented as a mixed-run
-matrix, not as a substitute for the release full gate: the first matrix of a release
-and any cross-family change still come from `bun run bench:all`.
+untouched family row over verbatim, and records the refreshed families and the base
+matrix timestamp. Carried rows require matching freeze and archived report digests.
+Legacy, changed-freeze, and missing or modified report rows are unverified. If
+there are unverified rows and no current self-check failure, the matrix reports
+`NOT_RUN` and exits nonzero. The release gate requires a full run on the exact tree.
 
 A **zero-cost rejudge** replays retained product-trial sources through the current
 judge without any model call and prints the bench layer model over that sample:
@@ -210,11 +211,56 @@ sources. It is not a new model trial, not a comparable series with the
 recorded history, and it does not rewrite the paid-trial layer table above; that table
 only moves after a new funded run.
 
-External hidden sets are frozen and run separately: `bun run bench:hidden:freeze`
-copies a task/submission set into an external directory, hashes it and records a
-manifest; `bun run bench:hidden` scores it from that external directory. A
-development copy of each family exists, but no copy has an independent maintainer,
-so `independentHiddenEvaluation` stays `NOT_RUN`, not `PASS`.
+Place each hidden family packet outside the repository. Provide `tasks/*.json`,
+`submissions/<task-id>/reference.scad` and any adversarial submissions, and
+`specs/` for L4. Use regular files and directories within the packet.
+`bun run bench:hidden:freeze` freezes the validated tasks and reference and
+adversarial sources. Later `model-*.scad` submissions can be added separately.
+Public development copies remain usable with `independent: false`.
+
+An independent maintainer can declare the packet with `--independent`. The
+freezer and loader reject exact overlaps with public tasks by family and ID,
+normalized prompt, or same-family contract. Rewording a prompt or changing a
+task filename leaves the unchanged contract detectable. The intake can check
+multiple packets without rendering geometry or invoking a model.
+
+```bash
+bun run bench:hidden --check-only --require-independent --hidden /external/packet-a --hidden /external/packet-b
+```
+
+The intake checks for cross-packet overlaps, requires at least 12 distinct
+declared-independent tasks, and prints aggregate counts with public and packet
+digests. Authorship, whether tasks were withheld, and semantic near-duplicates
+require independent review. `bun run bench:hidden` scores one packet at a time
+with the local renderer. Intake checks keep evaluation at `NOT_RUN`. A scored
+packet with a declaration can report `DECLARED_NOT_VERIFIED` until independence
+is established outside the tool.
+
+### A14 public task freeze
+
+`bun run bench:public:verify` and the unit suite verify
+[`public-freeze.v1.json`](public-freeze.v1.json). It records a SHA-256 per
+validated task, including its prompt, acceptance criteria, and any loaded
+specification. The suite digest also binds the task and family inventory.
+Duplicate prompts after whitespace normalization are rejected, and the
+minimum is 24 public tasks. Verification performs no geometry or model runs.
+
+For an intentional public task revision, view the proposed snapshot with
+`bun bench/public-freeze.ts --print`. Keep the prior freeze available and
+record the reason and new digest when adopting a revised evaluation baseline.
+The manifest describes public task definitions. Reference geometry, evaluator
+behavior, independent hidden coverage, and paid model results require their
+own evidence.
+
+Each public family report records the selected task digests. The matrix runner
+checks those digests and requires a reference case for each frozen task in that
+family. It creates a new run directory under `.agentscad/bench-matrix-runs/`
+with separate family reports, an atomic progress checkpoint, and a final result.
+The checkpoint marks a family `STARTED` once execution begins and `NOT_RUN` until
+then. If the run stops before completion, inspect the checkpoint for the last
+observed state. A finished family records the child exit code, report digest when
+available, and any report validation problem. The finished matrix retains the
+public freeze and can be traced to the archived reports.
 
 ### The thirteen-family gate
 

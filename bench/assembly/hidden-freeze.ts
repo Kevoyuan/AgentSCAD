@@ -6,28 +6,20 @@
  * the validated task definitions, and writes the manifest the hidden runner
  * will later verify. It does not render geometry and does not run a model.
  */
-import { access, readFile, writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { loadSubmissions, loadTasks } from "./bench";
-import { loadGearSubmissions, loadGearTasks } from "../gear/bench";
-import { loadSliderSubmissions, loadSliderTasks } from "../slider/bench";
-import { loadL4Submissions, loadL4Tasks } from "../l4/bench";
-import { loadTwinSubmissions, loadTwinTasks } from "../twin/bench";
-import { loadVTwinSubmissions, loadVTwinTasks } from "../vtwin/bench";
-import { loadDeclarationSubmissions, loadDeclarationTasks } from "../declaration/bench";
-import { loadV8Submissions, loadV8Tasks } from "../v8/bench";
-import { loadPlanetarySubmissions, loadPlanetaryTasks } from "../planetary/bench";
-import { loadPlanetary3Submissions, loadPlanetary3Tasks } from "../planetary3/bench";
-import { loadProductSubmissions, loadProductTasks } from "../product/bench";
-import { loadThreadSubmissions, loadThreadTasks } from "../thread/bench";
-import { loadCamSubmissions, loadCamTasks } from "../cam/bench";
 import {
   assertExternalHiddenDirectory,
+  assertDistinctHiddenTasks,
+  assertHiddenReferences,
+  assertLocalHiddenInputs,
+  hiddenSubmissionSetSha256,
   hiddenTaskSetSha256,
+  loadHiddenInputs,
   validateHiddenManifest,
   type HiddenFamily,
   type HiddenManifest,
-  type HiddenTask,
 } from "./hidden";
 
 export async function freezeHiddenSet(input: {
@@ -42,65 +34,12 @@ export async function freezeHiddenSet(input: {
 }): Promise<HiddenManifest> {
   const root = assertExternalHiddenDirectory(input.directory);
   const family = input.family ?? "assembly";
-  if (!["assembly", "gear", "slider", "l4", "twin", "vtwin", "declaration", "v8", "planetary", "planetary3", "product", "thread", "cam"].includes(family)) throw new Error(`Unknown hidden family "${family}"`);
-  const tasks: HiddenTask[] = family === "assembly"
-    ? await loadTasks(path.join(root, "tasks"))
-    : family === "gear"
-      ? await loadGearTasks(path.join(root, "tasks"))
-      : family === "slider"
-        ? await loadSliderTasks(path.join(root, "tasks"))
-        : family === "l4"
-          ? await loadL4Tasks(path.join(root, "tasks"), path.join(root, "specs"))
-          : family === "twin"
-            ? await loadTwinTasks(path.join(root, "tasks"))
-            : family === "vtwin"
-              ? await loadVTwinTasks(path.join(root, "tasks"))
-              : family === "declaration"
-                ? await loadDeclarationTasks(path.join(root, "tasks"))
-                : family === "v8"
-                  ? await loadV8Tasks(path.join(root, "tasks"))
-                  : family === "planetary"
-                    ? await loadPlanetaryTasks(path.join(root, "tasks"))
-                    : family === "planetary3"
-                      ? await loadPlanetary3Tasks(path.join(root, "tasks"))
-                      : family === "product"
-                        ? await loadProductTasks(path.join(root, "tasks"))
-                        : family === "thread"
-                          ? await loadThreadTasks(path.join(root, "tasks"))
-                          : await loadCamTasks(path.join(root, "tasks"));
-  for (const task of tasks) {
-    const submissions = family === "assembly"
-      ? await loadSubmissions(task.id, path.join(root, "submissions"))
-      : family === "gear"
-        ? await loadGearSubmissions(task.id, path.join(root, "submissions"))
-        : family === "slider"
-          ? await loadSliderSubmissions(task.id, path.join(root, "submissions"))
-          : family === "l4"
-            ? await loadL4Submissions(task.id, path.join(root, "submissions"))
-            : family === "twin"
-              ? await loadTwinSubmissions(task.id, path.join(root, "submissions"))
-              : family === "vtwin"
-                ? await loadVTwinSubmissions(task.id, path.join(root, "submissions"))
-                : family === "declaration"
-                  ? await loadDeclarationSubmissions(task.id, path.join(root, "submissions"))
-                  : family === "v8"
-                    ? await loadV8Submissions(task.id, path.join(root, "submissions"))
-                    : family === "planetary"
-                      ? await loadPlanetarySubmissions(task.id, path.join(root, "submissions"))
-                      : family === "planetary3"
-                        ? await loadPlanetary3Submissions(task.id, path.join(root, "submissions"))
-                        : await loadProductSubmissions(task.id, path.join(root, "submissions"));
-    if (submissions.length === 0) throw new Error(`Hidden task ${task.id} has no submissions.`);
-  }
+  await assertLocalHiddenInputs(root);
+  const { tasks, submissions } = await loadHiddenInputs(root, family);
   const manifestPath = path.join(root, "hidden.json");
-  if (!input.force) {
-    try {
-      await access(manifestPath);
-      throw new Error(`${manifestPath} already exists; pass --force to re-freeze after reviewing the task-set change.`);
-    } catch (error) {
-      // A missing file is the expected first-freeze state. Re-throw any other error.
-      if (error instanceof Error && !/ENOENT/.test((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    }
+  if (input.independent) {
+    await assertDistinctHiddenTasks([{ family, tasks }]);
+    assertHiddenReferences(submissions);
   }
   const manifest = validateHiddenManifest({
     schemaVersion: 1,
@@ -110,8 +49,19 @@ export async function freezeHiddenSet(input: {
     independent: input.independent,
     maintainer: input.maintainer,
     taskSetSha256: hiddenTaskSetSha256(tasks, family),
+    submissionSetSha256: hiddenSubmissionSetSha256(submissions),
   });
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  const contents = `${JSON.stringify(manifest, null, 2)}\n`;
+  if (input.force) {
+    const temporary = `${manifestPath}.${randomUUID()}.tmp`;
+    await writeFile(temporary, contents, { flag: "wx" });
+    await rename(temporary, manifestPath);
+  } else {
+    await writeFile(manifestPath, contents, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "EEXIST") throw new Error("hidden.json already exists; pass --force after reviewing the packet change.");
+      throw error;
+    });
+  }
   return manifest;
 }
 

@@ -5,6 +5,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { digestPublicTasks } from "../public-task-digests";
 import { l4SubmissionsDirectory, l4TasksDirectory, loadL4Submissions, loadL4Tasks, scoreL4Submission, type L4BenchTask, type L4CaseReport } from "./bench";
 
 function argument(name: string): string | null {
@@ -74,6 +75,7 @@ async function main(): Promise<void> {
   await mkdir(path.dirname(jsonPath), { recursive: true });
   await writeFile(jsonPath, `${JSON.stringify({
     schemaVersion: "l4-bench.report.v1", createdAt: new Date().toISOString(),
+    taskDigests: digestPublicTasks(selected),
     tasksDirectory: path.relative(process.cwd(), l4TasksDirectory()),
     summary: {
       cases: reports.length,

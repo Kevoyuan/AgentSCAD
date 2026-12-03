@@ -41,6 +41,7 @@ export function validateMatrix(value: unknown): BenchMatrix {
   if (!value || typeof value !== "object") throw new Error("bench/matrix.json must be an object");
   const raw = value as Record<string, unknown>;
   if (!Array.isArray(raw.families) || raw.families.length !== 13) throw new Error("bench/matrix.json must contain 13 families");
+  const unverified = new Set(Array.isArray(raw.unverifiedFamilies) ? raw.unverifiedFamilies : []);
   const families = raw.families.map((entry, index) => {
     const row = entry as Record<string, unknown>;
     const layers = row.layers as { passed?: unknown; observed?: unknown } | undefined;
@@ -51,7 +52,10 @@ export function validateMatrix(value: unknown): BenchMatrix {
     if (typeof row.family !== "string" || !/^[a-z0-9]+$/.test(row.family)) throw new Error(`families[${index}].family is invalid`);
     return {
       family: row.family,
-      selfCheck: row.selfCheck === "OK" ? "OK" : row.selfCheck === "FAIL" ? "FAIL" : "?",
+      selfCheck: unverified.has(row.family) ? "UNVERIFIED"
+        : row.selfCheck === true || row.selfCheck === "OK" ? "OK"
+        : row.selfCheck === false || row.selfCheck === "FAIL" ? "FAIL"
+        : "?",
       cases: number(row.cases, "cases"),
       references: number(row.references, "references"),
       adversarial: number(row.adversarial, "adversarial"),
@@ -100,12 +104,14 @@ export function renderMatrixTable(matrix: BenchMatrix): string {
 }
 
 export function renderTotals(matrix: BenchMatrix, extras: { generatedAt?: string } = {}): string {
-  const t = totals(matrix);
+  const unverified = matrix.families.filter((row) => row.selfCheck === "UNVERIFIED");
+  const t = totals({ ...matrix, families: matrix.families.filter((row) => row.selfCheck !== "UNVERIFIED") });
   const stamp = extras.generatedAt ? ` Generated ${extras.generatedAt}.` : "";
   const provenance = matrix.provenance?.mode === "family-refresh"
     ? ` Rows for unchanged families are carried from the recorded full gate${matrix.provenance.baseGeneratedAt ? ` (${matrix.provenance.baseGeneratedAt})` : ""}; refreshed in this matrix: ${matrix.provenance.refreshedFamilies.join(", ")}.`
     : "";
-  return `overall: ${matrix.overall || "UNKNOWN"}; **${t.cases} cases** — ${t.references} reference, ${t.adversarial} adversarial, ${t.unscored} unscored; ${t.passed} PASS / ${t.failed} FAIL-or-ERROR / ${t.notRun} NOT_RUN; **${t.layersPassed}/${t.layersObserved}** observed layer entries.${stamp}${provenance} This paragraph and the matrix above are generated from \`bench/matrix.json\` by \`bun run bench:docs\`; do not hand-edit them.`;
+  const coverage = unverified.length > 0 ? ` Totals exclude ${unverified.length} unverified families.` : "";
+  return `overall: ${matrix.overall || "UNKNOWN"}; **${t.cases} cases** — ${t.references} reference, ${t.adversarial} adversarial, ${t.unscored} unscored; ${t.passed} PASS / ${t.failed} FAIL-or-ERROR / ${t.notRun} NOT_RUN; **${t.layersPassed}/${t.layersObserved}** observed layer entries.${stamp}${provenance}${coverage} This paragraph and the matrix above are generated from \`bench/matrix.json\` by \`bun run bench:docs\`; do not hand-edit them.`;
 }
 
 function spliceBlock(document: string, start: string, end: string, body: string, file: string): string {

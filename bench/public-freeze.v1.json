@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "taskCount": 27,
+  "families": [
+    {
+      "family": "assembly",
+      "tasks": [
+        {
+          "id": "hinge-45-loose",
+          "sha256": "6e4527f143ec3e64c8b9267fb950b18b906f0e0d8f39658ad85ac54a47ea8116"
+        },
+        {
+          "id": "hinge-60-wide",
+          "sha256": "efd71fc85bbbdc624c7787b6602adf7134c4c30872a5285405389b135907b537"
+        },
+        {
+          "id": "hinge-90-tight",
+          "sha256": "ea95fd12e65b0712b9f5ee0a9e7c784856e8043543d933b18ac3fed7fcfc26b4"
+        },
+        {
+          "id": "hinge-captured-45",
+          "sha256": "4fb8de4961efa793c650ec0f239308f57ba7af999584afd275b0fc4e3cab7fd1"
+        },
+        {
+          "id": "piston-bore-30",
+          "sha256": "4d10815c7eeaf38c9ec877f309b0e9aba4aa8edc3e869109ec0ad13f79c17a45"
+        },
+        {
+          "id": "piston-bore-45",
+          "sha256": "ceb4774a7b73027d8d61b14cd1a70a64ad31a5152dc79480d15f01d0d7295fde"
+        }
+      ]
+    },
+    {
+      "family": "gear",
+      "tasks": [
+        {
+          "id": "gear-12-24",
+          "sha256": "e5dae22c0a0797073829361ebfa43a52a8980d07d030382481fdab925d7002a4"
+        }
+      ]
+    },
+    {
+      "family": "slider",
+      "tasks": [
+        {
+          "id": "slider-crank-8-28",
+          "sha256": "9f0f8fef18b3e3f1c62ff2e2a097d343d570d842edbea75c0561009e7fac92f3"
+        },
+        {
+          "id": "slider-crank-guided-8-28",
+          "sha256": "5531648662a9fb944b5cacc6a2b56ba6ffc0ed526a8b7e4a52372fedc45533da"
+        },
+        {
+          "id": "slider-crank-keyed-8-28",
+          "sha256": "53f899c6d32cbbec038697324336840b874692c1576c27b14cc1ea075f7bcaea"
+        }
+      ]
+    },
+    {
+      "family": "l4",
+      "tasks": [
+        {
+          "id": "slider-shaft-keyed-7x9",
+          "sha256": "7173b50376302fbe2a3b7686acf4c55cb1f8a218306e7089c211994f655c1422"
+        }
+      ]
+    },
+    {
+      "family": "twin",
+      "tasks": [
+        {
+          "id": "twin-inline-8-28",
+          "sha256": "c634fb128ed8bbde6e2bbbc66f27f680b2fba3fd8942edb4452447b376ba2c74"
+        }
+      ]
+    },
+    {
+      "family": "vtwin",
+      "tasks": [
+        {
+          "id": "v-twin-8-28",
+          "sha256": "45afeb43e33ce7a855220f4689de4156b386e9f09fa5b8ddf8b29cb38260d743"
+        }
+      ]
+    },
+    {
+      "family": "declaration",
+      "tasks": [
+        {
+          "id": "guided-declaration-8-28",
+          "sha256": "8386795b35468e95f1bb56f5938f56ca1313c92af79d151d6e6a5f996c8db676"
+        }
+      ]
+    },
+    {
+      "family": "v8",
+      "tasks": [
+        {
+          "id": "v8-block-bearings-8",
+          "sha256": "081d50badb9d6ce49fe80df0bf844bbca019973f3440f9649e4a989d0db7e77e"
+        },
+        {
+          "id": "v8-bored-8",
+          "sha256": "81ff202ae5d8454b6574e5949e3677c3f608d06563ff2838fbdf991eb7d16b42"
+        },
+        {
+          "id": "v8-phase-8",
+          "sha256": "0d05e2ae74b7c77919be422722e628f259bcae849df55279283c5afa65856e01"
+        }
+      ]
+    },
+    {
+      "family": "planetary",
+      "tasks": [
+        {
+          "id": "planetary-12-12-36",
+          "sha256": "cbe333ffd8de8a8bd2c43433b872426edc089df9770a0a4df74b4b837832457f"
+        }
+      ]
+    },
+    {
+      "family": "planetary3",
+      "tasks": [
+        {
+          "id": "planetary-3x-12-12-36",
+          "sha256": "65a898059e455559e9c77e4e467ed86fb267eff74e5d6eb70047f3bf5b818a17"
+        }
+      ]
+    },
+    {
+      "family": "product",
+      "tasks": [
+        {
+          "id": "guided-product-8-28",
+          "sha256": "2dc5aea20a0bb99dc0e95d775bd8566603be76ee81720bf793269c64d6857649"
+        },
+        {
+          "id": "product-guided-tool-access",
+          "sha256": "69ba392dd6c172c211f325954e78f8f40290a05af05ad9f5729c92973455e5cf"
+        },
+        {
+          "id": "product-keyed-slider-crank-disassembly",
+          "sha256": "64be5606520f0c10f8d4f4697bd5cd8595609a1b14cad74e903bea524d7831b7"
+        },
+        {
+          "id": "product-slider-crank-360",
+          "sha256": "ad7890c3fb28218fa9e6f1c35fcec458cd505ab8aefaff361ea6f5a7e871f57c"
+        },
+        {
+          "id": "product-slider-crank-nine-pose",
+          "sha256": "526f7d9ce8be829630f34021909cb17933ffd615ddaab179d438a0511429cbd2"
+        }
+      ]
+    },
+    {
+      "family": "thread",
+      "tasks": [
+        {
+          "id": "threaded-fastener-1-5",
+          "sha256": "b566a860d529cf55d173a4f3727be73dbf82751cbdb4136de3c4acc374de1bbd"
+        },
+        {
+          "id": "threaded-fastener-exit-1-5",
+          "sha256": "3de8eb80f2883d4716d78141247f525c1315c84faa152f0bfd8dbb59260e500b"
+        }
+      ]
+    },
+    {
+      "family": "cam",
+      "tasks": [
+        {
+          "id": "cam-follower-e4",
+          "sha256": "a9c4b9ae6094381e8a662de44bdb87ab03086e535bc058ed05a165f0a327463e"
+        }
+      ]
+    }
+  ],
+  "taskSetSha256": "9db64df827e50d979d538b7a1cc16bb9bba6a64c98b7135a7c7b4055baf50313"
+}
