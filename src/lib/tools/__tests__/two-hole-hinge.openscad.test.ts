@@ -4,6 +4,8 @@ import { renderAssemblyParts } from "../assembly-part-renderer";
 import { writeScadParameters } from "../scad-parameter-writer";
 import { measureCylindricalFeature } from "../../geometry/cylindrical-feature";
 import { measureRevoluteFit } from "../../assembly/fit-measurement";
+import { meshBounds, readBinaryStl } from "../../geometry/stl-mesh";
+import { checkAssemblyReconstruction } from "../assembly-reconstruction";
 
 const sourcePath = "benchmarks/assembly/two_hole_hinge_parameterized.scad";
 const identity = [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
@@ -22,6 +24,24 @@ const cases = [
     pinDiameterMm: 8,
     targetHoleMm: 8.3,
     locatingHoleMm: 6.3,
+  },
+  {
+    id: "lower-bound-combination",
+    parameters: { pin_diameter: 4, hinge_thickness: 4 },
+    pinDiameterMm: 4,
+    targetHoleMm: 4.3,
+    locatingHoleMm: 6.3,
+    bodyThicknessMm: 4,
+    pinLengthMm: 8,
+  },
+  {
+    id: "upper-bound-combination",
+    parameters: { pin_diameter: 10, hinge_thickness: 10 },
+    pinDiameterMm: 10,
+    targetHoleMm: 10.3,
+    locatingHoleMm: 6.3,
+    bodyThicknessMm: 10,
+    pinLengthMm: 14,
   },
   {
     id: "target-hole-hardcoded",
@@ -122,6 +142,12 @@ test("parameterized two-hole hinge follows its independent target and locating-h
     expect(target.diameterMm!.max, testCase.id).toBeCloseTo(testCase.targetHoleMm, 3);
     expect(locating.diameterMm!.max, testCase.id).toBeCloseTo(testCase.locatingHoleMm, 3);
     expect(measuredPin.diameterMm!.max, testCase.id).toBeCloseTo(testCase.pinDiameterMm, 3);
+    if ("bodyThicknessMm" in testCase) {
+      const bodyBounds = meshBounds(readBinaryStl(body.stl));
+      const pinBounds = meshBounds(readBinaryStl(pin.stl));
+      expect(bodyBounds.max[2] - bodyBounds.min[2], testCase.id).toBeCloseTo(testCase.bodyThicknessMm, 3);
+      expect(pinBounds.max[2] - pinBounds.min[2], testCase.id).toBeCloseTo(testCase.pinLengthMm, 3);
+    }
 
     const fit = measureRevoluteFit({
       spec: spec(),
@@ -189,3 +215,21 @@ test("two-hole hinge keeps a decoy bore ambiguous beyond the declared target win
   expect(broad.boreIdentity.candidateOffsetsMm[0][1]).toBeCloseTo(4.9, 2);
   expect(broad.boreIdentity.reason).toContain("2 circular void candidates");
 }, 300000);
+
+test("reconstructs both 8 mm hinge variants from independently rendered part meshes", async () => {
+  const source = await readFile(sourcePath, "utf8");
+  for (const identity_decoy of [false, true]) {
+    const [body, pin, whole] = await renderAssemblyParts({
+      scadSource: writeScadParameters(source, { pin_diameter: 8, identity_decoy }),
+      parts: [{ partId: "body", selector: "body" }, { partId: "pin", selector: "pin" }, { partId: "whole", selector: "all" }],
+    });
+    const result = await checkAssemblyReconstruction({
+      spec: spec(), meshes: { body: body.stl, pin: pin.stl }, assemblyMesh: whole.stl,
+    });
+    expect(result.status, result.reason).toBe("PASS");
+    if (result.comparison === "bounded-oriented-vertex-correspondence") {
+      expect(result.maxVertexErrorMm!).toBeLessThanOrEqual(1e-5);
+      expect(result.residualVolumeMm3).toBeNull();
+    }
+  }
+}, 60000);

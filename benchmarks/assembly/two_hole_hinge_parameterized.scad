@@ -1,12 +1,12 @@
 // Original two-hole hinge parameter fixture. Expected dimensions are frozen in
 // the TypeScript regression and are never read back from this source.
-pin_diameter = 6.0;
+pin_diameter = 6.0; // [4:0.1:10]
 target_clearance = 0.30;
 target_hole_diameter = pin_diameter + target_clearance;
 locating_hole_diameter = 6.30;
 hinge_length = 50;
 hinge_width = 20;
-hinge_thickness = 6;
+hinge_thickness = 6; // [4:0.5:10]
 hole_spacing = 30;
 identity_decoy = false;
 identity_decoy_offset = 4.9;
