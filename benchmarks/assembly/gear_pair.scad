@@ -75,3 +75,139 @@ module generated_part() {
 }
 
 generated_part();
+
+/* AGENTSCAD_ASSEMBLY_V1
+{
+  "schemaVersion": 1,
+  "units": "mm",
+  "coordinateSystem": "right-handed",
+  "parts": [
+    {
+      "id": "pinion",
+      "name": "Pinion",
+      "selector": "pinion",
+      "source": "generated",
+      "material": null
+    },
+    {
+      "id": "wheel",
+      "name": "Wheel",
+      "selector": "wheel",
+      "source": "generated",
+      "material": null
+    }
+  ],
+  "instances": [
+    {
+      "id": "pinion",
+      "partId": "pinion",
+      "subassemblyId": null,
+      "transform": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "id": "wheel",
+      "partId": "wheel",
+      "subassemblyId": null,
+      "transform": [
+        1,
+        0,
+        0,
+        36,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "subassemblies": [],
+  "connections": [
+    {
+      "id": "external_pair",
+      "type": "gear",
+      "a": "pinion",
+      "b": "wheel",
+      "frameA": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "direction": [
+          0,
+          0,
+          1
+        ]
+      },
+      "frameB": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "direction": [
+          0,
+          0,
+          1
+        ]
+      },
+      "range": null,
+      "pitchMm": null,
+      "ratio": -0.5,
+      "allowedContact": []
+    }
+  ],
+  "groundedInstanceId": null,
+  "motions": [
+    {
+      "id": "coupling",
+      "inputConnectionId": "external_pair",
+      "range": {
+        "min": -60,
+        "max": 60,
+        "unit": "deg"
+      },
+      "sourceInput": {
+        "parameter": "input_deg",
+        "poseSelectors": {
+          "pinion": "pinion_pose",
+          "wheel": "wheel_pose"
+        }
+      }
+    }
+  ],
+  "operations": [],
+  "manufacturing": null,
+  "assumptions": [
+    "External gear ratio is wheel turns per pinion turn."
+  ],
+  "unknowns": [
+    "Mesh sampling does not verify loaded contact or backlash."
+  ]
+}
+END_AGENTSCAD_ASSEMBLY */
