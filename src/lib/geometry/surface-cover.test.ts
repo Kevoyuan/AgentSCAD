@@ -22,6 +22,20 @@ test("boundary residuals need complete convex subdivision without dropping area"
   expect(result.maxCertifiedFragmentDistanceMm).toBeLessThanOrEqual(1e-4);
 });
 
+test("subdividing clipped remnants resolves long, retessellated seams within tolerance", () => {
+  // Opposite diagonals, with every corner displaced by less than 0.001 mm.
+  const a = [0, 0, 0], b = [70, 0, 0], c = [102, 17.44, 0], d = [32, 17.44, 0];
+  const e = [-0.00061, -0.00014, 0.000009], f = [69.99926, -0.00029, 0.000002];
+  const g = [102.00041, 17.43972, 0], h = [31.99975, 17.44009, 0.000006];
+  const input = { local: stl([[a, b, c], [a, c, d]]), posed: stl([[e, f, h], [f, g, h]]),
+    transform: identity, toleranceMm: 0.001, maxClipTests: 6000 };
+  expect(compareSurfaceCover(input).status).toBe("NOT_RUN");
+  const refined = compareSurfaceCover({ ...input, refineResiduals: true });
+  expect(refined).toMatchObject({ status: "PASS", method: "bidirectional-convex-triangle-cover/v3" });
+  expect(refined.maxCertifiedFragmentDistanceMm).toBeLessThanOrEqual(input.toleranceMm);
+  expect(compareSurfaceCover({ ...input, refineResiduals: true, maxClipTests: 1 }).status).toBe("NOT_RUN");
+});
+
 test("bidirectional convex cover accepts alternate face diagonals and refinement", () => {
   const flipped: number[][][] = [];
   for (let i = 0; i < triangles.length; i += 2) {
@@ -53,6 +67,7 @@ test("equal boundary vertices do not certify different nonplanar interiors", () 
   const first = stl([[a,b,c], [a,c,d]]);
   const second = stl([[a,b,d], [b,c,d]]);
   expect(compareSurfaceCover({ local: first, posed: second, transform: identity }).status).toBe("NOT_RUN");
+  expect(compareSurfaceCover({ local: first, posed: second, transform: identity, refineResiduals: true }).status).toBe("NOT_RUN");
   const witness = findSurfaceDifference({ local: first, posed: second, transform: identity });
   expect(witness.status).toBe("DIFFERENT");
   expect(findSurfaceDifference({ local: first, posed: first, transform: identity }).status).toBe("NOT_RUN");
@@ -66,6 +81,7 @@ test("an uncovered interior hole remains uncertified even with identical outer b
   const ring = stl([...quad(0,0,2,.9), ...quad(0,1.1,2,2), ...quad(0,.9,.9,1.1), ...quad(1.1,.9,2,1.1)]);
   expect(compareSurfaceCover({ local: full, posed: ring, transform: identity }).status).toBe("NOT_RUN");
   expect(compareSurfaceCover({ local: ring, posed: full, transform: identity }).status).toBe("NOT_RUN");
+  expect(compareSurfaceCover({ local: full, posed: ring, transform: identity, refineResiduals: true }).status).toBe("NOT_RUN");
 });
 
 test("guarded cover preserves distance tolerances and deterministic resource limits", () => {

@@ -128,6 +128,10 @@ const connection = z.object({
       "Fit stations must be strictly increasing").optional(),
   allowedContact: z.array(text).max(100),
 }).strict();
+const gearMarkerBand = z.object({
+  minRadiusMm: finite.positive().max(1000),
+  maxRadiusMm: finite.positive().max(1000),
+}).strict().refine(band => band.maxRadiusMm > band.minRadiusMm, "Marker band needs a positive width");
 const motion = z.object({
   id, inputConnectionId: id, range,
   /** Proposed source binding. Zero degrees denotes the declared assembly pose.
@@ -138,6 +142,8 @@ const motion = z.object({
     poseSelectors: z.record(id, id).refine(value => Object.keys(value).length <= 8, "Too many pose selectors"),
     /** Component → carrier instance during the sampled working motion. */
     workingPoseAttachments: z.record(id, id).refine(value => Object.keys(value).length <= 4, "Too many working-pose attachments").optional(),
+    /** Radial windows for distinct orientation markers on the ring and carrier meshes. */
+    planetaryMarkerBands: z.object({ ring: gearMarkerBand, carrier: gearMarkerBand }).strict().optional(),
   }).strict().optional(),
 }).strict();
 const manufacturing = z.object({

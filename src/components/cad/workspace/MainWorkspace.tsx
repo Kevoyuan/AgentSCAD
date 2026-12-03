@@ -1482,6 +1482,7 @@ export function MainWorkspace() {
                   isProcessing={state.isProcessing}
                   hasDraftChanges={hasDraftChanges}
                   revision={revision}
+                  onApplyCandidate={(source, eventId) => state.handleApplyScad(state.selectedJob!, source, eventId)}
                   onRepair={
                     state.selectedJob.stlPath || state.selectedJob.scadSource
                       ? () => state.handleRepair(state.selectedJob!)

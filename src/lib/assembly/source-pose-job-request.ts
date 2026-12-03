@@ -3,6 +3,11 @@ import type { AssemblySpec } from "./assembly-spec";
 import { checkDeclaredJointFrames } from "./joint-frame-check";
 import { multiplyMatrices, rotationAboutAxis } from "./path-and-motion";
 import type { SourcePoseSample } from "./source-pose-observer";
+import { automaticSliderCrankKinematics } from "./automatic-slider-crank";
+import {
+  buildSliderCrankSourcePoseProtocolFromSpec,
+  type SliderCrankSourceProtocol,
+} from "@/lib/tools/slider-crank-source-pose";
 
 const SHA = /^[a-f0-9]{64}$/;
 const identifier = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -17,8 +22,16 @@ const RequestSchema = z.object({
   /** Separate, explicit confirmation; never treated as frozen requirement acceptance. */
   confirmedBinding: z.literal(true),
 }).strict();
+const SliderCrankRequestSchema = z.object({
+  kind: z.literal("slider-crank"),
+  sourceSha256: z.string().regex(SHA),
+  specSha256: z.string().regex(SHA),
+  sampleCount: z.literal(9).optional(),
+  confirmedBinding: z.literal(true),
+}).strict();
 
 export type SourcePoseJobRequest = z.infer<typeof RequestSchema>;
+export type SliderCrankSourcePoseJobRequest = z.infer<typeof SliderCrankRequestSchema>;
 export type SourcePoseJobBinding = {
   connectionId: string;
   sourceParameter: string;
@@ -30,6 +43,20 @@ export type SourcePoseJobBinding = {
   axis: { origin: [number, number, number]; direction: [number, number, number] };
   samples: SourcePoseSample[];
   /** Only confirms which parameter the user chose. NOT a proof of CAD semantics. */
+  sourceBindingConfirmedByUser: true;
+};
+
+export type SliderCrankSourcePoseJobBinding = {
+  kind: "slider-crank";
+  connectionId: string;
+  sourceParameter: string;
+  sampleCount: 9;
+  anglesDeg: number[];
+  motionRange: { min: number; max: number; unit: "deg" };
+  roles: { frame: string; crank: string; rod: string; slider: string };
+  crankRadiusMm: number;
+  rodLengthMm: number;
+  protocol: SliderCrankSourceProtocol;
   sourceBindingConfirmedByUser: true;
 };
 
@@ -120,6 +147,62 @@ export function bindSourcePoseJobRequest(input: {
       sampleCount,
       maximumSampleAngleGapDeg: 2 * request.rotationDeg/(sampleCount-1),
       axis: { origin, direction }, samples, sourceBindingConfirmedByUser: true,
+    },
+  };
+}
+
+/**
+ * Bind the declared slider-crank core and its working-pose attachments. Nine
+ * angles and all expected poses are derived server-side from the declared
+ * motion range and analytic loop, never supplied by the browser.
+ */
+export function bindSliderCrankSourcePoseJobRequest(input: {
+  raw: unknown;
+  spec: AssemblySpec;
+  scadSource: string;
+}): { request: SliderCrankSourcePoseJobRequest; binding: SliderCrankSourcePoseJobBinding } {
+  const parsed = SliderCrankRequestSchema.safeParse(input.raw);
+  if (!parsed.success) return reject("Specify current source/spec hashes, slider-crank mode and explicit confirmation.");
+  const request = parsed.data;
+  const { spec, scadSource } = input;
+  if (Buffer.byteLength(scadSource, "utf8") > 256 * 1024) return reject("Source exceeds the bounded pose-inspection limit.");
+  if (spec.parts.some(part => part.source !== "generated")) {
+    return reject("Slider-crank source-pose inspection requires generated geometry for every declared part.");
+  }
+  const kinematics = automaticSliderCrankKinematics(spec, true);
+  if (!kinematics) return reject("The declared assembly is not a grounded slider-crank with a four-instance core and explicitly bound attachments.");
+  const motion = spec.motions.find(item => item.inputConnectionId === kinematics.crankAxisConnectionId);
+  if (!motion?.sourceInput || motion.range.unit !== "deg" || motion.range.max <= motion.range.min) {
+    return reject("The slider-crank input needs a finite degree range and a source-parameter binding.");
+  }
+  const motionRange = { min: motion.range.min, max: motion.range.max, unit: "deg" as const };
+  const parameter = motion.sourceInput.parameter;
+  if (!scadParameter.test(parameter) || parameter === "agentscad_part" || parameter === "agentscad_pose" || parameter.startsWith("$")) {
+    return reject("The declared slider-crank source parameter is not safe.");
+  }
+  if (!new RegExp("(?:^|\\n)\\s*" + parameter + "\\s*=", "m").test(scadSource)
+      || !/(?:^|\n)\s*agentscad_pose\s*=/.test(scadSource)) {
+    return reject("The declared slider-crank source parameter or pose selector is missing from the CAD source.");
+  }
+  const span = motion.range.max - motion.range.min;
+  const stableAngle = (value: number) => Number(value.toFixed(12));
+  const anglesDeg = Array.from({ length: 9 }, (_, index) => stableAngle(motion.range.min + span * index / 9));
+  const derived = buildSliderCrankSourcePoseProtocolFromSpec({ spec, anglesDeg, budgetMs: spec.instances.length > 4 ? 170000 : 120000 });
+  if (derived.status !== "READY") return reject(derived.reason);
+  return {
+    request,
+    binding: {
+      kind: "slider-crank",
+      connectionId: derived.connectionId,
+      sourceParameter: parameter,
+      sampleCount: 9,
+      anglesDeg,
+      motionRange,
+      roles: derived.roles,
+      crankRadiusMm: derived.crankRadiusMm,
+      rodLengthMm: derived.rodLengthMm,
+      protocol: derived.protocol,
+      sourceBindingConfirmedByUser: true,
     },
   };
 }

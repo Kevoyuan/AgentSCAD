@@ -14,8 +14,8 @@ import { ASSEMBLY_EVIDENCE_MODES, type AssemblyEvidenceMode } from "./evidence-m
  * Existing records then become historical even if SCAD and requirements match.
  */
 export const ASSEMBLY_EVIDENCE_FIELD = "__assembly_evidence_snapshot";
-export const ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION = "assembly-evidence/v6-sampled";
-export const ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION = "assembly-evidence/v6-continuous-translation";
+export const ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION = "assembly-evidence/v18-sampled";
+export const ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION = "assembly-evidence/v18-continuous-translation";
 export const ASSEMBLY_EVIDENCE_CHECKER_VERSION = ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION;
 export const ASSEMBLY_EVIDENCE_REPLAY_ARCHIVE_FIELD = "__assembly_evidence_replay_archive";
 export const MAX_EVIDENCE_REPLAY_ARCHIVE_BYTES = 4 * 1024 * 1024;
@@ -108,7 +108,8 @@ export function parseEvidenceSnapshot(value: unknown): StoredAssemblyEvidence | 
       typeof record.report.archiveSha256 !== "string" || !SHA.test(record.report.archiveSha256)) return null;
   const reportMode = record.report.evidenceMode;
   if (reportMode !== undefined && !ASSEMBLY_EVIDENCE_MODES.includes(reportMode)) return null;
-  if (reportMode !== undefined && record.checkerVersion !== assemblyEvidenceCheckerVersion(reportMode)) return null;
+  const versionMode = /^assembly-evidence\/v[1-9]\d*-(sampled|continuous-translation)$/.exec(record.checkerVersion)?.[1];
+  if (reportMode !== undefined && versionMode !== reportMode) return null;
   const base: SnapshotData = {
     schemaVersion: 1,
     checkerVersion: record.checkerVersion,

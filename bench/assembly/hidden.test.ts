@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
   aggregateHiddenReport,
+  assertDistinctHiddenTasks,
   assertExternalHiddenDirectory,
   defaultHiddenReportPath,
   hiddenTaskSetSha256,
@@ -37,6 +38,31 @@ describe("hidden-set harness", () => {
     expect(hiddenTaskSetSha256([...tasks].reverse())).toBe(first);
     const tampered = tasks.map((task) => task.id === "hinge-45-loose" ? { ...task, prompt: `${task.prompt} (changed)` } : task);
     expect(hiddenTaskSetSha256(tampered)).not.toBe(first);
+  });
+
+  test("finds copied prompts and reworded copies of public contracts", async () => {
+    const [original] = await loadTasks("bench/assembly/tasks");
+    const copiedPrompt = {
+      ...original, id: "external-task", prompt: original.prompt.toUpperCase().replaceAll(" ", "   "),
+      motion: { ...original.motion, steps: original.motion.steps + 1 },
+    };
+    const copiedContract = { ...original, id: "renamed-task", prompt: "A new description for the same measurements." };
+    for (const task of [copiedPrompt, copiedContract]) {
+      await expect(assertDistinctHiddenTasks([{ family: "assembly", tasks: [task] }])).rejects.toThrow(/overlap the public/);
+    }
+  });
+
+  test("refuses a packet path resolving inside the repository", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentscad-hidden-link-"));
+    try {
+      const link = path.join(root, "packet");
+      await symlink(path.resolve("bench", "assembly"), link, "dir");
+      expect(() => assertExternalHiddenDirectory(link)).toThrow(/outside the repository/);
+      await symlink(path.resolve("bench", "assembly", "tasks"), path.join(root, "tasks"), "dir");
+      await expect(loadHiddenSet(root)).rejects.toThrow(/without symlinks/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test("loads an external set only when its frozen hash matches", async () => {

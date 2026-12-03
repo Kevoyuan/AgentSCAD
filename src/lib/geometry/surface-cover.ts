@@ -58,6 +58,7 @@ export function compareSurfaceCover(input: {
   transform: number[];
   toleranceMm?: number;
   maxClipTests?: number;
+  refineResiduals?: boolean;
 }) {
   const tolerance = input.toleranceMm ?? 1e-4;
   const limit = input.maxClipTests ?? 200_000;
@@ -66,7 +67,8 @@ export function compareSurfaceCover(input: {
     throw new Error("Invalid surface cover protocol");
   const local = readBinaryStl(input.local), posed = readBinaryStl(input.posed);
   const base = {
-    method: "bidirectional-convex-triangle-cover/v2", toleranceMm: tolerance,
+    method: input.refineResiduals ? "bidirectional-convex-triangle-cover/v3" : "bidirectional-convex-triangle-cover/v2",
+    toleranceMm: tolerance,
     localSha256: createHash("sha256").update(input.local).digest("hex"),
     posedSha256: createHash("sha256").update(input.posed).digest("hex"),
     transform: [...input.transform], maxClipTests: limit,
@@ -152,9 +154,17 @@ export function compareSurfaceCover(input: {
           if (pending.length > 4096) return "Uncovered fragment count exceeded";
       }
       if (pending.length) {
-        // Clipping can leave narrow edge fragments. Bisect the original face
-        // and use the same convex-distance bound, without dropping residuals.
-        const pieces = [{ face: vertices, depth: 0 }];
+        // Clipping partitions the source face into certified and residual fragments.
+        // Fan each convex residual, including point or line fragments, before bisection.
+        if (input.refineResiduals &&
+          pending.reduce((count, polygon) => count + Math.max(1, polygon.length - 2), 0) > limit - clipTests) {
+          return "Residual triangle budget exceeded";
+        }
+        const faces = input.refineResiduals ? pending.flatMap(polygon =>
+          polygon.length < 3 ? [[polygon[0], polygon[1] ?? polygon[0], polygon[1] ?? polygon[0]] as Triangle]
+            : polygon.slice(1, -1).map((point, index): Triangle => [polygon[0], point, polygon[index + 2]]))
+          : [vertices];
+        const pieces = faces.map(face => ({ face, depth: 0 }));
         while (pieces.length) {
           const { face, depth } = pieces.pop()!;
           let covered = false;
@@ -174,7 +184,7 @@ export function compareSurfaceCover(input: {
             }
           }
           if (covered) continue;
-          if (depth >= 20) return `Triangle ${index} has uncertified surface fragments`;
+          if (depth >= (input.refineResiduals ? 32 : 20)) return `Triangle ${index} has uncertified surface fragments`;
           const lengths = face.map((point, k) => Math.hypot(...subtract(point, face[(k + 1) % 3])));
           const edge = lengths.indexOf(Math.max(...lengths));
           const a = face[edge], b = face[(edge + 1) % 3], c = face[(edge + 2) % 3];

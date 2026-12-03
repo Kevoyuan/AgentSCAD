@@ -47,6 +47,18 @@ export function toFitRequirements(
     connectionId: connection.id,
     boreInstanceId,
     diametralClearanceMm: { min: clearance.expected.min, max: clearance.expected.max },
+    ...(connection.boreIdentityToleranceMm !== undefined
+      ? { boreIdentityToleranceMm: connection.boreIdentityToleranceMm }
+      : {}),
+    ...(connection.boreContinuityMaxGapMm !== undefined
+      ? { boreContinuityMaxGapMm: connection.boreContinuityMaxGapMm }
+      : {}),
+    ...(connection.boreContinuityRadialSamples !== undefined
+      ? { boreContinuityRadialSamples: connection.boreContinuityRadialSamples }
+      : {}),
+    ...(connection.boreContinuousClearanceRadiusFactor !== undefined
+      ? { boreContinuousClearanceRadiusFactor: connection.boreContinuousClearanceRadiusFactor }
+      : {}),
   }];
 }
 

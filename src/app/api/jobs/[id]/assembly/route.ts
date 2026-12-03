@@ -4,6 +4,7 @@ import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
 import { canProcessJobState, JOB_EXECUTION_FIELD } from "@/lib/pipeline/job-execution";
 import { validateAssemblySpec } from "@/lib/assembly/assembly-spec";
 import { extractEmbeddedAssemblySpec } from "@/lib/assembly/embedded-spec";
+import { hasSavedGearEvidence } from "@/lib/assembly/gear-evidence-record";
 import { ASSEMBLY_REVISION_FIELD, ASSEMBLY_REVISION_LIMIT, ASSEMBLY_SPEC_FIELD, assemblyRecordId, assemblyRevisionId, assemblySourceHash, assemblySpecificationHash, readAssemblySpecification } from "@/lib/pipeline/assembly-spec-record";
 
 const evidence = Object.fromEntries(["identity", "geometry", "assembly", "disassembly", "motion", "physical"].map((key) => [key, { status: "NOT_RUN" }]));
@@ -15,9 +16,12 @@ export async function GET(request: NextRequest, { params }: Context) {
     const access = await getJobAccessScope(request);
     if (!access) return NextResponse.json({ error: "Browser session required" }, { status: 401 });
     const { id } = await params;
-    const job = await db.job.findFirst({ where: { id, ...jobAccessFilter(access) }, select: { scadSource: true } });
+    const job = await db.job.findFirst({ where: { id, ...jobAccessFilter(access) }, select: { scadSource: true, state: true } });
     if (!job) return NextResponse.json({ error: "Job not found" }, { status: 404 });
-    return NextResponse.json(await readAssemblySpecification(id, job.scadSource));
+    const [assembly, hasGearEvidence] = await Promise.all([
+      readAssemblySpecification(id, job.scadSource), hasSavedGearEvidence(id),
+    ]);
+    return NextResponse.json({ ...assembly, jobState: job.state, hasGearEvidence });
   } catch (error) {
     console.error("Error reading assembly specification", error);
     return NextResponse.json({ error: "Failed to read assembly specification" }, { status: 500 });
@@ -37,6 +41,7 @@ export async function PUT(request: NextRequest, { params }: Context) {
     const job = await db.job.findFirst({ where: { id, ...jobAccessFilter(access) } });
     if (!job) return NextResponse.json({ error: "Job not found" }, { status: 404 });
     if (!canProcessJobState(job.state) || assemblySourceHash(job.scadSource) !== body.sourceSha256) return NextResponse.json({ error: "Job or source changed; refresh before saving" }, { status: 409 });
+    const hasGearEvidence = await hasSavedGearEvidence(id);
     const saved = await db.$transaction(async (tx) => {
       const claimed = await tx.job.updateMany({
         where: { id, ...jobAccessFilter(access), state: job.state, updatedAt: job.updatedAt, scadSource: job.scadSource, versions: { none: { field: JOB_EXECUTION_FIELD } } },
@@ -94,7 +99,7 @@ export async function PUT(request: NextRequest, { params }: Context) {
       return nextRevision;
     });
     if (!saved) return NextResponse.json({ error: "Job changed or is processing; refresh before saving" }, { status: 409 });
-    return NextResponse.json({ spec: parsed.data, specSha256: assemblySpecificationHash(parsed.data), sourceSha256: body.sourceSha256, currentSourceSha256: body.sourceSha256, stale: false, provenance: "user", revision: saved, evidence });
+    return NextResponse.json({ spec: parsed.data, specSha256: assemblySpecificationHash(parsed.data), sourceSha256: body.sourceSha256, currentSourceSha256: body.sourceSha256, stale: false, provenance: "user", revision: saved, evidence, hasGearEvidence });
   } catch (error) {
     if (error instanceof SpecRevisionConflict) return NextResponse.json({ error: "Assembly specification changed; refresh before saving" }, { status: 409 });
     if (error && typeof error === "object" && "code" in error && String(error.code) === "P2034") return NextResponse.json({ error: "Job changed or is processing; refresh before saving" }, { status: 409 });

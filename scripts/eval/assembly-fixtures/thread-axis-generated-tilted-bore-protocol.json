@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "purpose": "Distinguish a tilted threaded bore from a vertical annular body using an independent indexed mesh construction.",
+  "geometry": {
+    "minorRadiusMm": 4.15,
+    "majorRadiusMm": 4.75,
+    "outerRadiusMm": 5.25,
+    "heightMm": 6,
+    "pitchMm": 1.5,
+    "centerMm": [0.08, -0.12],
+    "boreSlopePerMm": [0.045, 0.015],
+    "outerCenterMm": [0, 0]
+  },
+  "angularMultipliers": [2, 4],
+  "layersPerMm": [16, 32],
+  "phaseDeg": [0, 37],
+  "stationsMm": [[0.6, 2.1, 3.6, 5.1], [0.67, 2.04, 3.74, 5.19]],
+  "circleFit": "least-squares-support",
+  "testUnboundControl": true,
+  "truth": "The bore axis is x = 0.08 + 0.045z and y = -0.12 + 0.015z. The external body is centered at x = y = 0 at every height.",
+  "decision": "Record every bound and unbound fit, including absent estimates. Compare offset and angle error against the bore axis and distance to the outside axis. All estimates remain diagnostic and coaxiality remains NOT_RUN."
+}

@@ -12,7 +12,7 @@ This rung covers a two-part threaded fastener: a bolt and a nut with a square-pr
 - nine turn angles, 0–720°;
 - four evidence layers: `distinct-exported-parts`, `measured-joint-frames`, `rigid-motion` and `thread-coaxiality`.
 
-The scorer calls `sampleThreadedFastener` for geometry and engagement/lead, and separately measures coaxiality from the rendered bolt/nut meshes: within a two-pitch band of the threaded section the full helix covers at least one turn, so the lateral bounding-box centre of that band is the thread axis; the body axis comes from the bolt head (or the nut outside the thread band). Each part must stay within **0.05 mm** of its body axis. The tool's own exit/coaxiality verdicts remain outside this family.
+The scorer calls `sampleThreadedFastener` for geometry and engagement/lead, and reuses the exact static bolt and nut STLs to estimate lateral offset. It requires a measured helix on each part. Two bands per part, each two pitches wide and separated centre-to-centre by at least one pitch, supply the lateral bounding-box centres. The bolt head or nut exterior supplies the body reference. All four offsets must be within **0.05 mm**. Any measured offset outside the limit is FAIL. An incomplete set of bands without a witnessed failure is NOT_RUN. The estimate remains separate from the tool's coaxiality verdict.
 
 ## Exit task
 
@@ -46,7 +46,7 @@ The hidden manifest family `thread` has an external development copy `hidden-thr
 
 - Square profile, not ISO metric thread; no flank angle, tolerance grade or manufacturing metrology.
 - No torque, preload, strength, wear, self-locking, full withdrawal or physical part.
-- Coaxiality is a sampled lateral bounding-box-centre measurement against the bolt-head/nut-body axis at pose 0; it is not calibrated metrology, a machining tolerance, thread-flank inspection or a functional fit.
+- Coaxiality estimates lateral bounding-box-centre offsets against the bolt-head or nut-body reference at pose 0. Axis calibration, machining tolerance, thread-flank inspection and functional fit remain unverified.
 - The hidden thread development copy predates this coaxiality layer and must be re-frozen before it represents this rung.
 - The geometry task covers nine turn angles; the exit task covers 49 angles and the frozen 12-turn withdrawal. The tool's coaxiality status remains NOT_RUN: the generic cylindrical-feature probe rejects the threaded/hex sections as non-regular polygons, so no coaxiality PASS is claimed. The family claims only measured geometry, motion and exit layers.
 - Included in the twelve-family `bench:all` gate and the hidden split. The 88-case gate snapshot predates the exit task; the current thread family has 6 cases and is not in that snapshot.

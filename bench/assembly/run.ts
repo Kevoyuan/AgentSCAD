@@ -9,6 +9,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { digestPublicTasks } from "../public-task-digests";
 
 import { expectedOutcome, loadSubmissions, loadTasks, type BenchTask, type EvidenceStatus, type Submission } from "./bench";
 import { scoreSubmission, type CaseReport } from "./score";
@@ -115,6 +116,7 @@ async function main(): Promise<void> {
       {
         schemaVersion: "assembly-bench.report.v1",
         createdAt: new Date().toISOString(),
+        taskDigests: digestPublicTasks(selected),
         summary: {
           cases: reports.length,
           passed: reports.filter((report) => report.status === "PASS").length,

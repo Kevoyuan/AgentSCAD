@@ -32,11 +32,31 @@ the gate is recorded from a fresh run on the integrated tree rather than copied.
 | Repair/route targeted tests | 24 repair tests PASS; full route test file PASS |
 | Production build | **PASS** (`bun run build`, Next.js production output) |
 | Native OpenSCAD suite (serial) | **68 PASS / 1 SKIP / 0 FAIL** (69 tests, 15 files, 1394.51 s) |
-| Thirteen-family gate | **PASS**, 125 cases / 27 reference / 92 adversarial / 6 unscored; 33 PASS / 87 FAIL-or-ERROR / 5 NOT_RUN; layers 422/618; native OpenSCAD 2021.01, no model calls, about 185 family-minutes (loaded run). Includes the v8 family (20 cases, 93/119 layers: connected-crank carrier, crankcase block with measured main bearings/counterweights/guides, and the independent-throw closed-bore rung with measured bore/head clearance), the thread family (8 cases, 25/35 layers incl. measured coaxiality), the cam rung (5 cases, 10/15 layers incl. a measured contact gap) and the product rows (21 cases, 81/135 layers: contract-driven slider-crank motion, fitted retained-key disassembly, nine-pose source verification and sampled tool access) |
+| Thirteen-family gate | **PASS** — see the generated gate summary below (source: `bench/matrix.json`, rendered by `bun run bench:docs`); native OpenSCAD, no model calls |
 
 The production build and native suite are recorded after they finish; a green gate
 is a public self-check, not independent hidden evaluation, model ability or physical
 function.
+
+<!-- BENCH-GATE-SUMMARY:START -->
+family       self-check cases  refs  adv   unscored  pass  fail  not-run  layers
+----------------------------------------------------------------------------------------------
+assembly     ?          20    6     8     6         12    8     0        104/120
+gear         ?          6     1     5     0         1     4     1        7/12
+slider       ?          17    3     14    0         3     14    0        51/77
+l4           ?          5     1     4     0         1     4     0        14/25
+twin         ?          6     1     5     0         1     5     0        11/24
+vtwin        ?          5     1     4     0         1     4     0        11/20
+declaration  ?          4     1     3     0         1     3     0        7/20
+v8           ?          20    3     17    0         3     15    2        93/119
+planetary    ?          4     1     3     0         1     3     0        4/8
+planetary3   ?          4     1     3     0         1     3     0        4/8
+product      ?          21    5     16    0         5     15    1        81/135
+thread       ?          8     2     6     0         2     5     1        25/35
+cam          ?          5     1     4     0         1     4     0        10/15
+
+overall: PASS; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PASS / 87 FAIL-or-ERROR / 5 NOT_RUN; **422/618** observed layer entries. Generated 2026-11-22T18:43:45.645Z. This paragraph and the matrix above are generated from `bench/matrix.json` by `bun run bench:docs`; do not hand-edit them.
+<!-- BENCH-GATE-SUMMARY:END -->
 
 ## What the integration includes
 
@@ -72,3 +92,33 @@ function.
   explicit user request may publish.
 - Record the final commit hash, test counts, gate verdict and known gaps in the
   handoff when this change lands.
+
+## Integration merge 2026-12-03 — local assembly work into `main`
+
+| Item | Value |
+|---|---|
+| Integration branch | `integration/main-merge-2026-12-03`, created from `origin/main` `6947dcc` (v0.6.1.0) |
+| Merged branch | `codex/two-hole-identity-product-entry` at `1ff6b28` (59 commits above merge base `0353a5f`) |
+| Conflicts | 19 files / 48 blocks, resolved without `-X ours` and without committed markers |
+| Typecheck | PASS |
+| Lint | PASS |
+| Unit suite | **1407 PASS / 3 SKIP / 0 FAIL** (212 files) |
+| Production build | PASS (`bun run build`) |
+| Serial native OpenSCAD suite | **NOT RUN** — explicit user exception |
+| Thirteen-family gate | **NOT RUN** — explicit user exception |
+| CI wait before merge | **SKIPPED** — explicit user exception |
+
+Conflict policy: the local lineage superset was taken where it extends released
+behaviour (checker version `assembly-evidence/v18-*`, the `PoseWitness` witness
+type, the repair mechanism-dimension guard, assembly revision comparison, gear
+and planetary evidence, sampled tool access and source-pose diagnostics). The
+assembly evidence log and the reported limitations of `verify-assembly-bundle`
+keep both sides. One `sameReplayPose` helper that both sides added was
+de-duplicated.
+
+Known gaps are unchanged: no complete V8 assembly, no independent hidden
+evaluation, no paid-model trial on this tree, no physical manufacture or
+endurance evidence and no user acceptance. The full merge gate was not run on
+this tree, so the last recorded thirteen-family gate (125 cases, 422/618
+observed layers, generated 2026-11-22) remains the newest gate record and does
+not describe this tree.

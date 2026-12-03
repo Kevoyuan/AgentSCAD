@@ -22,6 +22,11 @@ function reseal(event:StoredAssemblyRepairEvent):StoredAssemblyRepairEvent{
   return {...base,eventSha256:createHash("sha256").update(canonicalJson(base)).digest("hex")};
 }
 describe("A07 append-only repair event encoding",()=>{
+  test("the previous repair checker remains readable",()=>{
+    const event=createRepairEvent({...binding(),eventIndex:0,state:"STARTED"});
+    const legacy = reseal({ ...event, checkerVersion: "assembly-measured-repair/v1" });
+    expect(parseRepairEvent(legacy)).toEqual(legacy);
+  });
   test("start, measured attempt, and failed stop are distinct and tamper evident",()=>{
     const bind=binding();
     const started=createRepairEvent({...bind,eventIndex:0,state:"STARTED"});

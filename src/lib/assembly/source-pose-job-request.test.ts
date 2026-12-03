@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { validateAssemblySpec, type AssemblySpec } from "./assembly-spec";
-import { bindSourcePoseJobRequest } from "./source-pose-job-request";
+import { bindSliderCrankSourcePoseJobRequest, bindSourcePoseJobRequest } from "./source-pose-job-request";
 import { translationMatrix } from "./path-and-motion";
+import { extractEmbeddedAssemblySpec } from "./embedded-spec";
+import { canonicalJson } from "../canonical-json";
 
 const hash = "a".repeat(64);
 const otherHash = "b".repeat(64);
@@ -109,5 +111,75 @@ describe("A06.3 explicit grounded joint parameter binding", () => {
     const motion = structuredClone(f.spec);
     motion.motions[0].range.min = -10;
     expect(() => bindSourcePoseJobRequest({ ...f, spec: motion, raw: body })).toThrow("motion range");
+  });
+});
+
+describe("A08 nine-pose slider-crank binding", () => {
+  async function sliderFixture() {
+    const scadSource = await readFile("benchmarks/assembly/slider_crank_declared.scad", "utf8");
+    const embedded = extractEmbeddedAssemblySpec(scadSource);
+    if (embedded.status !== "valid") throw new Error("Slider-crank fixture invalid");
+    return { spec: embedded.spec, scadSource };
+  }
+
+  test("derives nine distinct inputs and all four analytic roles on the server", async () => {
+    const fixture = await sliderFixture();
+    const { binding } = bindSliderCrankSourcePoseJobRequest({
+      ...fixture,
+      raw: {
+        kind: "slider-crank", sourceSha256: hash, specSha256: otherHash,
+        sampleCount: 9, confirmedBinding: true,
+      },
+    });
+    expect(binding).toMatchObject({
+      kind: "slider-crank",
+      connectionId: "crank_axis",
+      sourceParameter: "motion_angle",
+      sampleCount: 9,
+      roles: { frame: "frame1", crank: "crank1", rod: "rod1", slider: "slider1" },
+      crankRadiusMm: 8,
+      rodLengthMm: 28,
+      sourceBindingConfirmedByUser: true,
+    });
+    expect(binding.anglesDeg).toEqual([0, 40, 80, 120, 160, 200, 240, 280, 320]);
+    expect(binding.protocol.cases).toHaveLength(9);
+    expect(new Set(binding.protocol.cases.map(item => JSON.stringify(item.transforms))).size).toBe(9);
+    expect(binding.protocol.cases[0].parameters.motion_angle).toBe(0);
+    expect(binding.protocol.cases[8].parameters.motion_angle).toBe(320);
+    const values = binding.protocol.cases.flatMap(item => Object.values(item.transforms).flat());
+    expect(values.every(value => Object.is(value, Number(value.toFixed(12))))).toBe(true);
+    const repeat = bindSliderCrankSourcePoseJobRequest({
+      ...fixture,
+      raw: {
+        kind: "slider-crank", sourceSha256: hash, specSha256: otherHash,
+        sampleCount: 9, confirmedBinding: true,
+      },
+    }).binding;
+    expect(canonicalJson(repeat.protocol)).toBe(canonicalJson(binding.protocol));
+  });
+
+  test("rejects unconfirmed, non-canonical, purchased and tampered slider-crank requests", async () => {
+    const fixture = await sliderFixture();
+    const raw = {
+      kind: "slider-crank" as const, sourceSha256: hash, specSha256: otherHash,
+      sampleCount: 9 as const, confirmedBinding: true as const,
+    };
+    for (const invalid of [
+      { ...raw, confirmedBinding: false },
+      { ...raw, sampleCount: 8 },
+      { ...raw, movingWorldFromLocal: Array(16).fill(0) },
+    ]) {
+      expect(() => bindSliderCrankSourcePoseJobRequest({ ...fixture, raw: invalid })).toThrow();
+    }
+    const purchased = structuredClone(fixture.spec);
+    purchased.parts[1].source = "purchased";
+    expect(() => bindSliderCrankSourcePoseJobRequest({ ...fixture, spec: purchased, raw })).toThrow("every declared part");
+    const missingMotion = structuredClone(fixture.spec);
+    delete missingMotion.motions[0].sourceInput;
+    expect(() => bindSliderCrankSourcePoseJobRequest({ ...fixture, spec: missingMotion, raw })).toThrow(/slider-crank|source-parameter binding/);
+    expect(() => bindSliderCrankSourcePoseJobRequest({ ...fixture,
+      scadSource: fixture.scadSource.replace("agentscad_pose = false", ""),
+      raw,
+    })).toThrow("pose selector");
   });
 });

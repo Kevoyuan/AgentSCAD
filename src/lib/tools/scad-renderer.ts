@@ -235,6 +235,17 @@ export async function renderStl(
       return cached.output;
     }
   }
+  return renderNativeStl(scadFilePath, stlFilePath, definitions, options);
+}
+
+/** Explicit native rendering for trusted local source replay. */
+export async function renderNativeStl(
+  scadFilePath: string,
+  stlFilePath: string,
+  definitions?: Record<string, unknown>,
+  options: ScadExecutionOptions = {},
+): Promise<string> {
+  options.signal?.throwIfAborted();
   const defineArgs = getOpenScadDefinitionEntries(definitions).flatMap(([key, value]) => ["-D", `${key}=${value}`]);
   const { stdout, stderr } = await execNativeOpenScad(
     [...defineArgs, "--export-format", "binstl", "-o", stlFilePath, scadFilePath],

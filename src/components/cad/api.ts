@@ -250,9 +250,29 @@ export async function visualRepairJob(id: string): Promise<{
       observed: string;
       severity: string;
       repair_hint: string;
+      view?: "isometric" | "front" | "right" | "top" | "unavailable";
+      location?: string | null;
+      confidence?: number;
+      ambiguous_location?: boolean;
     }>;
     overall_visual_match: number;
     repair_summary: string;
+    review_transport?: "preview" | "contact_sheet" | "independent_views";
+    repair_eligible?: boolean;
+    review_escalation?: {
+      reason: "low_confidence" | "ambiguous_location" | "missing_view_or_location";
+    };
+    review_packet?: {
+      packetVersion: string;
+      inputMode: "tiled";
+      sourceSha256: string;
+      stlSha256: string;
+      sheetSha256: string;
+      sheetWidth: number;
+      sheetHeight: number;
+      quadrants: string[];
+      evidenceSha256: string;
+    };
   };
   repairSummary?: string;
   error?: string;
@@ -269,6 +289,10 @@ export async function visualRepairJob(id: string): Promise<{
     throw new Error(message);
   }
   return res.json();
+}
+
+export function visualReviewSheetUrl(id: string): string {
+  return `/api/jobs/${encodeURIComponent(id)}/visual-review/sheet`;
 }
 
 /**
@@ -432,14 +456,18 @@ export async function updateScadSource(id: string, scadSource: string): Promise<
 export async function applyScadSource(
   id: string,
   scadSource: string,
-  onEvent: (data: Record<string, unknown>) => void
+  onEvent: (data: Record<string, unknown>) => void,
+  repairEventId?: string,
 ): Promise<void> {
   const res = await fetch(`/api/jobs/${id}/scad/apply`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scadSource }),
+    body: JSON.stringify({ scadSource, repairEventId }),
   })
-  if (!res.ok) throw new Error('Failed to apply SCAD source')
+  if (!res.ok) {
+    const issue = await res.json().catch(() => null) as { error?: string } | null
+    throw new Error(issue?.error || 'Failed to apply SCAD source')
+  }
 
   const reader = res.body?.getReader()
   if (!reader) return

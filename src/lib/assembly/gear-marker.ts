@@ -34,6 +34,7 @@ export function measureGearMarkerAngle(input: {
   center: [number, number];
   minRadiusMm: number;
   maxRadiusMm: number;
+  maxAngularDeviationDeg?: number;
 }): GearMarkerMeasurement {
   const base: GearMarkerMeasurement = { status: "NOT_RUN", angleDeg: null, vertexCount: 0,
     radiusMinMm: null, radiusMaxMm: null, coverage: "", reason: "", artifactSha256: null };
@@ -48,6 +49,7 @@ export function measureGearMarkerAngle(input: {
   const artifactSha256 = createHash("sha256").update(input.stl).digest("hex");
   if (!mesh.triangleCount) return { ...base, coverage, artifactSha256, status: "ERROR", reason: "Empty mesh." };
   const seen = new Set<string>();
+  const angles: number[] = [];
   let cosSum = 0, sinSum = 0, count = 0, radiusMin = Infinity, radiusMax = -Infinity;
   for (let i = 0; i < mesh.coordinates.length; i += 3) {
     const x = mesh.coordinates[i] - input.center[0];
@@ -59,10 +61,17 @@ export function measureGearMarkerAngle(input: {
     if (radius < input.minRadiusMm || radius > input.maxRadiusMm) continue;
     const angle = Math.atan2(y, x);
     cosSum += Math.cos(angle); sinSum += Math.sin(angle); count++;
+    if (input.maxAngularDeviationDeg !== undefined) angles.push(angle);
     radiusMin = Math.min(radiusMin, radius); radiusMax = Math.max(radiusMax, radius);
   }
   if (count < 4) return { ...base, coverage, artifactSha256, status: "NOT_RUN", reason: `Only ${count} marker vertices were found in the radius window.` };
-  const angleDeg = ((Math.atan2(sinSum, cosSum) * 180 / Math.PI) % 360 + 360) % 360;
+  const direction = Math.atan2(sinSum, cosSum);
+  const angleDeg = ((direction * 180 / Math.PI) % 360 + 360) % 360;
+  if (input.maxAngularDeviationDeg !== undefined && angles.some(angle =>
+    Math.acos(Math.cos(angle - direction)) * 180 / Math.PI > input.maxAngularDeviationDeg!)) {
+    return { ...base, coverage, artifactSha256, vertexCount: count, radiusMinMm: radiusMin, radiusMaxMm: radiusMax,
+      reason: "Angular spread exceeds the orientation-marker limit." };
+  }
   return { ...base, status: "MEASURED", angleDeg, vertexCount: count,
     radiusMinMm: radiusMin, radiusMaxMm: radiusMax, artifactSha256, coverage,
     reason: `Marker centroid direction ${angleDeg.toFixed(6)}° from ${count} tab vertices.` };

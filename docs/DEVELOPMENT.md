@@ -187,18 +187,57 @@ bun run cad:assembly:verify path/to/agentscad-assembly.zip
 ```
 
 The offline verifier checks ZIP entry names and size limits, SHA-256 of the
-canonical assembly specification and each generated STL, valid binary STL
-triangle tables, declared part IDs and manufacturing quantities, and exact
-manifest/specification instance transforms. Purchased parts are intentionally
-listed without an STL. On success it prints JSON with `status: "PASS"`;
+archived `model.scad`, the canonical assembly specification and each generated
+STL, valid binary STL triangle tables, declared part IDs and manufacturing
+quantities, and exact manifest/specification instance transforms. Purchased
+parts are intentionally listed without an STL. On success it prints JSON with
+`status: "PASS"` and `sourceVerified: true` for schema v2;
 on failure it prints a machine-readable error and returns a nonzero exit code.
 No API key, model call, OpenSCAD executable, database or server is needed.
 
+To recompute the saved external-gear or fixed-ring planetary measurements
+from the retained pose STLs, use:
+
+```bash
+bun run cad:assembly:verify path/to/agentscad-assembly.zip --remeasure-gear
+```
+
+The verifier derives the gear binding from the archived declaration and reruns
+the matching checker on the archived mesh bytes. `gearRemeasurement.status`
+describes reproducibility. `gearRemeasurement.measurementStatus` is the replayed
+sampled verdict, so a reproduced sampled FAIL can have a successful replay.
+The flag exits 1 for an integrity or remeasurement mismatch and 3 if saved
+gear evidence, retained pose bytes or support for the recorded checker version
+is unavailable. Default integrity verification keeps its existing behavior.
+Replay uses the same deterministic checker with independently read mesh bytes.
+Source rerendering is a separate check. For a self-contained archived SCAD source,
+use the bundled OpenSCAD WASM runtime to reproduce each selected pose:
+
+```bash
+bun run cad:assembly:verify path/to/agentscad-assembly.zip --rerender-gear
+```
+
+For a trusted local archive produced by native OpenSCAD, use the local native
+renderer with `--rerender-gear-native`. Either source flag can be combined with
+`--remeasure-gear`. Source replay compares both surfaces in the recorded
+coordinate frame at 0.001 mm tolerance, including any local planetary ring
+reference. The report records the archived and replay renderer backends and
+the outcome for each input and selector. A witnessed difference exits 1.
+Missing evidence, unresolved surface comparisons, unavailable render inputs or
+the 180-second cumulative deadline exit 3 unless a difference was already
+witnessed. For differently tessellated meshes, the gear verifier clips convex
+fragments and subdivides the remaining fragments. It requires a guarded distance
+bound for all fragments in both directions. Backend-dependent tessellation
+that exceeds those coverage or execution limits remains unresolved. The bundled archive supplies the SCAD source,
+so external libraries, files and fonts need separate reproduction. Between-sample
+motion and physical function remain unverified.
+
 **Evidence boundary:** this verifies internal consistency of a downloaded ZIP,
-not its origin or whether the part is mechanically sound. The ZIP is not signed,
-its source SCAD is not embedded and cannot be checked against
-`sourceSha256` offline. README text, recorded validation verdicts,
-unobserved joint behavior and physical function are not independently validated.
+not its origin or whether the part is mechanically sound. The ZIP is not signed.
+Schema v2 embeds the exact UTF-8 source and checks it against `sourceSha256`;
+legacy schema v1 remains readable but reports `sourceVerified: false`.
+README text, recorded validation verdicts, unobserved joint behavior and
+physical function are not independently validated.
 Do not interpret an integrity PASS as an assembly-function PASS.
 
 
@@ -228,9 +267,12 @@ bun run cad:assembly:reconstruct assembly.zip layout.stl --reference independent
 
   With a reference, the command exits successfully only if the reference
   matches the reconstructed triangulated surface within the checker tolerance.
-  A clear bounds difference is FAIL; incompatible triangulations or exhausted
-  comparison budgets are NOT_RUN; invalid inputs are ERROR. In all cases the
-  report retains the exact archive and reference hashes. If no reference is
+  A clear bounds difference is FAIL. If surface correspondence is inconclusive,
+  the offline command can report FAIL with a bounded point-to-surface witness,
+  even when the bounds coincide. The witness records the point, distance,
+  tolerance and distance tests. An unresolved comparison remains NOT_RUN.
+  Invalid inputs are ERROR. The report retains the exact archive and reference
+  hashes and carries through a verified tool-access evidence digest when present. If no reference is
   provided, the comparison remains NOT_RUN. Purchased geometry cannot be
   silently invented or counted as an independently reconstructed instance.
 
@@ -243,12 +285,48 @@ matching a reference derived from the ZIP itself is circular evidence.
 
 ## Functional assembly roadmap and measured evidence UI
 
-The ordered, evidence-gated task breakdown is [`ASSEMBLY_EXECUTION_BACKLOG.md`](./ASSEMBLY_EXECUTION_BACKLOG.md) (A01–A14). The UI's **Run assembly geometry checks** button calls `GET /api/jobs/{id}/assembly/evidence?sourceSha256=<64hex>&specSha256=<64hex>` only on user demand. The authenticated route takes the same execution lease as the ZIP export; it renders original generated parts, runs the declared sampled disassembly check, checks the job/source/spec and confirmed requirement contract again, and returns a bounded JSON report. No LLM call or background polling is involved.
+The ordered, evidence-gated task breakdown is [`ASSEMBLY_EXECUTION_BACKLOG.md`](./ASSEMBLY_EXECUTION_BACKLOG.md) (A01–A14). The UI's **Run assembly geometry checks** button calls `GET /api/jobs/{id}/assembly/evidence?sourceSha256=<64hex>&specSha256=<64hex>` only on user demand. When the user explicitly selects **Require continuous translation certificate**, it adds `evidenceMode=continuous-translation`. The authenticated route takes the same execution lease as the ZIP export; it renders original generated parts, runs the selected disassembly mode, checks the job/source/spec and confirmed requirement contract again, and returns a bounded JSON report. No LLM call or background polling is involved.
 
 The response carries source/spec/archive hashes, `evidence` statuses and reasons, contract confirmation, raw/gated disassembly results, sampled pose counts/steps, first blocking instance and optional fit measurements. **No result is persisted in A01**, and no `accepted`, `validated`, or `exported` outcome is recorded. On confirmation or source changes the user must run the check again; A02 explicitly covers durable snapshots and invalidation. A printed `PASS` only applies to its exact sampled method, artifact versions and requirements; a raw PASS under an unconfirmed contract is exposed but not promoted. No browser preview, simulation or physical test is silently inferred.
 
+## A08.1 — explicit continuous-translation removal certificates
+
+`checkRigidPosePath` accepts an opt-in `requireContinuousTranslation` mode for paths
+made from explicit poses. Consecutive poses with unchanged orientation are evaluated as
+translation intervals. The moving mesh's endpoint world AABBs define a swept AABB. A gap
+greater than `1e-6 mm` from every stationary obstacle AABB certifies that interval without
+sampling assumptions. An overlapping envelope is recursively subdivided under an explicit
+depth, interval-count and wall-clock budget. Rotation, unresolved overlap and budget
+exhaustion remain `NOT_RUN`; a witnessed sampled collision remains `FAIL`.
+
+The same option is propagated through declared disassembly, reversed declared assembly and
+`prepareAssembly`. The Assembly panel now has an explicit **Require continuous translation
+certificate** mode. Both the one-shot evidence GET and the immutable snapshot POST accept
+`evidenceMode=continuous-translation`; omission keeps the sampled-only behavior. Reports
+record the selected mode on every operation with certified/tested interval counts, bounded
+unresolved intervals and minimum certified clearance. Snapshot checker versions are
+`assembly-evidence/v18-sampled` and `assembly-evidence/v18-continuous-translation`, so every
+pre-v18 record remains inspectable but historical.
+
+The reconstruction checker can match a placed mesh to the delivered mesh when
+serialization moves vertices by at most 0.00001 mm. It requires a unique
+one-to-one mapping for all vertices and identical oriented faces, including
+multiplicity. Missing or ambiguous correspondence falls through to the
+existing Boolean check. A matched result records the largest vertex error and
+the tolerance. Boolean volume is unmeasured on this path.
+
+Product preparation uses a single 15-second disassembly deadline when the declaration
+includes a screw trajectory for removal. Other disassembly keeps the 5-second
+default. The pose, candidate, triangle-pair and geometric tolerances are unchanged.
+The evidence report records the applied disassembly deadline.
 
 
+The duplicate legacy verification widget was removed. It posted to a route that no longer
+existed and could show a second, nonfunctional **Check assembly** action. The existing
+**Run assembly geometry checks** action is now the only product entry point. This is a
+conservative broad-phase certificate for translation only. It does not resolve a through-hole
+whose AABB crosses the obstacle envelope, and it proves nothing about force, friction,
+deformation, tools, tolerances or physical function. Keep every unresolved status visible.
 
 
 
@@ -268,6 +346,12 @@ Each run writes append-only SHA-bound STARTED / ATTEMPT / FINISHED, ERROR or ABO
 
 A user can request 3, 5, 7 or 9 source-controlled poses for a single grounded revolute joint, with the explicit parameter and symmetric angular limits, via the on-demand authenticated Job source-pose API. The canonical binding SHA includes the checker method version and native/WASM backend identity. A witnessed intermediate collision offers a separately triggered, STL SHA-checked A05 3D collision-pair replay; otherwise, the UI displays undecidable ranges and never invents a contact point. The server generates world transforms, renders actual independent full-assembly OpenSCAD STLs, and compares them to the separately rendered local part meshes. The source report displays per-pose PASS/FAIL/NOT_RUN, method, reference/part hash and numerical deviation, plus the largest source-sample step.
 
+For the canonical four-instance slider-crank, the source-pose response also carries nine server-derived rigid transforms, one case per declared input angle. A completed report can open the current authenticated assembly bundle in the full-scene viewer and select those nine cases by angle. The browser validates the pose count, IDs, angle binding and every 4×4 rigid matrix before rendering. This is a discrete sample navigator, not interpolation, continuous motion, collision clearance or physical approval.
+
+Previous/Next and Play/Pause advance only through those recorded pose cases. Playback stops at the final sample, and the scene keeps one Three.js geometry set, camera and canvas while replacing instance matrices. It does not build continuous animation frames from the CAD source.
+
+An optional top-level `toolAccess` declaration now covers sampled cylindrical-tool reachability. `POST /api/jobs/[id]/assembly/tool-access` requires current source/spec hashes and explicit declaration confirmation, holds the assembly lease, renders unique generated part selectors, and tests every declared approach against every other complete instance. The checker shares its cylinder geometry and sampled collision logic with the product bench. A witnessed obstacle/target interference is `FAIL`; pair-budget, ambiguity, timeout or incomplete purchased geometry remains `NOT_RUN` or an explicit rejection. An explicit check appends a record with the measured STL digest for each placed part design. It retains the original measured meshes for export when they fit the 8 MiB total mesh budget. Larger checks still save their digests and verdict. An explicit assembly ZIP download can include the latest record in its manifest when the source, specification, requirement state, and measured meshes still match. The offline verifier checks the evidence digest and archived STL bindings, and reports the verified evidence digest. Assembly verification snapshots remain separate.
+
 The extra analytic-rigid-sweep diagnostic constructs BVHs of each real generated STL. Every original reference angle is collision tested. Each angular interval is cleared **only** if a midpoint AABB expanded by `2 * maximumVertexAxisRadius * sin(intervalRadians/4)` is provably disjoint from all static obstacle AABBs. Otherwise the sampler recurses and collision tests newly chosen midpoints. A hit is FAIL at the observed angle; time/depth/triangle-pair exhaustion or inseparable envelopes are NOT_RUN with explicit unresolved intervals and maximum remaining angular gap. Intentional contacts have no automatic exception. An analytic PASS only establishes non-interference of *the declared rigid rotation*, never that the OpenSCAD source parameter actually generates that trajectory between independently rendered frames. Source parameter semantics, physical fit, forces, mechanisms needing more than a grounded single joint, continuous actual source behavior and manufacturing acceptance remain NOT_RUN.
 
 Adversarial tests include hidden obstacles around 22.5° undetected by original −45°/0°/+45° reference frames, erroneous axes and stale source, bounded unknowns, complete separation, and true native OpenSCAD re-renders. No background render, accepted product-motion outcome, export event or Vercel deployment.
@@ -278,7 +362,12 @@ Adversarial tests include hidden obstacles around 22.5° undetected by original 
 
 ## A06.3.1 — read-only source pose inspection for current Jobs
 
-`POST /api/jobs/[id]/assembly/source-poses` receives an explicitly user-confirmed request with the current `sourceSha256`, `specSha256`, grounded `connectionId`, `sourceParameter` and `rotationDeg`. A bounded schema refuses arbitrary matrices, selector paths or additional keys. Only a current, complete generated assembly (<=8 parts, 2–12 instances) with matching declared revolute frames and an applicable [-rotation, +rotation] degree range qualifies. The server computes the true world axis from the grounded part's row-major 4×4 transform, constructs three rigid moving instance poses at −angle, 0, +angle, and separately asks OpenSCAD to re-render the source `all` selector for the **user-declared** variable values. It compares each independent STL against placed part meshes, preserving per-pose surface correspondence/area budget, reference hashes and NOT_RUN boundaries.
+`POST /api/jobs/[id]/assembly/source-poses` is user-triggered. Hinge and slider-crank observations are read-only. Hinge mode receives the current `sourceSha256`, `specSha256`, grounded `connectionId`, `sourceParameter` and `rotationDeg`. A bounded schema refuses arbitrary matrices, selector paths or additional keys. Only a current, complete generated assembly (<=8 parts, 2–12 instances) with matching declared revolute frames and an applicable [-rotation, +rotation] degree range qualifies. The server computes the true world axis from the grounded part's row-major 4×4 transform and supports explicit 3/5/7/9 source-pose sampling. Slider-crank mode recognizes the canonical frame/crank/rod/slider core and derives nine server-owned poses. A declaration may explicitly bind up to four extra working-pose instances to core carriers with `sourceInput.workingPoseAttachments`. The checker derives their carrier-relative transforms from the declared zero pose and independently checks every posed selector and the full assembly at each input. Disassembly connections remain separate from the declared working-pose assumptions. Derived matrices are normalized to 12 decimal places for stable protocol hashes across Bun and Next contexts. Both modes independently re-render source selectors, compare actual STL surfaces, preserve surface/area budgets and keep product motion plus physical function `NOT_RUN`.
+
+The same endpoint supports `kind: "external-gear-pair"` and `kind: "fixed-ring-planetary"` with the two version hashes and `confirmedBinding: true`. For the fixed-ring topology with one to three planets, the grounded ring has revolute connections to the sun input and the carrier. Each planet has its own revolute connection to the carrier and gear connections to the sun and ring. Planets may share one manufactured part design and have separate posed selectors and orbit centres. Declare +Z-parallel axes, distinct `sourceInput.poseSelectors` and two `sourceInput.planetaryMarkerBands` (`ring` and `carrier`, each with `minRadiusMm` and `maxRadiusMm`). Give the ring an asymmetric radial index in its marker band. The server places the local ring surface by its declared matrix and compares it to the independently rendered ring at each of five inputs. The measured carrier angle predicts each planet bore position. Marker slopes yield per-instance ratios in the assembly and carrier frames. The checker compares posed planet meshes in world coordinates. Matching or unresolved surfaces leave the affected instance measurements NOT_RUN, with their STL hashes and pair comparison retained. Tooth contact, backlash, continuous motion, loaded reversal and physical function remain unverified.
+
+A completed gear check appends a digest-bound report and, within an 8 MiB limit, the exact independently rendered pose meshes. The planetary reference ring is retained separately from the five sampled poses. The gear panel reads paginated history through an authenticated GET on the same endpoint. Jobs with saved records keep a history entry point when the current assembly declaration is stale, absent, invalid or unsupported. Expand a record to see the saved ratios, input angles, checker version and source, specification, requirement and evidence digests. Source, specification, requirement fingerprint, delivered state and checker version determine current standing. An explicit assembly ZIP download includes the latest current report and any verified retained pose meshes under `gear-evidence/`. The offline verifier checks the report binding and every included STL byte digest and triangle count. The verifier checks archive consistency and does not rerun the sampled kinematics.
+
 
 The `lockAssemblyExport` lease provides authentication, source/spec and requirement-version isolation, heartbeat, abort and post-render revalidation. There is no export/download flag, paid-model call, background execution or JobOutcome. UI requires an explicit check box; source parameter semantics are *user-declared, not independently authenticated*. The top-level response always returns `productMotionApproval: NOT_RUN` and `physicalFunctionApproval: NOT_RUN`. A sampled geometry PASS must not become acceptance of full rotation, fit, continuous motion or real-world assembly. Only the first constrained single-grounded-revolute flow is implemented; multi-joint, generic production binding and physical motion remain A06.3 follow-ups.
 
@@ -298,13 +387,15 @@ Native OpenSCAD hinge observations currently give PASS at 0° (808 matched trian
 
 On a current A01 report, each first actual FAIL/UNKNOWN collision now has an explicit "View collision pair in 3D" action. Clicking fetches the production version-guarded `assembly/bundle` endpoint **without** an export record and performs browser SHA-256 verification of actual returned ZIP bytes, canonical specification bytes and the two involved STL files against the A05.2 replay witness. The browser only inflates the metadata and the two needed STLs, within preflight ZIP budgets. It resolves moving and obstacle by **instance IDs**, not by part names or the first same-part instance. Repeated instances remain distinct through their own 4×4 world transforms. On a mismatch, no scene is rendered.
 
-A separate Three.js/Z-up viewer places the two exact STL geometries with `THREE.Matrix4.set` using the recorded row-major matrix convention; the witness point is rendered only for `INTERSECT` and labelled a BVH triangle-centroid midpoint approximation. For `UNKNOWN`, no fake collision point is drawn. Orbit/zoom is inspection-only, and no motion is inferred. The current job STL viewer is unchanged. This is **not a whole-assembly viewport**: other instances/removed parts, allowed contacts, continuous collision checks and hardware fit still require A05/A06/A13 work. 3D replay is disabled for stale reports and missing purchased-part STL geometry. No extra paid-model calls or background rendering.
+A separate Three.js/Z-up viewer places the two exact STL geometries with `THREE.Matrix4.set` using the recorded row-major matrix convention; the witness point is rendered only for `INTERSECT` and labelled a BVH triangle-centroid midpoint approximation. For `UNKNOWN`, no fake collision point is drawn. Orbit/zoom is inspection-only, and no motion is inferred. 3D replay is disabled for stale reports and missing purchased-part STL geometry. No extra paid-model calls or background rendering.
+
+The Assembly panel now also has a separate explicit full-scene action for complete generated-part assemblies. It fetches the current authenticated bundle without a download flag, verifies the bundle header, specification bytes, every declared root STL hash and triangle count, then places every instance with its declared rigid matrix. Repeated instances share part geometry, and archive, entry, per-part triangle and total placed-triangle budgets are bounded. Purchased or missing instance geometry prevents a full-scene claim. Declared `allowedContact` entries are shown as declaration text only. Panel load performs no request and creates no WebGL context.
 
 ## A05.2 — collision reproduction with exact witness poses
 
 For each first sampled collision or undecidable BVH query, `rigid-pose-path` now captures the exact validated 4×4 row-major transforms of the **moving** and **obstacle** meshes used in that query, along with their actual rendered STL SHA-256 hashes. These values travel through the bounded A01 inspection and append-only A02 snapshots in `blockedAt.replayFrame` / `undecidedAt.replayFrame`. The UI provides expandable, selectable matrices. Regression tests re-run the independent triangle collision checker from the recorded matrices, including translated obstacles and an UNKNOWN mesh. Exact matrix output is evidence for a *single sampled pose*, not an exact contact point or sweep.
 
-**Viewport gap:** `ThreeDViewer` currently visualizes the single job STL; it is not a per-instance assembly renderer. Therefore A05.2 does NOT claim collision focus or drop a marker into unrelated geometry. A full assembly-scene renderer must load verified ZIP parts with instance placements and verify source/spec hashes before adding a 3D focus/highlight action. Existing readout is intentionally read-only. Evidence checker v5 makes earlier snapshot reports historical.
+**Viewport boundary:** `ThreeDViewer` still visualizes the single job STL. A05.4 adds a separate on-demand full generated-part scene with verified ZIP parts and instance placements. A saved blocked pose can load its retained archive, verify both selected mesh hashes, overlay those two measured transforms and highlight both instances across the complete scene. The scene remains sampled evidence and does not imply continuous clearance, allowed-contact semantics, motion or physical fit. A production standalone build was verified in headless Chromium with SwiftShader WebGL, an orbit drag that changed the canvas pixels, responsive reflow, a 390×844 purchased-instance rejection state, no page errors, no failed assets and no outcome/model ledger writes. Motion playback, contact-depth measurement and broader device/browser coverage remain pending. Existing readout is intentionally read-only. The mode-specific v15 evidence versions make earlier snapshot reports historical.
 
 ## A05.1 — collision pair evidence and undecided positions
 
@@ -313,17 +404,96 @@ The deterministic `checkRigidPosePath` returns the first blocking (FAIL) sample 
 For `UNKNOWN`, the same checker returns a bounded `undecidedAt` with the specific zero-based pose, obstacle instance, reason, tested pairs, and whether the triangle-pair budget was exhausted. It records `testedTrianglePairs` across the evaluated sequence, plus the original sampling bounds. The A01/A02 evidence report and UI display these details; status remains NOT_RUN for undecided and FAIL for actual blocking observations. Checks are still only at discrete declared poses; no swept volume, minimum clearance, contact depth, tools, loading or physical assembly is established. Evidence checker v3 marks pre-v3 saved reports historical.
 
 
+## A04.4 — explicit local circular-void identity binding
+
+A connection can declare `boreIdentityToleranceMm` together with its existing
+`boreInstanceId`. The value must be greater than zero and no more than 5 mm. At each
+selected `frameA` station, the verifier extracts closed circular contours independently
+of the declared centre, classifies each candidate centre as solid or void, clusters
+concentric contours within `1e-3 mm`, and counts distinct void centres within the explicit
+target tolerance. Every station must have exactly one candidate for `BOUND`. A second
+near-target circular void produces `AMBIGUOUS`; no candidate, no declared tolerance,
+unsupported topology or unavailable section scan remains `NOT_RUN`.
+
+The fit report includes candidate counts, bounded candidate offsets, omitted candidate
+counts and the maximum bound-centre offset. Numeric fit remains separate: its raw
+`measuredStatus` may pass, while assembly evidence cannot pass without `BOUND` identity.
+`manifest.fitBinding.featureIdentityStatus` aggregates the result. This establishes
+identity relative to the declared local axis and tolerance only. It is not calibrated
+metrology, whole-bearing coverage, physical fit or user-intent inference. The
+mode-specific evidence versions advance to v8 because assembly identity and
+axial-continuity sampling semantics changed.
+
+## A04.5 — bounded bore-axis continuity sampling
+
+A connection can declare `boreContinuityMaxGapMm` together with `boreInstanceId`. The value
+must be greater than zero and no more than 5 mm. Between every adjacent pair of measured
+stations, the verifier divides the interval into bounded subintervals and classifies each
+midpoint against the actual closed solid. An outside-material classification contributes
+to sampled `PASS`. An inside-material observation returns `FAIL` with the interrupting
+coordinate. An ambiguous surface, invalid topology, missing gap or more than 4096 planned
+probes remains `NOT_RUN`.
+
+The report records probe count, declared and actual maximum spacing, interruption
+coordinate and explicit coverage. This covers only bounded axial centre-line samples. It
+does not establish full-diameter clearance throughout each interval, continuous volume
+separation, thread engagement, roundness, physical fit or user acceptance. A witnessed
+bridge is included in assembly evidence and prevents an overall PASS.
+
+## A04.6 — bounded radial bore-continuity probes
+
+`boreContinuityRadialSamples` is an optional integer from 0 through 64. It requires both
+`boreInstanceId` and `boreContinuityMaxGapMm`; zero preserves centre-line sampling. A
+positive value checks deterministic angular probes on two rings at 50% and 90% of the
+measured inscribed bore radius at every axial subinterval midpoint. Centre and ring probes
+share the cumulative 4096-point budget.
+
+The report records angular count, sampled radii, maximum sampled radius, probe count and
+the ring radius of any interruption. An off-centre solid bridge therefore fails even when
+the exact axis remains open. The outer numerical annulus, directions between angular
+samples and axial volume between stations remain unsampled. This is discrete polar
+sampling, not continuous full-diameter clearance, calibrated metrology, roundness,
+physical fit or user acceptance.
+
+## A04.7 — continuous cylindrical inner-channel certificate
+
+`boreContinuousClearanceRadiusFactor` accepts a value from 0.1 through 0.98 and requires
+`boreInstanceId`. For each adjacent measured station interval, every actual STL triangle
+whose axial extent overlaps the interval is transformed into axis/tangent coordinates,
+clipped by the two station planes, projected to 2D and tested against the guarded circular
+disk. Any intersection fails with a triangle index and interval. Every interval midpoint
+must classify as void. A final `PASS` also requires exact edge-connectivity as one closed
+surface. The cumulative triangle-slice budget is 2,000,000.
+
+The guarded radius is the measured inscribed radius times the requested factor minus
+`max(1e-5 mm, factorRadius * 1e-4)`. This proves a continuous inner cylindrical channel for
+that guarded radius and finite station span in the stored triangulation. The numerical
+annulus outside the factor, axial regions outside the first/last station, self-intersections
+elsewhere, source semantics, roundness, calibrated tolerance, manufacture, physical fit and
+user acceptance remain outside scope.
+
+## A04.8 — near-boundary identity classification guard
+
+Bore identity applies a classification guard of `max(1e-6 mm, declaredTolerance * 1e-4)`.
+When exactly one centre lies inside the declared tolerance and a second lies within the
+guard outside that boundary, the result is `AMBIGUOUS`. Reports retain the nearest outside
+candidate, minimum outside margin and guard value.
+
+This keeps float32 and geometric-centre arithmetic from turning a near-boundary decoy into
+a unique identity. It is a classification guard, not calibrated uncertainty. The declared
+tolerance and guard still require independent comparison with manufactured geometry.
+
 ## A04.3 — sampled radial enclosure guard against false nominal clearance PASS
 
 A nominal diametral interval may match the frozen requirement even if the shaft is too far off-axis to fit the bore. The deterministic `fit-measurement` module now transforms **measured** local section centres on both generated meshes into assembly coordinates. For each matching sampled axial station it measures their lateral offset and computes a conservative local radial margin: bore inscribed radius − shaft circumscribed radius − lateral offset. The report includes `radialEnclosure.stations[]` with station position, offset, and margin, plus the worst observed margin and a 0.001 mm *numerical safety reserve*. This reserve is a software guard, **not** a calibrated error bar or a claim about print shrinkage or physical tolerances.
 
-If the worst observed margin cannot exceed the reserve, `assessFit` returns NOT_RUN, not PASS. An off-axis condition is not itself an observed triangle collision, so FAIL is not invented. Independently asserted offset/angle limits and out-of-band diameter requirements continue to yield FAIL. With fewer than two stations, the radial enclosure is NOT_RUN. Older snapshots cannot remain current when the check changes: v4 makes v3 and older records historical. This work reduces false positives but does not establish intended bore/shaft identity, independent centre uncertainty, continuous clearance, or an all-geometry contact guarantee; parent A04 is still open.
+If the worst observed margin cannot exceed the reserve, `assessFit` returns NOT_RUN, not PASS. An off-axis condition is not itself an observed triangle collision, so FAIL is not invented. Independently asserted offset/angle limits and out-of-band diameter requirements continue to yield FAIL. With fewer than two stations, the radial enclosure is NOT_RUN. This A04-era change introduced checker v4; current snapshots use the mode-specific v15 versions. This work reduces false positives but does not establish intended bore/shaft identity, independent centre uncertainty, continuous clearance, or an all-geometry contact guarantee; parent A04 is still open.
 
 ## A04.2 — observed section topology of actual candidate features
 
 The deterministic `observeSectionFeatureRole` tool observes the STL at 2–16 specified axial stations. It requires cut contours made of closed degree-two edge loops and samples 29 non-tangent rays from the candidate centre per station. Odd nonzero ray crossing parity suggests local solid, even nonzero parity suggests local void. A real hinge's outer arm can add pairs of crossings along some rays without changing void classification. A solid insert inside a tube changes the centre to solid. Open cuts, vertex/grazing rays, offset seeds and inconsistent parity/stations return `NOT_RUN`. The result appears on each fit as `boreRoleCheck` and `shaftRoleCheck` in the manifest and bounded A01/A02 evidence report, with a warning in the UI if the declared bore/shaft label contradicts the geometry.
 
-The check cannot establish that the local void is the user's *intended* bore, that a hole continues between sampling planes or that the full mesh is watertight/manifold. It does not calibrate feature-centre or ray-sampling uncertainty. No automatic fit is promoted to PASS; even explicitly supplied fit checks cannot return PASS if observed topology contradicts the role or is undecidable, although the raw candidate diameter comparison remains inspectable. This change increments `ASSEMBLY_EVIDENCE_CHECKER_VERSION` from v1 to v2: old saved reports remain inspectable historical evidence but are not current. The A04 parent task still requires independent calibration and holdout/decoy validation.
+The check alone cannot establish that the local void is the user's *intended* bore, that a hole is free of material between sparse sampling planes or that the full mesh is watertight/manifold. A04.5/A04.6 add bounded axial and polar sampling, and A04.7 adds a triangle-vs-cylinder inner-channel certificate. The role check does not calibrate feature-centre or ray-sampling uncertainty. No automatic fit is promoted to PASS; even explicitly supplied fit checks cannot return PASS if observed topology contradicts the role or is undecidable, although the raw candidate diameter comparison remains inspectable. This A04-era change introduced checker v2; current snapshots use the mode-specific v15 versions. The A04 parent task still requires calibration and broader hidden/decoy validation.
 
 ## A04.1 — candidate bore/shaft fit from the frozen requirement contract
 
@@ -333,9 +503,9 @@ The check cannot establish that the local void is the user's *intended* bore, th
 
 ## A02 — retained assembly evidence snapshots
 
-An explicit **Save new evidence snapshot** action performs a fresh authenticated, current-source/spec-guarded server render and deterministic measurement (not a client upload). It saves an immutable `JobVersion` row (`field = __assembly_evidence_snapshot`); the row includes the full bounded A01 summary, the archive SHA-256, source/specification hashes, the exact requirement confirmation fingerprint, a checker version, a check timestamp and a canonical JSON digest. There is no schema migration, no job acceptance event and no automatic model call.
+An explicit **Save new evidence snapshot** action performs a fresh authenticated, current-source/spec-guarded server render and deterministic measurement (not a client upload). It saves an immutable `JobVersion` row (`field = __assembly_evidence_snapshot`); the row includes the full bounded A01 summary, the archive SHA-256, source/specification hashes, the exact requirement confirmation fingerprint, a mode-specific checker version, a check timestamp and a canonical JSON digest. The snapshot POST receives the same optional continuous-translation mode as the one-shot check. There is no schema migration, no job acceptance event and no automatic model call.
 
-`GET /api/jobs/{id}/assembly/evidence/snapshots` reads the latest ten records, optionally with `limit` (max 20) and `cursor` for older records, and returns `{ snapshots, nextCursor }`. Session authorization is mandatory. Every read recomputes the current source/spec/requirements/DELIVERED binding. Historic reports remain accessible but return `bindingCurrent: false` with reasons; malformed or modified rows return `integrity: ERROR` and `snapshot: null`. A newer checker version makes older reports historical. UI offers history inspection and JSON export; unapproved raw measurements are not elevated to PASS.
+`GET /api/jobs/{id}/assembly/evidence/snapshots` reads the latest ten records, optionally with `limit` (max 20) and `cursor` for older records, and returns `{ snapshots, nextCursor }`. Session authorization is mandatory. Every read recomputes the current source/spec/requirements/DELIVERED binding and accepts both current mode-specific checker versions. A sampled and a continuous-translation snapshot may both be current for the same artifact because each labels its own method. Historic reports remain accessible but return `bindingCurrent: false` with reasons; malformed or modified rows return `integrity: ERROR` and `snapshot: null`. UI offers history inspection and JSON export; unapproved raw measurements are not elevated to PASS.
 
 **Limits:** the SHA-256 record digest detects accidental mutation, not malicious substitution by someone with DB write access. Stored results attest only the measured artifacts and method at the capture instant, not future source revisions, hidden geometric contacts, continuous clearance or physical function. No source ZIP is re-rendered on history GET; always re-measure to get a new current observation. Each record is size-bounded (512 kB), history pages are size-bounded (20 records); records remain append-only and available by pagination. Production backup and external attestation still belong to future tasks.
 

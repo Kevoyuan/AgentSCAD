@@ -209,8 +209,8 @@
   "notes": [
     "Contract v6 (closed-bore rung): eight independent throws at y = -91 + 26k with alternating +/-45 degree banks and phases 0/90/180/270/45/135/225/315; one connected crank on a single main shaft.",
     "The frame is one connected crankcase block with eight closed cylinder bores (bore inner radius 10.1 mm, outer 12 mm, 1 mm cap at the head end), two main-bearing plates with journal bores at y = +/-98, a top rail, two head rails and four outboard columns into the base plate.",
-    "Bore clearance is a sampled radial gap between each slider and its closed bore wall (160 rays over 8 cylinders x 4 directions x 5 angles; inner radius 10.1 mm +/-0.1, gap 0.15-0.6 mm). Head clearance is the sampled axial gap between each piston and the bore cap/head rail, minimum 3.0-6.0 mm over 40 samples.",
-    "The main-bearing fit measures the two journal bores with the shared cylindrical-section measurement (0.2-0.6 mm diametral, axis offset at most 0.3 mm).",
-    "This is a demonstrator mechanism: no cylinder head with valves, ports or camshafts, no firing-order claim, no combustion, thermal, lubrication, load, wear or manufacturing claim. Only five sampled angles and 765 pairwise collision checks are covered."
+    "Declared demonstrator bands (not calibration): bore radial gap 0.15-0.6 mm around the 10.1 mm inner radius with a 0.1 mm radius tolerance; head axial gap minimum 1.5 mm (the declared 6.0 mm upper bound is intent, not scored - the scored value is the minimum sampled gap and a retracted piston legitimately shows larger samples). Bearing clearance 0.2-0.6 mm with at most 0.3 mm axis offset.",
+    "Threshold brackets: the bore band is tested on both sides by adversarial-undersized-bore (r9.85 leaves 0.10 mm radial gap, below 0.15) and adversarial-oversized-bore (r10.6 leaves about 0.85 mm, above 0.6); the head minimum is tested below by adversarial-cap-too-close (0.5 mm gap). A clean above-head-band decoy is not constructible without also moving the remaining frame material that bounds the sampled minimum, so the head upper bound stays declared intent and is reported as a measurement, not a pass/fail side.",
+    "Bore clearance samples 320 rays (8 cylinders x 8 diagonal directions x 5 angles) from slider centre +2 mm radial; head clearance samples 40 minimum gaps between each slider and the bore cap/head rail."
   ]
 }

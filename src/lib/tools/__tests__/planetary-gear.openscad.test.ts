@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { renderAssemblyParts } from "../assembly-part-renderer";
+import { extractEmbeddedAssemblySpec } from "../../assembly/embedded-spec";
+import { bindFixedRingPlanetary } from "../../assembly/planetary-gear-binding";
+import { observeFixedRingPlanetary } from "../../assembly/planetary-gear-observation";
 import {
   checkPlanetaryCoupling,
   measureGearMarkerAngle,
@@ -12,6 +15,67 @@ import {
 const fixturePath = "benchmarks/assembly/planetary_gear.scad";
 const carrierRadiusMm = 24;
 const wrap180 = (deg: number) => ((deg + 180) % 360 + 360) % 360 - 180;
+
+test("reversing only the third planet fails only that instance", async () => {
+  const source = await readFile("benchmarks/assembly/planetary_3x.scad", "utf8");
+  const declaration = extractEmbeddedAssemblySpec(source);
+  if (declaration.status !== "valid") throw new Error("Invalid three-planet fixture declaration");
+  const binding = bindFixedRingPlanetary(declaration.spec);
+  if (!binding) throw new Error("Three-planet fixture did not bind");
+  const signal = new AbortController().signal;
+  const nominal = await observeFixedRingPlanetary(source, binding, signal);
+  expect(nominal.status, nominal.reason).toBe("PASS");
+  expect(nominal.planets.map(planet => [planet.instanceId, planet.status])).toEqual([
+    ["planet0", "PASS"], ["planet1", "PASS"], ["planet2", "PASS"],
+  ]);
+  for (const sample of nominal.samples) {
+    expect(new Set(sample.planets.map(planet => planet.artifactSha256)).size).toBe(3);
+  }
+  const wrongSpin = await observeFixedRingPlanetary(
+    source.replace("planet2_reverse = false;", "planet2_reverse = true;"), binding, signal,
+  );
+  expect(wrongSpin.status, wrongSpin.reason).toBe("FAIL");
+  expect(wrongSpin.planets.map(planet => [planet.instanceId, planet.status])).toEqual([
+    ["planet0", "PASS"], ["planet1", "PASS"], ["planet2", "FAIL"],
+  ]);
+  expect(wrongSpin.planets[2].coupling?.planetCarrierFrameRatioMeasured).toBeCloseTo(0.25, 5);
+}, 300000);
+
+test("a posed selector repeating another planet leaves both identities unconfirmed", async () => {
+  const source = (await readFile("benchmarks/assembly/planetary_3x.scad", "utf8"))
+    .replace("posed_planet(2);", "posed_planet(0);");
+  const declaration = extractEmbeddedAssemblySpec(source);
+  if (declaration.status !== "valid") throw new Error("Invalid three-planet fixture declaration");
+  const binding = bindFixedRingPlanetary(declaration.spec);
+  if (!binding) throw new Error("Three-planet fixture did not bind");
+  const report = await observeFixedRingPlanetary(source, binding, new AbortController().signal);
+  expect(report.status).toBe("NOT_RUN");
+  expect(report.planets.map(planet => planet.status)).toEqual(["NOT_RUN", "PASS", "NOT_RUN"]);
+  for (const sample of report.samples) {
+    expect(sample.planetMeshComparisons.find(pair => pair.instanceIds.join(",") === "planet0,planet2")?.status).toBe("SAME");
+  }
+}, 300000);
+
+test("product planetary observation detects a rotating ring even at whole-tooth increments", async () => {
+  const source = await readFile(fixturePath, "utf8");
+  const declaration = extractEmbeddedAssemblySpec(source);
+  if (declaration.status !== "valid") throw new Error("Invalid planetary fixture declaration");
+  const binding = bindFixedRingPlanetary(declaration.spec);
+  if (!binding) throw new Error("Planetary fixture did not bind");
+  const signal = new AbortController().signal;
+  const valid = await observeFixedRingPlanetary(source, binding, signal);
+  expect(valid.status, valid.reason).toBe("PASS");
+  expect(valid.samples.map(sample => sample.inputDeg)).toEqual([-60, -30, 0, 30, 60]);
+  expect(valid.samples.every(sample => sample.ringSurface.status === "PASS")).toBe(true);
+  expect(valid.coupling && "carrierRatioMeasured" in valid.coupling && valid.coupling.carrierRatioMeasured).toBeCloseTo(0.25, 5);
+  expect(valid.coupling && "planetRatioMeasured" in valid.coupling && valid.coupling.planetRatioMeasured).toBeCloseTo(-0.5, 5);
+  expect(valid.coupling?.planetCarrierFrameRatioMeasured).toBeCloseTo(-0.75, 5);
+
+  const moving = await observeFixedRingPlanetary(source.replace("ring_ratio = 0;", "ring_ratio = 1/3;"), binding, signal);
+  expect(moving.status, moving.reason).toBe("FAIL");
+  expect(moving.reason).toContain("Ring geometry or its orientation marker moved");
+  expect(moving.samples.filter(sample => sample.ringSurface.status === "FAIL")).toHaveLength(4);
+}, 300000);
 
 async function observePlanetary(scadSource: string, inputs: number[], requireMarker = true) {
   const ringParts = await renderAssemblyParts({

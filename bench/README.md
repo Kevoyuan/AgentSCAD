@@ -180,6 +180,22 @@ where each family, and v8 split by task, is its own job, so the weekly wall cloc
 the slowest job rather than the sum. The aggregate `bench/matrix.json` is still
 published by a manual `workflow_dispatch` run of the serial full gate.
 
+When only one family's bench sources change, the published matrix can be refreshed
+without re-rendering all thirteen families:
+
+```bash
+bun run bench:refresh --family v8   # rerun v8 self-check and merge its row
+bun run bench:docs                  # update the generated README/checklist blocks
+bun run bench:docs:check            # fail if the docs do not match the matrix
+```
+
+`bench:refresh` requires an existing complete `bench/matrix.json`, carries every
+untouched family row over verbatim, and records the refreshed families and the base
+matrix timestamp. Carried rows require matching freeze and archived report digests.
+Legacy, changed-freeze, and missing or modified report rows are unverified. If
+there are unverified rows and no current self-check failure, the matrix reports
+`NOT_RUN` and exits nonzero. The release gate requires a full run on the exact tree.
+
 A **zero-cost rejudge** replays retained product-trial sources through the current
 judge without any model call and prints the bench layer model over that sample:
 
@@ -195,11 +211,56 @@ sources. It is not a new model trial, not a comparable series with the
 recorded history, and it does not rewrite the paid-trial layer table above; that table
 only moves after a new funded run.
 
-External hidden sets are frozen and run separately: `bun run bench:hidden:freeze`
-copies a task/submission set into an external directory, hashes it and records a
-manifest; `bun run bench:hidden` scores it from that external directory. A
-development copy of each family exists, but no copy has an independent maintainer,
-so `independentHiddenEvaluation` stays `NOT_RUN`, not `PASS`.
+Place each hidden family packet outside the repository. Provide `tasks/*.json`,
+`submissions/<task-id>/reference.scad` and any adversarial submissions, and
+`specs/` for L4. Use regular files and directories within the packet.
+`bun run bench:hidden:freeze` freezes the validated tasks and reference and
+adversarial sources. Later `model-*.scad` submissions can be added separately.
+Public development copies remain usable with `independent: false`.
+
+An independent maintainer can declare the packet with `--independent`. The
+freezer and loader reject exact overlaps with public tasks by family and ID,
+normalized prompt, or same-family contract. Rewording a prompt or changing a
+task filename leaves the unchanged contract detectable. The intake can check
+multiple packets without rendering geometry or invoking a model.
+
+```bash
+bun run bench:hidden --check-only --require-independent --hidden /external/packet-a --hidden /external/packet-b
+```
+
+The intake checks for cross-packet overlaps, requires at least 12 distinct
+declared-independent tasks, and prints aggregate counts with public and packet
+digests. Authorship, whether tasks were withheld, and semantic near-duplicates
+require independent review. `bun run bench:hidden` scores one packet at a time
+with the local renderer. Intake checks keep evaluation at `NOT_RUN`. A scored
+packet with a declaration can report `DECLARED_NOT_VERIFIED` until independence
+is established outside the tool.
+
+### A14 public task freeze
+
+`bun run bench:public:verify` and the unit suite verify
+[`public-freeze.v1.json`](public-freeze.v1.json). It records a SHA-256 per
+validated task, including its prompt, acceptance criteria, and any loaded
+specification. The suite digest also binds the task and family inventory.
+Duplicate prompts after whitespace normalization are rejected, and the
+minimum is 24 public tasks. Verification performs no geometry or model runs.
+
+For an intentional public task revision, view the proposed snapshot with
+`bun bench/public-freeze.ts --print`. Keep the prior freeze available and
+record the reason and new digest when adopting a revised evaluation baseline.
+The manifest describes public task definitions. Reference geometry, evaluator
+behavior, independent hidden coverage, and paid model results require their
+own evidence.
+
+Each public family report records the selected task digests. The matrix runner
+checks those digests and requires a reference case for each frozen task in that
+family. It creates a new run directory under `.agentscad/bench-matrix-runs/`
+with separate family reports, an atomic progress checkpoint, and a final result.
+The checkpoint marks a family `STARTED` once execution begins and `NOT_RUN` until
+then. If the run stops before completion, inspect the checkpoint for the last
+observed state. A finished family records the child exit code, report digest when
+available, and any report validation problem. The finished matrix retains the
+public freeze and can be traced to the archived reports.
 
 ### The thirteen-family gate
 
@@ -209,42 +270,40 @@ documentation restoration that records it), native OpenSCAD 2021.01, **no model 
 Family self-check time was about **185 minutes** on this machine during a
 loaded run; wall time is not a performance claim.
 
+<!-- BENCH-GATE-MATRIX:START -->
 ```
 family       self-check cases  refs  adv   unscored  pass  fail  not-run  layers
-assembly     OK         20     6     8     6         12    8     0        104/120
-gear         OK         6      1     5     0         1     4     1        7/12
-slider       OK         17     3     14    0         3     14    0        51/77
-l4           OK         5      1     4     0         1     4     0        14/25
-twin         OK         6      1     5     0         1     5     0        11/24
-vtwin        OK         5      1     4     0         1     4     0        11/20
-declaration  OK         4      1     3     0         1     3     0        7/20
-v8           OK         20     3     17    0         3     15    2        93/119
-planetary    OK         4      1     3     0         1     3     0        4/8
-planetary3   OK         4      1     3     0         1     3     0        4/8
-product      OK         21     5     16    0         5     15    1        81/135
-thread       OK         8      2     6     0         2     5     1        25/35
-cam          OK         5      1     4     0         1     4     0        10/15
+----------------------------------------------------------------------------------------------
+assembly     ?          20    6     8     6         12    8     0        104/120
+gear         ?          6     1     5     0         1     4     1        7/12
+slider       ?          17    3     14    0         3     14    0        51/77
+l4           ?          5     1     4     0         1     4     0        14/25
+twin         ?          6     1     5     0         1     5     0        11/24
+vtwin        ?          5     1     4     0         1     4     0        11/20
+declaration  ?          4     1     3     0         1     3     0        7/20
+v8           ?          20    3     17    0         3     15    2        93/119
+planetary    ?          4     1     3     0         1     3     0        4/8
+planetary3   ?          4     1     3     0         1     3     0        4/8
+product      ?          21    5     16    0         5     15    1        81/135
+thread       ?          8     2     6     0         2     5     1        25/35
+cam          ?          5     1     4     0         1     4     0        10/15
 ```
+<!-- BENCH-GATE-MATRIX:END -->
 
-`overall: PASS`; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PASS /
-87 FAIL-or-ERROR / 5 NOT_RUN; **422/618** observed layer entries. The six assembly
-`unscored` rows are recorded model replays, not new model samples. The gear and thread
-`NOT_RUN` rows are adversarial cases rejected by their self-checks; they are not
-promoted. `layers` is the sum of observed layers across cases, not a pass rate.
+<!-- BENCH-GATE-TOTALS:START -->
+overall: PASS; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PASS / 87 FAIL-or-ERROR / 5 NOT_RUN; **422/618** observed layer entries. Generated 2026-11-22T18:43:45.645Z. This paragraph and the matrix above are generated from `bench/matrix.json` by `bun run bench:docs`; do not hand-edit them.
+<!-- BENCH-GATE-TOTALS:END -->
+
+The six assembly `unscored` rows are recorded model replays, not new model samples. The
+gear and thread `NOT_RUN` rows are adversarial cases rejected by their self-checks; they
+are not promoted. `layers` is the sum of observed layers across cases, not a pass rate.
 
 This is a public self-check gate, not independent hidden evaluation, model ability,
-physical function or user acceptance. The product row includes the tool-access
-task (21 cases / 81-of-135 layers); family detail is in
-[`bench/product/README.md`](./product/README.md). The cam row includes the contact-gap rung
-(5 cases / 10-of-15 layers); family detail is in
-[`bench/cam/README.md`](./cam/README.md). The thread row includes the coaxiality rung
-(8 cases / 25-of-35 layers); family detail is in
-[`bench/thread/README.md`](./thread/README.md). The v8 row includes contract v6 (the
-independent-throw closed-bore rung: 20 cases / 93-of-119 layers); family detail is in
-[`bench/v8/README.md`](./v8/README.md). The product row
-includes task 2 and task 3 (16 cases / 63-of-112 layers); family detail is in
-[`bench/product/README.md`](./product/README.md). A complete V8 machine, full A001
-contract pass, an independent hidden set and a fresh funded product trial remain open.
+physical function or user acceptance. Per-family case and layer counts are in the
+generated matrix above and in each family README
+([product](./product/README.md), [cam](./cam/README.md), [thread](./thread/README.md),
+[v8](./v8/README.md)). A complete V8 machine, full A001 contract pass, an independent
+hidden set and a fresh funded product trial remain open.
 
 ### The layer table over recorded history
 

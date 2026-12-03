@@ -10,11 +10,14 @@
  * match the frozen hash. It cannot verify that a third party actually maintained
  * the tasks, so `independent: true` is recorded as a declaration, not a proof.
  */
-import { readFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { lstat, readFile, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { canonicalJson, sha256Hex } from "../../src/lib/canonical-json";
-import { loadSubmissions, loadTasks, type BenchTask, type Submission } from "./bench";
+import { expectedOutcome, loadSubmissions, loadTasks, type BenchTask, type Submission } from "./bench";
+import { FAMILIES } from "../families";
+import { loadVerifiedPublicTasks } from "../public-freeze";
 import { loadGearSubmissions, loadGearTasks, type GearBenchTask } from "../gear/bench";
 import { loadSliderSubmissions, loadSliderTasks, type SliderBenchTask } from "../slider/bench";
 import { loadL4Submissions, loadL4Tasks, type L4BenchTask } from "../l4/bench";
@@ -28,7 +31,7 @@ import { loadProductSubmissions, loadProductTasks, type ProductTask } from "../p
 import { loadThreadSubmissions, loadThreadTasks, type ThreadTask } from "../thread/bench";
 import { loadCamSubmissions, loadCamTasks, type CamTask } from "../cam/bench";
 
-export type HiddenFamily = "assembly" | "gear" | "slider" | "l4" | "twin" | "vtwin" | "declaration" | "v8" | "planetary" | "planetary3" | "product" | "thread" | "cam";
+export type HiddenFamily = (typeof FAMILIES)[number]["family"];
 export type HiddenTask = BenchTask | GearBenchTask | SliderBenchTask | L4BenchTask | TwinBenchTask | VTwinBenchTask | DeclarationBenchTask | V8BenchTask | PlanetaryBenchTask | Planetary3Task | ProductTask | ThreadTask | CamTask;
 export interface HiddenCase {
   taskId: string;
@@ -46,6 +49,7 @@ export interface HiddenManifest {
   independent: boolean;
   maintainer: string;
   taskSetSha256: string;
+  submissionSetSha256?: string;
 }
 
 export interface HiddenSet {
@@ -63,6 +67,7 @@ export interface HiddenAggregateReport {
   independentHiddenEvaluation: "NOT_RUN" | "DECLARED_NOT_VERIFIED";
   independentReason: string;
   taskSetSha256: string;
+  submissionSetSha256?: string;
   evaluatedAt: string;
   backend: string;
   summary: { tasks: number; cases: number; passed: number; failed: number; notRun: number };
@@ -76,7 +81,11 @@ export interface HiddenAggregateReport {
   }>;
 }
 
-const REPO_ROOT = path.resolve(import.meta.dir, "../..");
+const REPO_ROOT = realpathSync(path.resolve(import.meta.dir, "../.."));
+
+function isHiddenFamily(value: unknown): value is HiddenFamily {
+  return FAMILIES.some(({ family }) => family === value);
+}
 
 export function validateHiddenManifest(value: unknown): HiddenManifest {
   if (!value || typeof value !== "object") throw new Error("hidden.json must be an object");
@@ -85,10 +94,14 @@ export function validateHiddenManifest(value: unknown): HiddenManifest {
   if (typeof raw.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$/.test(raw.id)) throw new Error("hidden.json id is invalid");
   if (typeof raw.frozenAt !== "string" || !Number.isFinite(Date.parse(raw.frozenAt))) throw new Error("hidden.json frozenAt must be an ISO date");
   const family = raw.family === undefined ? "assembly" : raw.family;
-  if (family !== "assembly" && family !== "gear" && family !== "slider" && family !== "l4" && family !== "twin" && family !== "vtwin" && family !== "declaration" && family !== "v8" && family !== "planetary" && family !== "planetary3" && family !== "product" && family !== "thread" && family !== "cam") throw new Error("hidden.json family must be assembly, gear, slider, l4, twin, vtwin, declaration, v8, planetary, planetary3, product, thread or cam");
+  if (!isHiddenFamily(family)) throw new Error("hidden.json family must name a public benchmark family.");
   if (typeof raw.independent !== "boolean") throw new Error("hidden.json independent must be boolean");
   if (typeof raw.maintainer !== "string" || raw.maintainer.trim().length < 3) throw new Error("hidden.json maintainer must be non-trivial");
   if (typeof raw.taskSetSha256 !== "string" || !/^[a-f0-9]{64}$/.test(raw.taskSetSha256)) throw new Error("hidden.json taskSetSha256 must be a lowercase SHA-256");
+  const submissionSetSha256 = raw.submissionSetSha256;
+  if (submissionSetSha256 !== undefined && (typeof submissionSetSha256 !== "string" || !/^[a-f0-9]{64}$/.test(submissionSetSha256))) {
+    throw new Error("hidden.json submissionSetSha256 must be a lowercase SHA-256");
+  }
   return {
     schemaVersion: 1,
     id: raw.id,
@@ -97,6 +110,7 @@ export function validateHiddenManifest(value: unknown): HiddenManifest {
     independent: raw.independent,
     maintainer: raw.maintainer.trim(),
     taskSetSha256: raw.taskSetSha256,
+    ...(submissionSetSha256 === undefined ? {} : { submissionSetSha256 }),
   };
 }
 
@@ -105,7 +119,7 @@ export function hiddenTaskSetSha256(tasks: HiddenTask[], family: HiddenFamily = 
   if (family !== "assembly") {
     return sha256Hex(canonicalJson([...tasks].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))));
   }
-  const normalized = (tasks as BenchTask[])
+  const normalized = ([...tasks] as BenchTask[])
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((task) => ({
       schemaVersion: task.schemaVersion,
@@ -123,78 +137,144 @@ export function hiddenTaskSetSha256(tasks: HiddenTask[], family: HiddenFamily = 
   return sha256Hex(canonicalJson(normalized));
 }
 
-/** Refuses a set that is inside the repository, even if it is gitignored. */
+function resolveExistingParent(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return path.join(resolveExistingParent(path.dirname(file)), path.basename(file));
+  }
+}
+
+/** Refuses a set inside the repository, including through an external symlink. */
 export function assertExternalHiddenDirectory(directory: string): string {
-  const resolved = path.resolve(directory);
+  const resolved = resolveExistingParent(path.resolve(directory));
   const relative = path.relative(REPO_ROOT, resolved);
-  if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
+  if (relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))) {
     throw new Error(`The hidden set must live outside the repository (${REPO_ROOT}); got ${resolved}`);
   }
   return resolved;
 }
 
+const familyLoaders = {
+  assembly: [loadTasks, loadSubmissions],
+  gear: [loadGearTasks, loadGearSubmissions],
+  slider: [loadSliderTasks, loadSliderSubmissions],
+  l4: [loadL4Tasks, loadL4Submissions],
+  twin: [loadTwinTasks, loadTwinSubmissions],
+  vtwin: [loadVTwinTasks, loadVTwinSubmissions],
+  declaration: [loadDeclarationTasks, loadDeclarationSubmissions],
+  v8: [loadV8Tasks, loadV8Submissions],
+  planetary: [loadPlanetaryTasks, loadPlanetarySubmissions],
+  planetary3: [loadPlanetary3Tasks, loadPlanetary3Submissions],
+  product: [loadProductTasks, loadProductSubmissions],
+  thread: [loadThreadTasks, loadThreadSubmissions],
+  cam: [loadCamTasks, loadCamSubmissions],
+} as const;
+
+export async function loadHiddenInputs(root: string, family: HiddenFamily) {
+  const loaders = familyLoaders[family];
+  if (!Object.hasOwn(familyLoaders, family)) throw new Error("Unknown hidden family.");
+  const taskDirectory = path.join(root, "tasks");
+  const tasks: HiddenTask[] = family === "l4"
+    ? await loadL4Tasks(taskDirectory, path.join(root, "specs"))
+    : await loaders[0](taskDirectory);
+  const submissions = new Map<string, Submission[]>();
+  for (const task of tasks) {
+    if (submissions.has(task.id)) throw new Error("Duplicate hidden task ID within the family.");
+    const rows = await loaders[1](task.id, path.join(root, "submissions"));
+    if (rows.length === 0) throw new Error(`Hidden task ${task.id} has no submissions.`);
+    submissions.set(task.id, rows);
+  }
+  return { tasks, submissions };
+}
+
+async function assertNoSymlink(file: string): Promise<void> {
+  const entry = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (entry?.isSymbolicLink()) throw new Error("Hidden packet files and subdirectories must be local copies, without symlinks.");
+  if (entry?.isDirectory()) {
+    for (const name of await readdir(file)) await assertNoSymlink(path.join(file, name));
+  }
+}
+
+export async function assertLocalHiddenInputs(root: string): Promise<void> {
+  for (const name of ["tasks", "submissions", "specs", "hidden.json"]) {
+    await assertNoSymlink(path.join(root, name));
+  }
+}
+
+export function hiddenSubmissionSetSha256(submissions: Map<string, Submission[]>): string {
+  const entries = [...submissions.values()].flat()
+    .filter(({ id }) => expectedOutcome(id) !== "unscored")
+    .map(({ taskId, id, source }) => ({ taskId, id, sha256: sha256Hex(source) }))
+    .map(canonicalJson)
+    .sort();
+  return sha256Hex(canonicalJson(entries));
+}
+
+function taskKeys(family: HiddenFamily, task: { id: string; prompt: string }) {
+  const { id, prompt, request, notes: _notes, geometryTask, specFile: _specFile, ...contract } = task as
+    typeof task & { request?: string; notes?: unknown; geometryTask?: { id: string; prompt: string }; specFile?: string };
+  if (geometryTask) {
+    const { id: _geometryId, prompt: _geometryPrompt, ...geometry } = geometryTask;
+    Object.assign(contract, { geometryTask: geometry });
+  }
+  const prompts = [prompt, request].filter((value): value is string => value !== undefined)
+    .map((value) => value.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " "));
+  return [...new Set(prompts.map((value) => `prompt:${value}`)), `id:${family}/${id}`, `contract:${family}/${canonicalJson(contract)}`];
+}
+
+export async function assertDistinctHiddenTasks(sets: readonly { family: HiddenFamily; tasks: HiddenTask[] }[]) {
+  const publicTasks = await loadVerifiedPublicTasks();
+  const publicKeys = new Set<string>();
+  for (const { family, tasks } of publicTasks.families) {
+    for (const task of tasks) {
+      for (const key of taskKeys(family, task)) publicKeys.add(key);
+    }
+  }
+  const hiddenKeys = new Set<string>();
+  for (const { family, tasks } of sets) {
+    for (const task of tasks) {
+      for (const key of taskKeys(family, task)) {
+        if (publicKeys.has(key)) throw new Error("Independent hidden tasks overlap the public benchmark by ID, prompt, or contract.");
+        if (hiddenKeys.has(key)) throw new Error("Independent hidden tasks overlap another hidden task by ID, prompt, or contract.");
+        hiddenKeys.add(key);
+      }
+    }
+  }
+  return publicTasks.manifest.taskSetSha256;
+}
+
+export function assertHiddenReferences(submissions: Map<string, Submission[]>): void {
+  if ([...submissions.values()].some((rows) => !rows.some(({ id }) => id === "reference"))) {
+    throw new Error("Every independently declared hidden task needs a frozen reference submission.");
+  }
+}
+
 export async function loadHiddenSet(directory: string): Promise<HiddenSet> {
   const root = assertExternalHiddenDirectory(directory);
+  await assertLocalHiddenInputs(root);
   let manifest: HiddenManifest;
   try {
     manifest = validateHiddenManifest(JSON.parse(await readFile(path.join(root, "hidden.json"), "utf8")));
   } catch (error) {
     throw new Error(`Cannot load ${path.join(root, "hidden.json")}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const tasks: HiddenTask[] = manifest.family === "assembly"
-    ? await loadTasks(path.join(root, "tasks"))
-    : manifest.family === "gear"
-      ? await loadGearTasks(path.join(root, "tasks"))
-      : manifest.family === "slider"
-        ? await loadSliderTasks(path.join(root, "tasks"))
-        : manifest.family === "l4"
-          ? await loadL4Tasks(path.join(root, "tasks"), path.join(root, "specs"))
-          : manifest.family === "twin"
-            ? await loadTwinTasks(path.join(root, "tasks"))
-            : manifest.family === "vtwin"
-              ? await loadVTwinTasks(path.join(root, "tasks"))
-              : manifest.family === "declaration"
-                ? await loadDeclarationTasks(path.join(root, "tasks"))
-                : manifest.family === "v8"
-                  ? await loadV8Tasks(path.join(root, "tasks"))
-                  : manifest.family === "planetary"
-                    ? await loadPlanetaryTasks(path.join(root, "tasks"))
-                    : manifest.family === "planetary3"
-                      ? await loadPlanetary3Tasks(path.join(root, "tasks"))
-                      : manifest.family === "product"
-                        ? await loadProductTasks(path.join(root, "tasks"))
-                        : manifest.family === "thread"
-                          ? await loadThreadTasks(path.join(root, "tasks"))
-                          : await loadCamTasks(path.join(root, "tasks"));
+  const { tasks, submissions } = await loadHiddenInputs(root, manifest.family);
   const actual = hiddenTaskSetSha256(tasks, manifest.family);
   if (actual !== manifest.taskSetSha256) {
     throw new Error(`The hidden task set changed without re-freezing: manifest ${manifest.taskSetSha256.slice(0, 12)}, actual ${actual.slice(0, 12)}.`);
   }
-  const submissions = new Map<string, Submission[]>();
-  for (const task of tasks) {
-    const rows = manifest.family === "assembly"
-      ? await loadSubmissions(task.id, path.join(root, "submissions"))
-      : manifest.family === "gear"
-        ? await loadGearSubmissions(task.id, path.join(root, "submissions"))
-        : manifest.family === "slider"
-          ? await loadSliderSubmissions(task.id, path.join(root, "submissions"))
-          : manifest.family === "l4"
-            ? await loadL4Submissions(task.id, path.join(root, "submissions"))
-            : manifest.family === "twin"
-              ? await loadTwinSubmissions(task.id, path.join(root, "submissions"))
-              : manifest.family === "vtwin"
-                ? await loadVTwinSubmissions(task.id, path.join(root, "submissions"))
-                : manifest.family === "declaration"
-                  ? await loadDeclarationSubmissions(task.id, path.join(root, "submissions"))
-                  : manifest.family === "v8"
-                    ? await loadV8Submissions(task.id, path.join(root, "submissions"))
-                    : manifest.family === "planetary"
-                      ? await loadPlanetarySubmissions(task.id, path.join(root, "submissions"))
-                      : manifest.family === "planetary3"
-                        ? await loadPlanetary3Submissions(task.id, path.join(root, "submissions"))
-                        : await loadProductSubmissions(task.id, path.join(root, "submissions"));
-    if (rows.length === 0) throw new Error(`Hidden task ${task.id} has no submissions.`);
-    submissions.set(task.id, rows);
+  if (manifest.independent) {
+    await assertDistinctHiddenTasks([{ family: manifest.family, tasks }]);
+    assertHiddenReferences(submissions);
+    if (!manifest.submissionSetSha256) throw new Error("Re-freeze the independent packet to bind its reference and adversarial submissions.");
+  }
+  if (manifest.submissionSetSha256 && hiddenSubmissionSetSha256(submissions) !== manifest.submissionSetSha256) {
+    throw new Error("Hidden reference or adversarial submissions changed without re-freezing.");
   }
   return { manifest, tasks, submissions };
 }
@@ -225,9 +305,10 @@ export function aggregateHiddenReport(manifest: HiddenManifest, reports: HiddenC
     independent: manifest.independent,
     independentHiddenEvaluation: manifest.independent ? "DECLARED_NOT_VERIFIED" : "NOT_RUN",
     independentReason: manifest.independent
-      ? "The maintainer declares this set independent. The harness verified only that it lives outside the repository and matches its frozen task-set hash; it cannot verify who authored or withheld the tasks."
+      ? "The maintainer declares the set independent. Packet integrity and duplicate checks cannot determine who authored or withheld the tasks."
       : "The maintainer did not declare this set independent. This is a development hidden-set run, not an independent hidden evaluation.",
     taskSetSha256: manifest.taskSetSha256,
+    ...(manifest.submissionSetSha256 ? { submissionSetSha256: manifest.submissionSetSha256 } : {}),
     evaluatedAt: new Date().toISOString(),
     backend,
     summary: {

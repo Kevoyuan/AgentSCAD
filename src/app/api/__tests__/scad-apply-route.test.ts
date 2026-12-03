@@ -1,11 +1,23 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { createRepairEvent } from "@/lib/assembly/repair-ledger";
+import { canonicalJson } from "@/lib/canonical-json";
 
 const updates: Array<{ where: { id: string }; data: Record<string, unknown> }> = [];
 let currentJob: Record<string, unknown>;
+let storedRepairEvent: string | null;
+const repairRunId = "cbd82405-b059-4867-a3f4-d8999ce46cd9";
+const repairEventId = `assembly-repair:job-apply:${repairRunId}:2:fixture`;
+const hash = (source: string) => createHash("sha256").update(source).digest("hex");
 
 beforeAll(() => {
   mock.module("@/lib/db", () => ({
     db: {
+      jobVersion: {
+        findFirst: mock(async ({ where }: { where: { id: string; jobId: string } }) =>
+          where.id === repairEventId && where.jobId === "job-apply" && storedRepairEvent
+            ? { newValue: storedRepairEvent } : null),
+      },
       job: {
         findUnique: mock(async () => currentJob),
         findFirst: mock(async () => currentJob),
@@ -109,6 +121,7 @@ async function readSseEvents(response: Response) {
 
 beforeEach(() => {
   updates.length = 0;
+  storedRepairEvent = null;
   currentJob = {
     id: "job-apply",
     inputRequest: "phone case",
@@ -139,6 +152,43 @@ beforeEach(() => {
 });
 
 describe("manual SCAD apply route", () => {
+  test("a reviewed repair cannot replace a newer source or apply altered candidate bytes", async () => {
+    const { POST } = await import("@/app/api/jobs/[id]/scad/apply/route");
+    const original = "cube(1);";
+    const candidate = "cube(2);";
+    const event = createRepairEvent({
+      jobId: "job-apply", runId: repairRunId, eventIndex: 2, state: "FINISHED",
+      sourceSha256: hash(original), specificationSha256: hash("spec"),
+      contractSha256: hash("contract"), requirementFingerprint: hash("requirements"),
+      terminal: { stoppedBecause: "no-findings", reason: "Measured", finalScadSha256: hash(candidate),
+        evidenceComplete: false, reviewCandidateScad: candidate },
+    });
+    storedRepairEvent = JSON.stringify(event);
+    for (const [source, proposed] of [[original, "cube(3);"], ["cube(4);", candidate]]) {
+      currentJob = { ...currentJob, state: "DELIVERED", scadSource: source };
+      const request = new Request("http://localhost/api/jobs/job-apply/scad/apply", {
+        method: "POST",
+        headers: { "x-agentscad-job-session": "11111111-1111-4111-8111-111111111111" },
+        body: JSON.stringify({ scadSource: proposed, repairEventId }),
+      });
+      const response = await POST(request as never, { params: Promise.resolve({ id: "job-apply" }) });
+      expect(response.status).toBe(409);
+      expect(currentJob.scadSource).toBe(source);
+      expect(updates).toEqual([]);
+    }
+    const { eventSha256: _digest, ...payload } = event;
+    const legacy = { ...payload, checkerVersion: "assembly-measured-repair/v1" };
+    storedRepairEvent = JSON.stringify({ ...legacy, eventSha256: hash(canonicalJson(legacy)) });
+    currentJob = { ...currentJob, state: "DELIVERED", scadSource: original };
+    const response = await POST(new Request("http://localhost/api/jobs/job-apply/scad/apply", {
+      method: "POST",
+      headers: { "x-agentscad-job-session": "11111111-1111-4111-8111-111111111111" },
+      body: JSON.stringify({ scadSource: candidate, repairEventId }),
+    }) as never, { params: Promise.resolve({ id: "job-apply" }) });
+    expect(response.status).toBe(409);
+    expect(updates).toEqual([]);
+  });
+
   test("streams render and validation states and delivers applied SCAD", async () => {
     const { POST } = await import("@/app/api/jobs/[id]/scad/apply/route");
     const request = new Request("http://localhost/api/jobs/job-apply/scad/apply", {
