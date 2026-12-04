@@ -59,7 +59,6 @@ provably unable to affect that layer:
 bun run typecheck
 bun run test
 bun run test:openscad        # serial, --max-concurrency=1
-bun run bench:all            # 13-family gate
 bun run build
 ```
 
@@ -116,6 +115,8 @@ The witness proves a difference only when it completes within budget. Keep stati
 unobservable, retessellated, and truly changed geometry separate.
 
 ## 4. Benchmark and self-evolution rules
+
+- Run benchmark commands explicitly for benchmark development, evidence review, and release evaluation. Routine CI and the merge gate use the product checks in section 2.
 
 - The benchmark ladder is the 13 family gates: assembly, gear, slider, l4, twin, vtwin,
   declaration, v8, planetary, planetary3, product, thread, cam.
