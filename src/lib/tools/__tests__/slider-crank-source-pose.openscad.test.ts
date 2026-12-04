@@ -51,7 +51,7 @@ test("an unused motion parameter cannot drive the declared poses", async () => {
   const spec = sliderSpec();
   const scadSource = (await sliderSource()).replace("rotate([0, placed ? motion_angle : 0, 0])", "rotate([0, 0, 0])");
   const result = await verifySourcePoses({ scadSource, spec, ...protocol(spec, [0, 90], 120000) });
-  expect(result.status).toBe("NOT_RUN");
+  expect(result.status, result.results.map(item => item.id + ": " + item.reason).join("\n")).toBe("NOT_RUN");
   // The reference angle is legitimately static; at 90° the crank is unchanged
   // while the other links moved, so its phase is unverified rather than a pass.
   const crank = result.results.find((caseResult) => caseResult.id === "angle-90")?.comparisons?.find((row) => row.instanceId === "crank1");
