@@ -49,7 +49,11 @@ test("a changed crank radius is measured from the rendered source", async () => 
 
 test("an unused motion parameter cannot drive the declared poses", async () => {
   const spec = sliderSpec();
-  const scadSource = (await sliderSource()).replace("rotate([0, placed ? motion_angle : 0, 0])", "rotate([0, 0, 0])");
+  // Keep the eccentric pin visible but below the rod. Freezing the full-length
+  // pin would also drive it into the moving rod, confounding this motion control.
+  const scadSource = (await sliderSource())
+    .replace("y_cylinder(2, 6.1)", "y_cylinder(2, 0.8)")
+    .replace("rotate([0, placed ? motion_angle : 0, 0])", "rotate([0, 0, 0])");
   const result = await verifySourcePoses({ scadSource, spec, ...protocol(spec, [0, 90], 120000) });
   expect(result.status, result.results.map(item => item.id + ": " + item.reason).join("\n")).toBe("NOT_RUN");
   // The reference angle is legitimately static; at 90° the crank is unchanged
