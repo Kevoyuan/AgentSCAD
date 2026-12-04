@@ -50,7 +50,7 @@ export async function GET(request: NextRequest, { params }: Context) {
       // A part-render override must still provide the independent full assembly reference.
       const assemblyMesh = retained ? (await renderAssemblyParts({
         scadSource: source, parts: [{ partId: "assembly", selector: "all" }],
-        options: { signal: lease.signal },
+        options: { signal: lease.signal }, cache: false,
       }))[0] : undefined;
       bundle = await buildAssemblyBundle({
         scadSource: source, spec: lease.spec, options: { signal: lease.signal }, modifiedAt: lease.job.updatedAt,
@@ -64,7 +64,7 @@ export async function GET(request: NextRequest, { params }: Context) {
           const spares = spec.parts.filter(part => part.source === "generated" && !retainedIds.has(part.id));
           const extra = spares.length ? await renderAssemblyParts({
             scadSource, parts: spares.map(part => ({ partId: part.id, selector: part.selector })),
-            parameters: { agentscad_pose: false }, options,
+            parameters: { agentscad_pose: false }, options, cache: false,
           }) : [];
           const byId = new Map([...retained, ...extra].map(part => [part.partId, part]));
           return {

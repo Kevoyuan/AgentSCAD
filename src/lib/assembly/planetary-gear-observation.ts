@@ -7,13 +7,13 @@ type Binding = NonNullable<ReturnType<typeof bindFixedRingPlanetary>>;
 export async function observeFixedRingPlanetary(source: string, binding: Binding, signal: AbortSignal, onMesh?: GearMeshObserver) {
   const [localRing] = await renderAssemblyParts({
     scadSource: source, parts: [{ partId: binding.parts[0].partId, selector: binding.ringLocalSelector }],
-    parameters: { [binding.sourceParameter]: 0, agentscad_pose: false }, options: { signal },
+    parameters: { [binding.sourceParameter]: 0, agentscad_pose: false }, options: { signal }, cache: false,
   });
   onMesh?.(null, localRing);
   const measurePose = async (inputDeg: number, zeroCarrierAngle: number | null) => {
     const meshes = await renderAssemblyParts({
       scadSource: source, parts: binding.parts,
-      parameters: { [binding.sourceParameter]: inputDeg, agentscad_pose: true }, options: { signal },
+      parameters: { [binding.sourceParameter]: inputDeg, agentscad_pose: true }, options: { signal }, cache: false,
     });
     signal.throwIfAborted();
     for (const mesh of meshes) onMesh?.(inputDeg, mesh);

@@ -4,6 +4,14 @@ import os from "os";
 import path from "path";
 import { collectOpenScadWarnings, renderStl, type ScadExecutionOptions } from "./scad-renderer";
 import { validateAssemblySpec } from "../assembly/assembly-spec";
+import { usesOpenScadWasm } from "./openscad-backend";
+import {
+  assemblyRenderCacheKey,
+  defaultAssemblyRendererId,
+  sharedAssemblyRenderCache,
+  type AssemblyRenderCache,
+  type CachedAssemblyPartRender,
+} from "./assembly-render-cache";
 
 /** A successful render is not proof that the source honored the selector. */
 export interface RenderedAssemblyPart {
@@ -15,6 +23,12 @@ export interface RenderedAssemblyPart {
 }
 
 type RenderPart = typeof renderStl;
+
+const MAX_PART_BYTES = 64 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
+const RENDER_BUDGET_MESSAGE = "Assembly render exceeds the temporary output budget";
+/** Independent native renders run in parallel; each one is a single-threaded process. */
+const DEFAULT_RENDER_CONCURRENCY = 4;
 
 /** Checks the finite binary triangle table, not topology or part identity. */
 function binaryTriangleCount(stl: Buffer): number {
@@ -28,6 +42,30 @@ function binaryTriangleCount(stl: Buffer): number {
   return count;
 }
 
+/**
+ * An injected renderer may keep state or expect one call at a time, so it stays
+ * serial unless the caller asks for a limit. The real native renderer uses
+ * `AGENTSCAD_RENDER_CONCURRENCY` or the default. The WASM runtime queues every
+ * render behind one slot and rejects a third pending call, so it stays serial.
+ */
+export function resolveMaxConcurrency(requested: number | undefined, partCount: number, usesInjectedRenderer: boolean): number {
+  const bounded = (value: number) => Math.max(1, Math.min(partCount, Math.floor(value)));
+  if (requested !== undefined) return Number.isFinite(requested) && requested >= 1 ? bounded(requested) : 1;
+  if (usesInjectedRenderer || usesOpenScadWasm()) return 1;
+  const configured = Number(process.env.AGENTSCAD_RENDER_CONCURRENCY);
+  return Number.isFinite(configured) && configured >= 1 ? bounded(configured) : bounded(DEFAULT_RENDER_CONCURRENCY);
+}
+
+/** Counts every part already held in memory, rendered or reused. */
+export function exceedsRenderBudget(totalBytesBefore: number, partBytes: number): boolean {
+  return partBytes > MAX_PART_BYTES || totalBytesBefore + partBytes > MAX_TOTAL_BYTES;
+}
+
+type Outcome =
+  | { status: "rendered"; value: RenderedAssemblyPart }
+  | { status: "failed"; error: unknown }
+  | { status: "skipped" };
+
 /** Render into a private workspace; publish nothing unless every part succeeds. */
 export async function renderAssemblyParts(input: {
   scadSource: string;
@@ -36,6 +74,16 @@ export async function renderAssemblyParts(input: {
   parameters?: Record<string, number | string | boolean>;
   options?: ScadExecutionOptions;
   render?: RenderPart;
+  /**
+   * Maximum native renders in flight. Defaults to serial for an injected
+   * renderer and for the WASM backend; an explicit value overrides both.
+   */
+  maxConcurrency?: number;
+  /**
+   * Reuse of identical renders. Defaults to the shared cache for the real
+   * renderer and to no cache for an injected one; `false` always renders.
+   */
+  cache?: AssemblyRenderCache | false;
 }): Promise<RenderedAssemblyPart[]> {
   if (!input.scadSource.trim()) throw new Error("Assembly source is empty");
   if (input.parts.length < 1 || input.parts.length > 64) throw new Error("Expected 1 to 64 parts");
@@ -47,29 +95,70 @@ export async function renderAssemblyParts(input: {
   const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-assembly-"));
   const sourcePath = path.join(workspace, "assembly.scad");
   const render = input.render ?? renderStl;
+  const cache = input.cache === false ? null : input.cache ?? (input.render ? null : sharedAssemblyRenderCache());
+  // A mock's output must never be served to the real renderer.
+  const renderer = input.render ? "injected" : await defaultAssemblyRendererId();
+  const limit = resolveMaxConcurrency(input.maxConcurrency, input.parts.length, input.render !== undefined);
+  let totalBytes = 0;
+  const renderOne = async ({ partId, selector }: { partId: string; selector: string }): Promise<RenderedAssemblyPart> => {
+    input.options?.signal?.throwIfAborted();
+    const definitions = { ...input.parameters, agentscad_part: selector };
+    const key = cache ? assemblyRenderCacheKey({ scadSource: input.scadSource, parameters: definitions, renderer }) : null;
+    const cached = key ? cache!.get(key) : null;
+    if (cached) {
+      if (exceedsRenderBudget(totalBytes, cached.stl.length)) throw new Error(RENDER_BUDGET_MESSAGE);
+      totalBytes += cached.stl.length;
+      return { partId, ...cached };
+    }
+    const outputPath = path.join(workspace, `${partId}.stl`);
+    const diagnostics = await render(sourcePath, outputPath, definitions, input.options)
+      .catch((error: unknown) => {
+        if (error instanceof Error && /top level object is empty|produced an empty STL/i.test(error.message)) {
+          throw new Error(`Part ${partId} (selector ${selector}) produced an empty STL.`, { cause: error });
+        }
+        throw error;
+      });
+    const degraded = collectOpenScadWarnings(diagnostics).find(line => /^ERROR\b/i.test(line) || /(?:can.t open (?:include|library|file)|unknown module)/i.test(line));
+    if (degraded) throw new Error(`Part ${partId} has an incomplete OpenSCAD render: ${degraded}`);
+    // Checked before the read so a runaway part never reaches memory.
+    const size = (await fs.stat(outputPath)).size;
+    if (exceedsRenderBudget(totalBytes, size)) throw new Error(RENDER_BUDGET_MESSAGE);
+    totalBytes += size;
+    const stl = await fs.readFile(outputPath);
+    const triangleCount = binaryTriangleCount(stl);
+    if (!triangleCount) throw new Error(`Part ${partId} rendered an empty or invalid STL`);
+    const value: CachedAssemblyPartRender = { stl, sha256: createHash("sha256").update(stl).digest("hex"), triangleCount, diagnostics };
+    if (key) cache!.set(key, value);
+    return { partId, ...value };
+  };
   try {
     await fs.writeFile(sourcePath, input.scadSource, "utf8");
+    const outcomes: Outcome[] = new Array(input.parts.length);
+    let nextIndex = 0;
+    let failed = false;
+    const worker = async () => {
+      while (nextIndex < input.parts.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        // Parts are taken in order, so a skipped part always follows a failure.
+        if (failed) {
+          outcomes[index] = { status: "skipped" };
+          continue;
+        }
+        try {
+          outcomes[index] = { status: "rendered", value: await renderOne(input.parts[index]) };
+        } catch (error) {
+          failed = true;
+          outcomes[index] = { status: "failed", error };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: limit }, () => worker()));
+    // Same contract as a serial pass: the lowest failing part decides the error.
     const parts: RenderedAssemblyPart[] = [];
-    let totalBytes = 0;
-    for (const { partId, selector } of input.parts) {
-      input.options?.signal?.throwIfAborted();
-      const outputPath = path.join(workspace, `${partId}.stl`);
-      const diagnostics = await render(sourcePath, outputPath, { ...input.parameters, agentscad_part: selector }, input.options)
-        .catch((error: unknown) => {
-          if (error instanceof Error && /top level object is empty|produced an empty STL/i.test(error.message)) {
-            throw new Error(`Part ${partId} (selector ${selector}) produced an empty STL.`, { cause: error });
-          }
-          throw error;
-        });
-      const degraded = collectOpenScadWarnings(diagnostics).find(line => /^ERROR\b/i.test(line) || /(?:can.t open (?:include|library|file)|unknown module)/i.test(line));
-      if (degraded) throw new Error(`Part ${partId} has an incomplete OpenSCAD render: ${degraded}`);
-      const size = (await fs.stat(outputPath)).size;
-      totalBytes += size;
-      if (size > 64 * 1024 * 1024 || totalBytes > 128 * 1024 * 1024) throw new Error("Assembly render exceeds the temporary output budget");
-      const stl = await fs.readFile(outputPath);
-      const triangleCount = binaryTriangleCount(stl);
-      if (!triangleCount) throw new Error(`Part ${partId} rendered an empty or invalid STL`);
-      parts.push({ partId, stl, triangleCount, diagnostics, sha256: createHash("sha256").update(stl).digest("hex") });
+    for (const outcome of outcomes) {
+      if (outcome.status === "failed") throw outcome.error;
+      if (outcome.status === "rendered") parts.push(outcome.value);
     }
     return parts;
   } finally {

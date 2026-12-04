@@ -14,6 +14,8 @@ export async function observeExternalGearPair(
       scadSource, parts: binding.parts,
       parameters: { [binding.sourceParameter]: inputDeg, agentscad_pose: true },
       options: { signal },
+      // A request-scoped measurement always renders; it never reuses an earlier result.
+      cache: false,
     });
     for (const mesh of meshes) onMesh?.(inputDeg, mesh);
     samples.push(measureExternalGearPose(binding, inputDeg, meshes.map(mesh => mesh.stl)));

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "fs/promises";
-import { renderAssemblyParts, renderAssemblySpecParts } from "../assembly-part-renderer";
+import { renderAssemblyParts, renderAssemblySpecParts, resolveMaxConcurrency, exceedsRenderBudget } from "../assembly-part-renderer";
+import { createAssemblyRenderCache, assemblyRenderCacheKey, defaultAssemblyRendererId } from "../assembly-render-cache";
 
 const stl = Buffer.alloc(134);
 stl.writeUInt32LE(1, 80);
@@ -59,5 +60,175 @@ describe("isolated assembly part rendering", () => {
       await expect(renderAssemblyParts({ ...input, render: render(diagnostic) })).rejects.toThrow("incomplete OpenSCAD render");
     }
     expect(await renderAssemblyParts({ ...input, render: render("WARNING: benign diagnostic") })).toHaveLength(1);
+  });
+});
+
+describe("assembly part render reuse", () => {
+  const countingRender = () => {
+    const calls: Array<Record<string, unknown> | undefined> = [];
+    const render = async (_source: string, output: string, definitions?: Record<string, unknown>) => {
+      calls.push(definitions);
+      await fs.writeFile(output, stl);
+      return "";
+    };
+    return { calls, render };
+  };
+  const input = { scadSource: "cube(1);", parts: [{ partId: "crank", selector: "crank" }, { partId: "rod", selector: "rod" }] };
+
+  test("an identical source, definition set and selector is rendered once", async () => {
+    const { calls, render } = countingRender();
+    const cache = createAssemblyRenderCache();
+    const first = await renderAssemblyParts({ ...input, parameters: { motion_angle: 40 }, render, cache });
+    const second = await renderAssemblyParts({ ...input, parameters: { motion_angle: 40 }, render, cache });
+    expect(calls).toHaveLength(2);
+    expect(second.map(part => part.sha256)).toEqual(first.map(part => part.sha256));
+    expect(second[0].stl.equals(first[0].stl)).toBe(true);
+    expect(second[0].stl).not.toBe(first[0].stl);
+  });
+
+  test("a different source or definition value is rendered again", async () => {
+    const { calls, render } = countingRender();
+    const cache = createAssemblyRenderCache();
+    await renderAssemblyParts({ ...input, parameters: { motion_angle: 0 }, render, cache });
+    await renderAssemblyParts({ ...input, parameters: { motion_angle: 40 }, render, cache });
+    await renderAssemblyParts({ ...input, scadSource: "cube(2);", parameters: { motion_angle: 40 }, render, cache });
+    expect(calls).toHaveLength(6);
+  });
+
+  test("a failed or degraded render is never reused", async () => {
+    let attempts = 0;
+    const render = async (_source: string, output: string) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("OpenSCAD failed: current top level object is empty.");
+      await fs.writeFile(output, stl);
+      return "";
+    };
+    const cache = createAssemblyRenderCache();
+    await expect(renderAssemblyParts({ ...input, render, cache })).rejects.toThrow("produced an empty STL");
+    expect(await renderAssemblyParts({ ...input, render, cache })).toHaveLength(2);
+    expect(attempts).toBe(3);
+  });
+
+  test("cache: false keeps every call on the renderer", async () => {
+    const { calls, render } = countingRender();
+    await renderAssemblyParts({ ...input, render, cache: false });
+    await renderAssemblyParts({ ...input, render, cache: false });
+    expect(calls).toHaveLength(4);
+  });
+
+  test("an injected renderer is not cached unless a cache is passed explicitly", async () => {
+    const { calls, render } = countingRender();
+    await renderAssemblyParts({ ...input, render });
+    await renderAssemblyParts({ ...input, render });
+    expect(calls).toHaveLength(4);
+  });
+
+  test("an injected renderer's output is never reachable by the real renderer", async () => {
+    const { render } = countingRender();
+    const cache = createAssemblyRenderCache();
+    await renderAssemblyParts({ ...input, render, cache });
+    const parameters = { agentscad_part: "crank" };
+    expect(cache.get(assemblyRenderCacheKey({ scadSource: input.scadSource, parameters, renderer: "injected" }))).not.toBeNull();
+    expect(cache.get(assemblyRenderCacheKey({ scadSource: input.scadSource, parameters, renderer: await defaultAssemblyRendererId() }))).toBeNull();
+  });
+
+  test("refuses an oversized part before reading it into memory", async () => {
+    await expect(renderAssemblyParts({
+      ...input,
+      render: async (_source, output) => {
+        await fs.writeFile(output, Buffer.alloc(64 * 1024 * 1024 + 1));
+        return "";
+      },
+    })).rejects.toThrow("Assembly render exceeds the temporary output budget");
+  });
+
+  test("the byte budget rejects an oversized part or a total above 128 MB", () => {
+    const mb = 1024 * 1024;
+    expect(exceedsRenderBudget(0, 64 * mb)).toBe(false);
+    expect(exceedsRenderBudget(0, 64 * mb + 1)).toBe(true);
+    expect(exceedsRenderBudget(128 * mb - 1, 1)).toBe(false);
+    expect(exceedsRenderBudget(128 * mb, 1)).toBe(true);
+  });
+});
+
+describe("assembly part render concurrency", () => {
+  const parts = [{ partId: "a", selector: "a" }, { partId: "b", selector: "b" }, { partId: "c", selector: "c" }, { partId: "d", selector: "d" }];
+
+  test("independent parts render concurrently up to the limit and keep input order", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const started: string[] = [];
+    const rendered = await renderAssemblyParts({
+      scadSource: "cube(1);", parts, maxConcurrency: 2,
+      render: async (_source, output, definitions) => {
+        started.push(String(definitions?.agentscad_part));
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        inFlight -= 1;
+        await fs.writeFile(output, stl);
+        return "";
+      },
+    });
+    expect(peak).toBe(2);
+    expect(started).toEqual(["a", "b", "c", "d"]);
+    expect(rendered.map(part => part.partId)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  test("an injected renderer stays serial unless a limit is requested", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    await renderAssemblyParts({
+      scadSource: "cube(1);", parts,
+      render: async (_source, output) => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        inFlight -= 1;
+        await fs.writeFile(output, stl);
+        return "";
+      },
+    });
+    expect(peak).toBe(1);
+  });
+
+  test("a failure reports the lowest failing part and does not start later parts", async () => {
+    const started: string[] = [];
+    await expect(renderAssemblyParts({
+      scadSource: "cube(1);", parts, maxConcurrency: 3,
+      render: async (_source, output, definitions) => {
+        const selector = String(definitions?.agentscad_part);
+        started.push(selector);
+        await new Promise(resolve => setTimeout(resolve, selector === "a" ? 30 : 5));
+        if (selector === "b" || selector === "c") throw new Error(`renderer failed for ${selector}`);
+        await fs.writeFile(output, stl);
+        return "";
+      },
+    })).rejects.toThrow("renderer failed for b");
+    expect(started).toEqual(["a", "b", "c"]);
+  });
+
+  test("the default limit is four native renders, never more than the part count", () => {
+    const saved = { backend: process.env.AGENTSCAD_OPENSCAD_BACKEND, limit: process.env.AGENTSCAD_RENDER_CONCURRENCY };
+    try {
+      process.env.AGENTSCAD_OPENSCAD_BACKEND = "native";
+      delete process.env.AGENTSCAD_RENDER_CONCURRENCY;
+      expect(resolveMaxConcurrency(undefined, 6, false)).toBe(4);
+      expect(resolveMaxConcurrency(undefined, 2, false)).toBe(2);
+      expect(resolveMaxConcurrency(undefined, 6, true)).toBe(1);
+      expect(resolveMaxConcurrency(3, 6, false)).toBe(3);
+      expect(resolveMaxConcurrency(0, 6, false)).toBe(1);
+      expect(resolveMaxConcurrency(Number.NaN, 6, false)).toBe(1);
+      process.env.AGENTSCAD_RENDER_CONCURRENCY = "6";
+      expect(resolveMaxConcurrency(undefined, 6, false)).toBe(6);
+      // The WASM runtime queues renders behind one slot and rejects a third pending call.
+      process.env.AGENTSCAD_OPENSCAD_BACKEND = "wasm";
+      expect(resolveMaxConcurrency(undefined, 6, false)).toBe(1);
+    } finally {
+      if (saved.backend === undefined) delete process.env.AGENTSCAD_OPENSCAD_BACKEND;
+      else process.env.AGENTSCAD_OPENSCAD_BACKEND = saved.backend;
+      if (saved.limit === undefined) delete process.env.AGENTSCAD_RENDER_CONCURRENCY;
+      else process.env.AGENTSCAD_RENDER_CONCURRENCY = saved.limit;
+    }
   });
 });

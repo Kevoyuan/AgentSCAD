@@ -5600,3 +5600,25 @@ made the record historical, and a modified stored verdict was refused.
 The job remained DELIVERED with zero model calls and zero outcomes.
 Typecheck and 1,418 unit tests passed with three skips. Continuous source
 behavior, mechanical fit, physical function and user acceptance remain unmeasured.
+
+## 2026-12-04 · Reuse identical assembly part renders
+
+Assembly part rendering now reuses an earlier result when the OpenSCAD source,
+every `-D` definition it receives and the renderer environment are identical.
+The key is the source SHA-256, the definitions `getOpenScadDefinitionEntries`
+passes, the backend, `OPENSCAD_BIN` and the resolved library search path. The
+cache is bounded in memory and lives for one process; a failed, aborted,
+degraded or empty render is never stored. Independent parts render in parallel,
+up to four native processes at once; the WASM runtime stays serial because it
+queues renders behind one slot.
+
+Measured locally on the guided slider-crank under a load average near six: one
+repair measurement with 34 native renders took about 124 s before and 47.5 s
+cold afterwards, and 3.5 s when the same inputs recurred. The 34 cached meshes
+occupied 1.3 MB. These are wall-clock figures on one machine, not a geometry
+claim; mesh bytes are unchanged for unchanged inputs.
+
+Request-scoped renders under an export lease never reuse a result: the part,
+feature-observation, tool-access, bundle and source-pose routes render every
+time. A measurement that hits the cache did run on identical inputs earlier in
+the same process; it is not a skipped check.

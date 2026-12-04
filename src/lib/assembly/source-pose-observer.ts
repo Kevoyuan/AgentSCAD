@@ -99,7 +99,7 @@ export async function observeSourcePoses(input: {
   if (input.expectedSpecificationSha256 !== undefined && input.expectedSpecificationSha256 !== assemblySpecificationHash(spec)) throw new Error("Assembly specification changed since the reference snapshot");
   const renderLocal = input.renderLocal ?? renderAssemblySpecParts;
   const renderReference = input.renderReference ?? (async (source, selector, parameters, options) =>
-    (await renderAssemblyParts({ scadSource: source, parts: [{ partId: "reference", selector }], parameters, options }))[0]);
+    (await renderAssemblyParts({ scadSource: source, parts: [{ partId: "reference", selector }], parameters, options, cache: false }))[0]);
 
   for (const sample of input.samples) {
     if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(sample.id) ||

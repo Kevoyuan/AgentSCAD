@@ -56,6 +56,8 @@ export async function GET(request: NextRequest, { params }: Context) {
       parts: [{ partId: part.id, selector: part.selector }],
       parameters: { agentscad_pose: false },
       options: { signal: lease.signal },
+      // A request-scoped render stays observable under its lease; it never reuses an earlier result.
+      cache: false,
     });
     const observation = observeCircularFeature(mesh.stl, datum.data);
     const binding = {
