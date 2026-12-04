@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import {validateAssemblyArtifact} from "../../validation/assembly-validation";
 import {prepareContractAssembly} from "../../assembly/prepare-contract-assembly";
 import {judgeAssemblyCandidate} from "../../../../scripts/eval/judge-assembly";
+import {extractEmbeddedAssemblySpec} from "../../assembly/embedded-spec";
 test("normal validation measures actual selected hinge meshes and preserves unconfirmed standing",async()=>{
  const spec=JSON.parse(await fs.readFile("scripts/eval/assembly-fixtures/axial-hinge-operations-v2.spec.json","utf8"));
  const geometry=await fs.readFile("benchmarks/assembly/axial_hinge.scad","utf8");
@@ -58,7 +59,22 @@ test("real hinge exports are compared with the frozen requested count while the 
 },60000);
 
 test("a complete explicit contract with declared axial probes reaches A001 PASS",async()=>{
- const geometry=await fs.readFile("scripts/eval/assembly-fixtures/candidates/thick-hinge-control-2026-11-11.scad","utf8");
+ const frozen=await fs.readFile("scripts/eval/assembly-fixtures/candidates/thick-hinge-control-2026-11-11.scad","utf8");
+ // The frozen researcher control stays byte-identical. The bore-identity,
+ // continuity and continuous-clearance checks are only measured when the
+ // declaration states their protocol, so this test declares it on the extracted
+ // specification instead of editing the frozen file.
+ const extracted=extractEmbeddedAssemblySpec(frozen);
+ if(extracted.status!=="valid") throw new Error("Frozen researcher control has no valid declaration");
+ const declared=structuredClone(extracted.spec);
+ declared.connections[0].boreIdentityToleranceMm=0.25;
+ declared.connections[0].boreContinuityMaxGapMm=0.25;
+ declared.connections[0].boreContinuityRadialSamples=16;
+ declared.connections[0].boreContinuousClearanceRadiusFactor=0.9;
+ const marker=frozen.indexOf("/* AGENTSCAD_ASSEMBLY_V1");
+ const jsonStart=frozen.indexOf("\n",marker)+1;
+ const jsonEnd=frozen.indexOf("\nEND_AGENTSCAD_ASSEMBLY");
+ const geometry=frozen.slice(0,jsonStart)+JSON.stringify(declared)+frozen.slice(jsonEnd);
  const request="做一个两件式铰链，直径间隙0.35到0.45毫米，能转±45度，可组装可拆卸，工作姿态必须有轴向防脱，独立释放后才能拆下";
  // Simulate confirmation only in this isolated test; no user decision or database is written.
  // The frozen seed makes the seeded challenge pose reproducible; the product path generates a fresh seed per run.
