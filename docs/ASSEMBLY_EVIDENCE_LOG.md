@@ -5498,3 +5498,79 @@ This is bounded sampled section measurement against a user-supplied local datum.
 user's intended feature from names or prose, does not prove continuity between sampled
 planes, does not calibrate the tolerance, and does not establish physical fit or user
 acceptance. No paid model call, deployment, complete 13-family benchmark or V8 run occurred.
+## 2026-12-04 · Independent dual-hole parameter rebuild, ported to the December baseline
+
+The dual-hole parameter rebuild regression was ported onto `2473d3a`, the merged
+December integration baseline. The fixture and the two new coverage groups are
+carried over unchanged.
+
+The fixture runs through the session-scoped parameter PATCH handler and the
+current-version part download handler on an isolated SQLite database with native
+OpenSCAD. The downloaded pin and holder STLs are measured at z = 2 and 4 mm. In
+holder coordinates the target hole is at x = −7 mm and the locator at x = +7 mm.
+The fixture uses 96 cylinder facets and a 0.01 mm numerical comparison tolerance.
+Clearance is the difference between the measured target and pin diameter
+intervals.
+
+| Fixture | Input pin / body height (mm) | Target diameter (mm) | Locator diameter (mm) | Target diametral clearance (mm) |
+|---|---:|---:|---:|---:|
+| Default | 6 / 6 | 6.297–6.300 | 6.297–6.300 | 0.297–0.303 |
+| Edited | 8 / 6 | 8.296–8.300 | 6.297–6.300 | 0.296–0.304 |
+| Lower bounds | 4 / 5 | 4.298–4.300 | 6.297–6.300 | 0.298–0.302 |
+| Upper bounds | 10 / 9 | 10.294–10.300 | 6.297–6.300 | 0.294–0.305 |
+| Fixed target | 8 / 6 | 6.297–6.300 | 6.297–6.300 | −1.703–−1.696 |
+| Wrong hole resized | 8 / 6 | 6.297–6.300 | 8.296–8.300 | −1.703–−1.696 |
+
+All four valid cases met the frozen 0.28–0.32 mm numeric clearance check and
+preserved the locator. Both negative fixtures failed that clearance check, and the
+wrong-hole fixture also failed the locator invariant. The pin height remained
+6 mm. Each part response matched the saved source and spec SHA-256 and the
+SHA-256 of its actual STL bytes.
+
+Two differences from the original candidate are recorded deliberately:
+
+- The port covers only the dual-hole groups. The candidate's shaft/bore archive
+  group depended on a derived-parameter guard that never reached `main`, so that
+  group is not carried over. See the finding below.
+- The harness isolates the variant and negative-control groups so each has an
+  explicit timeout, as the original candidate did.
+
+Verified behavior:
+
+- Focused native dual-hole regression: 2 pass / 0 fail, 170 and 86 assertions.
+- Type checking and lint pass.
+
+This verifies the fixture against independent coordinates and expected values.
+Production A04 intended-feature resolution and uncertainty calibration remain
+open. The fixture uses a separated export layout. Browser interaction for this
+fixture, physical fit and acceptance retain their own verification scope.
+
+### Finding: `main` can write a stale derived value over a source-derived expression
+
+The candidate's shaft/bore archive group fails on `main` for a reason that is a
+product defect, not a stale expectation. `main`'s `updateJobParameters` merges
+the stored parameter values with the requested ones and passes that merged object
+to `writeScadParameters`. A stored key whose source assignment is an expression
+is therefore written back as a literal.
+
+Concretely, for the source `shaft = 8; gap = 0.4; bore = shaft + gap;` with
+stored values `{shaft: 8, gap: 0.4, bore: 8.4}`, a request for
+`{shaft: 12, gap: 0.8}` writes:
+
+```
+shaft = 12;
+gap = 0.8;
+bore = 8.4;
+```
+
+The derived expression `bore = shaft + gap` is replaced by the stale literal
+`8.4`. The bore then no longer follows the shaft, and the stored values still
+carry the superseded `bore` key. The candidate branch fixed this in `e8989a9`
+by rejecting edits to source-dependent keys, deleting those keys from the
+merged values, and writing only the requested parameters back to the source.
+That commit is not on `main`.
+
+This port does not carry that fix, so the affected archive group stays out of
+scope here. The defect is recorded rather than silently patched: fixing it
+changes the product write path for every parameter edit and needs its own
+review. No geometry, benchmark threshold or published matrix changed.
