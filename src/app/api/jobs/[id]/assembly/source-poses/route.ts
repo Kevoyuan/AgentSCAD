@@ -421,7 +421,7 @@ export async function POST(request: NextRequest, { params }: Context) {
       }, { headers: NO_STORE });
     }
     if ((raw as Record<string, unknown>).kind === "slider-crank") {
-      const { binding } = bindSliderCrankSourcePoseJobRequest({ raw, spec: currentSpec, scadSource: source });
+      const { binding, request: sliderRequest } = bindSliderCrankSourcePoseJobRequest({ raw, spec: currentSpec, scadSource: source });
       const retained = new Map<string, SourcePoseArtifact>();
       let retainedBytes = 0;
       const { report, replayBuffer } = await runSourcePoseWithinBudget(lease.signal, async (signal) => {
@@ -536,7 +536,7 @@ export async function POST(request: NextRequest, { params }: Context) {
       });
       if (!evidence) throw new Error("The measured slider-crank result failed its own integrity validation.");
       // Bounded server-measured draft, written under the same lease.
-      const pendingId = await writeSliderCrankPending(id, evidence, replayBuffer);
+      const pendingId = sliderRequest.retainForSave ? await writeSliderCrankPending(id, evidence, replayBuffer) : undefined;
       await lease.verifyUnchanged();
       return NextResponse.json({
         ...sliderCrankResultView(evidence, replayBuffer),

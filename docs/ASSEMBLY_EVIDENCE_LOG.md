@@ -5577,7 +5577,8 @@ review. No geometry, benchmark threshold or published matrix changed.
 
 ## 2026-12-04 · A08 saved slider-crank source-pose results
 
-A declared slider-crank run keeps one bounded server-measured draft per job.
+The slider-crank UI explicitly requests a bounded server-measured draft for its
+Save control. Direct observation requests without that option remain read-only.
 The explicit Save action copies that draft and its verified mesh archive into an
 immutable history entry. Reopening checks the session and the current source,
 specification, requirement confirmation, pose declaration, renderer and checker

@@ -222,6 +222,7 @@ export async function fetchSliderCrankSourcePoseCheck(input: {
   sourceSha256: string
   specSha256: string
   instanceIds?: readonly string[]
+  retainForSave?: true
 }, request: Request = fetch): Promise<{ data?: SliderCrankSourcePoseJobView; error?: string }> {
   try {
     const response = await request('/api/jobs/' + encodeURIComponent(input.jobId) + '/assembly/source-poses', {
@@ -235,6 +236,7 @@ export async function fetchSliderCrankSourcePoseCheck(input: {
         specSha256: input.specSha256,
         sampleCount: 9,
         confirmedBinding: true,
+        retainForSave: input.retainForSave,
       }),
     })
     if (response.status === 409) return { error: 'The job or assembly changed during the source-pose check. Refresh before retrying.' }
@@ -288,7 +290,7 @@ function SliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
     setError('')
     setSaved(null)
     setSavedEvidenceSha256(null)
-    const result = await fetchSliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, instanceIds: spec.instances.map(instance => instance.id) })
+    const result = await fetchSliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, retainForSave: true, instanceIds: spec.instances.map(instance => instance.id) })
     if (result.data) setSaved({ key, data: result.data })
     else setError(result.error ?? 'Slider-crank source-pose inspection failed.')
     setLoading(false)

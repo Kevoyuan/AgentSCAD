@@ -29,6 +29,7 @@ const SliderCrankRequestSchema = z.object({
   specSha256: z.string().regex(SHA),
   sampleCount: z.literal(9).optional(),
   confirmedBinding: z.literal(true),
+  retainForSave: z.literal(true).optional(),
 }).strict();
 
 export type SourcePoseJobRequest = z.infer<typeof RequestSchema>;
