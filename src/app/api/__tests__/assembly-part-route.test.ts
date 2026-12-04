@@ -23,6 +23,8 @@ if (process.env.AGENTSCAD_PART_ROUTE_CHILD !== "1") {
   const { db } = await import("@/lib/db");
   const { PUT } = await import("@/app/api/jobs/[id]/assembly/route");
   const { GET } = await import("@/app/api/jobs/[id]/assembly/parts/[partId]/route");
+  const { GET: observeFeature } = await import("@/app/api/jobs/[id]/assembly/feature-observation/route");
+  const { canonicalJson, sha256Hex } = await import("@/lib/canonical-json");
   const { claimAssemblyExport } = await import("@/lib/pipeline/assembly-export-lock");
   const { assemblySpecificationHash, assemblyRecordId } = await import("@/lib/pipeline/assembly-spec-record");
   const { AssemblySpecSchema } = await import("@/lib/assembly/assembly-spec");
@@ -68,6 +70,46 @@ if (process.env.AGENTSCAD_PART_ROUTE_CHILD !== "1") {
     const after = await db.job.findUniqueOrThrow({ where: { id: job.id } });
     expect(after.updatedAt.getTime()).toBe(job.updatedAt.getTime());
     expect(after.completedAt?.getTime()).toBe(job.completedAt?.getTime());
+    expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
+  });
+  test("observes one versioned instance without persisting verdicts or an export", async () => {
+    const job = await create();
+    const query = new URL(url());
+    query.searchParams.set("instanceId", "base");
+    const datum = { origin: [0, 0, 0], direction: [0, 0, 1], stationsMm: [0.2, 0.4], maxCenterOffsetMm: 0.3, role: "bore" };
+    query.searchParams.set("datum", JSON.stringify(datum));
+    expect((await observeFeature(new Request(query) as never, context(job.id))).status).toBe(401);
+    const response = await observeFeature(admin(query.href), context(job.id));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const report = await response.json();
+    expect(report.binding).toMatchObject({ sourceSha256: hash, specSha256: specHash, instanceId: "base", partId: "base", datum });
+    const partResponse = await GET(admin(url()), context(job.id));
+    expect(partResponse.status).toBe(200);
+    expect(report.binding.meshSha256).toBe(sha256Hex(Buffer.from(await partResponse.arrayBuffer())));
+    expect(report.bindingSha256).toBe(sha256Hex(canonicalJson(report.binding)));
+    expect(report.observation).toMatchObject({ status: "NOT_RUN", featureIdentityStatus: "NOT_RUN", diameterMm: null });
+    expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
+    expect(await db.job.findUniqueOrThrow({ where: { id: job.id } })).toEqual(job);
+
+    query.searchParams.set("instanceId", "missing");
+    expect((await observeFeature(admin(query.href), context(job.id))).status).toBe(404);
+    query.searchParams.set("instanceId", "base");
+    query.searchParams.set("sourceSha256", "0".repeat(64));
+    expect((await observeFeature(admin(query.href), context(job.id))).status).toBe(409);
+    query.searchParams.set("sourceSha256", hash);
+    query.searchParams.set("datum", JSON.stringify({ ...datum, stationsMm: [2, 2] }));
+    expect((await observeFeature(admin(query.href), context(job.id))).status).toBe(422);
+    query.searchParams.set("datum", JSON.stringify(datum));
+    const pending = observeFeature(admin(query.href), context(job.id));
+    let locked = false;
+    for (let i = 0; i < 100; i++) {
+      if (await db.jobVersion.findUnique({ where: { id: `execution:${job.id}` } })) { locked = true; break; }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(locked).toBe(true);
+    await db.job.update({ where: { id: job.id }, data: { scadSource: "cube(2);" } });
+    expect((await pending).status).toBe(409);
     expect(await db.jobOutcome.count({ where: { jobId: job.id } })).toBe(0);
   });
   test("records deliberate exports against matching source versions only", async () => {
