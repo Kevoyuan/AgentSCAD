@@ -144,7 +144,7 @@ OPENSCAD_BIN=openscad bun run test:openscad
 
 ## CI Strategy
 
-AgentSCAD uses a two-layer CI setup.
+AgentSCAD CI runs a single job, Core CI. Native OpenSCAD is not run in CI.
 
 ### Core CI
 
@@ -159,12 +159,13 @@ Core CI runs on pull requests and pushes to `main`, and can also be run manually
 
 This job is strict: failures fail the workflow.
 
-### OpenSCAD Integration Checks
+### OpenSCAD Checks
 
 CI installs the checksum-pinned official WASM runtime, audits its license and
 integrity metadata, runs the WASM renderer suite, and verifies the traced
 standalone runtime. Native OpenSCAD checks remain separate because the system
-CLI and OpenGL behavior can vary across environments.
+CLI and OpenGL behavior can vary across environments, and the full native
+suite takes about ten minutes.
 
 OpenSCAD integration checks cover:
 
@@ -175,7 +176,13 @@ OpenSCAD integration checks cover:
 - mesh/manufacturing validation on rendered artifacts when Python mesh dependencies are available
 - render pipeline smoke tests that require the OpenSCAD executable
 
-They can be run locally with OpenSCAD installed, or through the optional manual/scheduled OpenSCAD integration job. The GitHub Actions OpenSCAD job is non-blocking so core application quality remains the required signal.
+The native suite runs only locally, with OpenSCAD installed:
+
+```bash
+OPENSCAD_BIN=openscad bun run test:openscad
+```
+
+There is no GitHub Actions job for it, so CI cannot fail on a native OpenSCAD regression. Run the suite locally before merging changes that touch SCAD generation, parametric rebuild, STL, assembly, collision or export.
 
 
 ## Assembly ZIP integrity verification
