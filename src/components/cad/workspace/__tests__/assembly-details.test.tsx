@@ -52,6 +52,16 @@ test('shows independent instances, connections and unexecuted evidence without i
   expect(html).not.toContain('Download')
 })
 
+test('current generated instances can be measured during review while stale versions cannot', () => {
+  const sourceSha256 = 'a'.repeat(64)
+  const data = { spec, stale: false, sourceSha256, currentSourceSha256: sourceSha256, specSha256: 'b'.repeat(64) }
+  const reviewed = render(data, 'zh-CN', 'job', false, true)
+  expect(reviewed).toContain('测量圆形特征')
+  expect(reviewed).toContain('value="base1"')
+  expect(reviewed).not.toContain('value="pin1"')
+  expect(render({ ...data, stale: true }, 'zh-CN', 'job', false, true)).not.toContain('测量圆形特征')
+})
+
 test('replay matrices show original measured coordinates, not fabricated viewer camera focus', () => {
   const witness = {
     frame: 'right-handed-mm-row-major-4x4/v1',

@@ -5452,3 +5452,49 @@ A local negative control sheared only the nut's bore cutter by `x' = x + 0.04(z 
 The thread benchmark now records two bands per part, each two pitches wide, with their centres separated by at least one pitch. A measured offset beyond the limit produces FAIL even if another band is unavailable. PASS requires all four measurements. The real nominal meshes measured zero offset in all four bands. The eccentric-nut control measured 0.3999996 mm and failed the offset check. The plain bore returned NOT_RUN because no internal helix was observed.
 
 The static STL measurements and inputs are in `.agentscad/experiments/thread-tilt-bands.9md9eC/`. The method is versioned as `thread-bench/3`. Type checking and targeted lint passed. The unit suite had 1406 PASS, 3 SKIP and 0 FAIL. These checks cover sampled envelope offsets. Axis uncertainty, thread-flank identity and physical fit remain unverified. The frozen tasks and 0.05 mm limit were unchanged. The full 13-family benchmark was not run.
+
+## 2026-12-04 · A04 on-demand circular section observation, ported to the December baseline
+
+The A04 feature-observation work was rebased from its original `ecaa25d` base onto
+`2473d3a`, the merged December integration baseline. The geometry, protocol, route and
+component were carried over unchanged. The Assembly panel wiring was rewritten against the
+current panel contract, and the response protocol was tightened.
+
+The route is an authenticated `GET /api/jobs/{id}/assembly/feature-observation` that takes the
+current `sourceSha256`, `specSha256`, an `instanceId` and a URL-encoded JSON `datum`. It
+renders the selector for that instance once under the shared export lease with
+`purpose: "verification"`, so a `HUMAN_REVIEW` job is measurable and a `DELIVERED` job is
+measurable, while any other state is refused. The lease rechecks the source, specification and
+requirement contract after rendering. Nothing is persisted: no export outcome, no verification
+record, no acceptance.
+
+The port changed the response protocol in two ways. The binding now carries the fields the
+route was already sending but the schema silently dropped: the source `selector`, the
+requirement `contractSha256` and `confirmedContractSha256`, whether the confirmed contract is
+still current, the stored requirement revision, and the renderer backend. Zod strips unknown
+keys, so under the previous schema the client received a binding that no longer matched the
+digest the server computed over it. The client now verifies `checkerVersion` explicitly and
+displays the contract hash, the contract currency state and the renderer backend in the
+measurement provenance block.
+
+The panel placement follows the current contract: the control is gated on `canMeasure`, which
+is the version-bound measurement permission, rather than on export permission alone. Reviewers
+can therefore measure a current generated instance without an export right, and a stale
+specification cannot be measured. Only generated instances are offered as targets, so a
+purchased instance is never offered a datum.
+
+Verified behavior:
+
+- Focused geometry, component and route tests: 9 pass / 0 fail, and the isolated route suite
+  10 pass / 0 fail including the new observation case.
+- Native OpenSCAD feature-observation regression: 1 pass / 0 fail, 32 assertions, using the
+  real selector render and two local section offsets.
+- Assembly panel component suite: 27 pass / 0 fail.
+- Full unit suite: 1417 pass / 3 skip / 0 fail across 1420 tests and 214 files.
+- Type checking and lint pass.
+
+This is bounded sampled section measurement against a user-supplied local datum. It reports
+`featureIdentityStatus: NOT_RUN` and a null calibrated uncertainty. It does not infer the
+user's intended feature from names or prose, does not prove continuity between sampled
+planes, does not calibrate the tolerance, and does not establish physical fit or user
+acceptance. No paid model call, deployment, complete 13-family benchmark or V8 run occurred.
