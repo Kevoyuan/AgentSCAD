@@ -7,6 +7,7 @@ import type { AssemblyEvidenceInspection } from '@/lib/assembly/assembly-evidenc
 import type { AssemblyEvidenceMode } from '@/lib/assembly/evidence-mode'
 import { CollisionReplayAction } from './CollisionReplayAction'
 import { SourcePoseCheck } from './SourcePoseCheck'
+import { CircularFeatureCheck } from './CircularFeatureCheck'
 import { GearEvidenceHistory } from './GearEvidenceHistory'
 import { bindExternalGearPair } from '@/lib/assembly/gear-pair-binding'
 import { bindFixedRingPlanetary } from '@/lib/assembly/planetary-gear-binding'
@@ -217,8 +218,8 @@ export function CollisionReplayDetails({ replay }: { replay: CollisionReplayFram
 }
 
 /** An intent contract is not evidence that the geometry implements it. */
-export function AssemblyDetails({ data, jobId, canExport = false, canInspectReview = false, onApplyCandidate }: {
-  data: AssemblyResponse; jobId?: string; canExport?: boolean; canInspectReview?: boolean; onApplyCandidate?: ApplyRepairCandidate
+export function AssemblyDetails({ data, jobId, canExport = false, canInspectReview = false, onApplyCandidate, revision = '' }: {
+  data: AssemblyResponse; jobId?: string; canExport?: boolean; canInspectReview?: boolean; onApplyCandidate?: ApplyRepairCandidate; revision?: string
 }) {
   const { t } = useI18n()
   const [downloading, setDownloading] = React.useState<string | null>(null)
@@ -671,6 +672,11 @@ export function AssemblyDetails({ data, jobId, canExport = false, canInspectRevi
         {spec.connections.length > 0 && <><h4 className="mt-3 font-medium">{t('Connections')}</h4><ul className="mt-1 space-y-1">{spec.connections.map(connection => <li key={connection.id}>{instanceLabel(connection.a)} ↔ {instanceLabel(connection.b)} <span className="text-[var(--shell-text-label)]">({t(connection.type)})</span></li>)}</ul></>}
         {spec.unknowns.length > 0 && <><h4 className="mt-3 font-medium">{t('Unknown conditions')}</h4><ul className="mt-1 space-y-1">{spec.unknowns.map((unknown, index) => <li key={index}>{unknown}</li>)}</ul></>}
       </details>
+      {canMeasure && jobId && data.sourceSha256 && data.specSha256 &&
+        <CircularFeatureCheck key={`feature:${jobId}:${data.sourceSha256}:${data.specSha256}:${revision}`}
+          jobId={jobId} sourceSha256={data.sourceSha256} specSha256={data.specSha256}
+          targets={spec.instances.filter(instance => parts.get(instance.partId)?.source === 'generated')
+            .map(instance => ({ instanceId: instance.id, partId: instance.partId, label: instanceLabel(instance.id) }))} />}
       {canDownload && jobId && data.sourceSha256 && data.specSha256 && !hasPurchasedInstances &&
         <SourcePoseCheck key={jobId + ':' + data.sourceSha256 + ':' + data.specSha256}
           jobId={jobId} sourceSha256={data.sourceSha256}
@@ -773,7 +779,7 @@ export function JobAssemblyDetails({ jobId, revision, canExport, canInspectRevie
     if (result.data) { setState({ data: result.data }); setEditing(false); setMessage('') }
   }
   return <>
-    <AssemblyDetails data={data} jobId={jobId} canExport={canExport && !editing} canInspectReview={canInspectReview && !editing} onApplyCandidate={onApplyCandidate} />
+    <AssemblyDetails data={data} jobId={jobId} canExport={canExport && !editing} canInspectReview={canInspectReview && !editing} onApplyCandidate={onApplyCandidate} revision={revision} />
 
     {editing ? <section className="border-t border-[color:var(--shell-hairline)] py-3 text-xs" aria-label={t('Edit assembly description')}>
       <h3 className="font-medium">{t('Edit assembly description')}</h3>

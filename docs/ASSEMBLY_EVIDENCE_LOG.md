@@ -5452,3 +5452,125 @@ A local negative control sheared only the nut's bore cutter by `x' = x + 0.04(z 
 The thread benchmark now records two bands per part, each two pitches wide, with their centres separated by at least one pitch. A measured offset beyond the limit produces FAIL even if another band is unavailable. PASS requires all four measurements. The real nominal meshes measured zero offset in all four bands. The eccentric-nut control measured 0.3999996 mm and failed the offset check. The plain bore returned NOT_RUN because no internal helix was observed.
 
 The static STL measurements and inputs are in `.agentscad/experiments/thread-tilt-bands.9md9eC/`. The method is versioned as `thread-bench/3`. Type checking and targeted lint passed. The unit suite had 1406 PASS, 3 SKIP and 0 FAIL. These checks cover sampled envelope offsets. Axis uncertainty, thread-flank identity and physical fit remain unverified. The frozen tasks and 0.05 mm limit were unchanged. The full 13-family benchmark was not run.
+
+## 2026-12-04 · A04 on-demand circular section observation, ported to the December baseline
+
+The A04 feature-observation work was rebased from its original `ecaa25d` base onto
+`2473d3a`, the merged December integration baseline. The geometry, protocol, route and
+component were carried over unchanged. The Assembly panel wiring was rewritten against the
+current panel contract, and the response protocol was tightened.
+
+The route is an authenticated `GET /api/jobs/{id}/assembly/feature-observation` that takes the
+current `sourceSha256`, `specSha256`, an `instanceId` and a URL-encoded JSON `datum`. It
+renders the selector for that instance once under the shared export lease with
+`purpose: "verification"`, so a `HUMAN_REVIEW` job is measurable and a `DELIVERED` job is
+measurable, while any other state is refused. The lease rechecks the source, specification and
+requirement contract after rendering. Nothing is persisted: no export outcome, no verification
+record, no acceptance.
+
+The port changed the response protocol in two ways. The binding now carries the fields the
+route was already sending but the schema silently dropped: the source `selector`, the
+requirement `contractSha256` and `confirmedContractSha256`, whether the confirmed contract is
+still current, the stored requirement revision, and the renderer backend. Zod strips unknown
+keys, so under the previous schema the client received a binding that no longer matched the
+digest the server computed over it. The client now verifies `checkerVersion` explicitly and
+displays the contract hash, the contract currency state and the renderer backend in the
+measurement provenance block.
+
+The panel placement follows the current contract: the control is gated on `canMeasure`, which
+is the version-bound measurement permission, rather than on export permission alone. Reviewers
+can therefore measure a current generated instance without an export right, and a stale
+specification cannot be measured. Only generated instances are offered as targets, so a
+purchased instance is never offered a datum.
+
+Verified behavior:
+
+- Focused geometry, component and route tests: 9 pass / 0 fail, and the isolated route suite
+  10 pass / 0 fail including the new observation case.
+- Native OpenSCAD feature-observation regression: 1 pass / 0 fail, 32 assertions, using the
+  real selector render and two local section offsets.
+- Assembly panel component suite: 27 pass / 0 fail.
+- Full unit suite: 1417 pass / 3 skip / 0 fail across 1420 tests and 214 files.
+- Type checking and lint pass.
+
+This is bounded sampled section measurement against a user-supplied local datum. It reports
+`featureIdentityStatus: NOT_RUN` and a null calibrated uncertainty. It does not infer the
+user's intended feature from names or prose, does not prove continuity between sampled
+planes, does not calibrate the tolerance, and does not establish physical fit or user
+acceptance. No paid model call, deployment, complete 13-family benchmark or V8 run occurred.
+## 2026-12-04 · Independent dual-hole parameter rebuild, ported to the December baseline
+
+The dual-hole parameter rebuild regression was ported onto `2473d3a`, the merged
+December integration baseline. The fixture and the two new coverage groups are
+carried over unchanged.
+
+The fixture runs through the session-scoped parameter PATCH handler and the
+current-version part download handler on an isolated SQLite database with native
+OpenSCAD. The downloaded pin and holder STLs are measured at z = 2 and 4 mm. In
+holder coordinates the target hole is at x = −7 mm and the locator at x = +7 mm.
+The fixture uses 96 cylinder facets and a 0.01 mm numerical comparison tolerance.
+Clearance is the difference between the measured target and pin diameter
+intervals.
+
+| Fixture | Input pin / body height (mm) | Target diameter (mm) | Locator diameter (mm) | Target diametral clearance (mm) |
+|---|---:|---:|---:|---:|
+| Default | 6 / 6 | 6.297–6.300 | 6.297–6.300 | 0.297–0.303 |
+| Edited | 8 / 6 | 8.296–8.300 | 6.297–6.300 | 0.296–0.304 |
+| Lower bounds | 4 / 5 | 4.298–4.300 | 6.297–6.300 | 0.298–0.302 |
+| Upper bounds | 10 / 9 | 10.294–10.300 | 6.297–6.300 | 0.294–0.305 |
+| Fixed target | 8 / 6 | 6.297–6.300 | 6.297–6.300 | −1.703–−1.696 |
+| Wrong hole resized | 8 / 6 | 6.297–6.300 | 8.296–8.300 | −1.703–−1.696 |
+
+All four valid cases met the frozen 0.28–0.32 mm numeric clearance check and
+preserved the locator. Both negative fixtures failed that clearance check, and the
+wrong-hole fixture also failed the locator invariant. The pin height remained
+6 mm. Each part response matched the saved source and spec SHA-256 and the
+SHA-256 of its actual STL bytes.
+
+Two differences from the original candidate are recorded deliberately:
+
+- The port covers only the dual-hole groups. The candidate's shaft/bore archive
+  group depended on a derived-parameter guard that never reached `main`, so that
+  group is not carried over. See the finding below.
+- The harness isolates the variant and negative-control groups so each has an
+  explicit timeout, as the original candidate did.
+
+Verified behavior:
+
+- Focused native dual-hole regression: 2 pass / 0 fail, 170 and 86 assertions.
+- Type checking and lint pass.
+
+This verifies the fixture against independent coordinates and expected values.
+Production A04 intended-feature resolution and uncertainty calibration remain
+open. The fixture uses a separated export layout. Browser interaction for this
+fixture, physical fit and acceptance retain their own verification scope.
+
+### Finding: `main` can write a stale derived value over a source-derived expression
+
+The candidate's shaft/bore archive group fails on `main` for a reason that is a
+product defect, not a stale expectation. `main`'s `updateJobParameters` merges
+the stored parameter values with the requested ones and passes that merged object
+to `writeScadParameters`. A stored key whose source assignment is an expression
+is therefore written back as a literal.
+
+Concretely, for the source `shaft = 8; gap = 0.4; bore = shaft + gap;` with
+stored values `{shaft: 8, gap: 0.4, bore: 8.4}`, a request for
+`{shaft: 12, gap: 0.8}` writes:
+
+```
+shaft = 12;
+gap = 0.8;
+bore = 8.4;
+```
+
+The derived expression `bore = shaft + gap` is replaced by the stale literal
+`8.4`. The bore then no longer follows the shaft, and the stored values still
+carry the superseded `bore` key. The candidate branch fixed this in `e8989a9`
+by rejecting edits to source-dependent keys, deleting those keys from the
+merged values, and writing only the requested parameters back to the source.
+That commit is not on `main`.
+
+This port does not carry that fix, so the affected archive group stays out of
+scope here. The defect is recorded rather than silently patched: fixing it
+changes the product write path for every parameter edit and needs its own
+review. No geometry, benchmark threshold or published matrix changed.
