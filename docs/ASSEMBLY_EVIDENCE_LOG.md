@@ -5574,3 +5574,28 @@ This port does not carry that fix, so the affected archive group stays out of
 scope here. The defect is recorded rather than silently patched: fixing it
 changes the product write path for every parameter edit and needs its own
 review. No geometry, benchmark threshold or published matrix changed.
+
+## 2026-12-04 · A08 saved slider-crank source-pose results
+
+A declared slider-crank run keeps one bounded server-measured draft per job.
+The explicit Save action copies that draft and its verified mesh archive into an
+immutable history entry. Reopening checks the session and the current source,
+specification, requirement confirmation, pose declaration, renderer and checker
+binding. A stale record remains visible in the list as historical. The reopened
+result retains the displayed measurement statuses, reasons, transforms and
+original replay bytes. Detailed per-mesh diagnostics remain in the initial run
+response.
+
+An isolated Chromium session exercised a DELIVERED fixture from
+`slider_crank_declared.scad` with `$fn=16`. The real native renderer returned
+PASS for all nine sampled inputs. The binding SHA-256 was
+`9bd1735143806d8de5fd5dc1439383f465dc363b988a962b0f8ef187d509f7b3`.
+Saving, reloading and opening from history returned evidence SHA-256
+`d8c07e628c2bfc713ad77efd2553076876be046f173a3b88a0d2beee61ba41dd`
+with identical pose transforms and replay bytes. The browser opened the 3D
+viewer with nine frames and selected the fifth. Reload and history playback
+sent no measurement POST. Cross-session access returned 404, a changed source
+made the record historical, and a modified stored verdict was refused.
+The job remained DELIVERED with zero model calls and zero outcomes.
+Typecheck and 1,418 unit tests passed with three skips. Continuous source
+behavior, mechanical fit, physical function and user acceptance remain unmeasured.

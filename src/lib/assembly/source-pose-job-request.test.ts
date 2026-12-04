@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { validateAssemblySpec, type AssemblySpec } from "./assembly-spec";
-import { bindSliderCrankSourcePoseJobRequest, bindSourcePoseJobRequest } from "./source-pose-job-request";
+import {
+  bindSliderCrankSourcePoseJobRequest, bindSourcePoseJobRequest, parseSliderCrankEvidence,
+  sliderCrankBindingSha256, sliderCrankDeclarationSha256, sliderCrankEvidenceStanding,
+  type SliderCrankEvidenceData,
+} from "./source-pose-job-request";
 import { translationMatrix } from "./path-and-motion";
 import { extractEmbeddedAssemblySpec } from "./embedded-spec";
-import { canonicalJson } from "../canonical-json";
+import { canonicalJson, sha256Hex } from "../canonical-json";
 
 const hash = "a".repeat(64);
 const otherHash = "b".repeat(64);
@@ -182,4 +186,62 @@ describe("A08 nine-pose slider-crank binding", () => {
       raw,
     })).toThrow("pose selector");
   });
+});
+
+test("saved slider-crank evidence preserves measured poses and rejects altered or stale results", async () => {
+  const scadSource = await readFile("benchmarks/assembly/slider_crank_declared.scad", "utf8");
+  const embedded = extractEmbeddedAssemblySpec(scadSource);
+  if (embedded.status !== "valid") throw new Error("Missing declared fixture");
+  const { binding } = bindSliderCrankSourcePoseJobRequest({
+    scadSource, spec: embedded.spec,
+    raw: { kind: "slider-crank", sourceSha256: hash, specSha256: otherHash, sampleCount: 9, confirmedBinding: true },
+  });
+  const fingerprint = {
+    sourceSha256: hash,
+    specSha256: otherHash,
+    contractSha256: hash,
+    requirementFingerprint: otherHash,
+    checkerVersion: "fixture-checker",
+    rendererBackend: "native" as const,
+    declarationSha256: sliderCrankDeclarationSha256(binding),
+  };
+  const method = "fixture";
+  const protocolSha256 = hash;
+  const poses = binding.protocol.cases.map((sample, index) => ({
+    id: sample.id, angleDeg: binding.anglesDeg[index], transforms: sample.transforms,
+    status: "PASS" as const, reason: "Measured pose",
+  }));
+  const evidence: SliderCrankEvidenceData = {
+    ...fingerprint, schemaVersion: 1, mode: "slider-crank",
+    checkedAt: "2026-12-04T08:00:00.000Z",
+    confirmedRequirementCurrent: true,
+    bindingSha256: sliderCrankBindingSha256({
+      sourceSha256: hash, specSha256: otherHash, contractSha256: hash,
+      checkerVersion: fingerprint.checkerVersion, rendererBackend: "native",
+      connectionId: binding.connectionId, sourceParameter: binding.sourceParameter,
+      sampleCount: binding.sampleCount, anglesDeg: binding.anglesDeg, roles: binding.roles,
+      crankRadiusMm: binding.crankRadiusMm, rodLengthMm: binding.rodLengthMm,
+      method, protocolSha256, replayArchiveSha256: null,
+    }),
+    method, protocolSha256,
+    binding: {
+      connectionId: binding.connectionId, sourceParameter: binding.sourceParameter,
+      sampleCount: 9, anglesDeg: binding.anglesDeg, motionRange: binding.motionRange,
+      roles: binding.roles, crankRadiusMm: binding.crankRadiusMm, rodLengthMm: binding.rodLengthMm,
+      poses, userConfirmed: true, independentParameterSemanticsVerified: false,
+    },
+    report: {
+      sourceSha256: hash, status: "PASS", method, protocolSha256,
+      results: poses.map(({ id, status, reason }) => ({ id, status, reason })),
+    },
+    replayArchive: null, productMotionApproval: "NOT_RUN", physicalFunctionApproval: "NOT_RUN",
+    limitations: "Sampled geometry only",
+  };
+  const stored = { ...evidence, evidenceSha256: sha256Hex(canonicalJson(evidence)) };
+  const reopened = parseSliderCrankEvidence(JSON.parse(JSON.stringify(stored)));
+  expect(reopened).toEqual(stored);
+  if (!reopened) throw new Error("Saved evidence could not be reopened");
+  expect(sliderCrankEvidenceStanding(reopened, { ...fingerprint, isDelivered: true }).bindingCurrent).toBe(true);
+  expect(sliderCrankEvidenceStanding(reopened, { ...fingerprint, isDelivered: true, requirementFingerprint: hash }).bindingCurrent).toBe(false);
+  expect(parseSliderCrankEvidence({ ...stored, report: { ...stored.report, status: "FAIL" } })).toBeNull();
 });
