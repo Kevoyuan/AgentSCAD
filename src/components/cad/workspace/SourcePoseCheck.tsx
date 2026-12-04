@@ -50,6 +50,10 @@ type SliderCrankSourcePoseJobView = {
   contractSha256: string
   confirmedRequirementCurrent: boolean
   bindingSha256: string
+  declarationSha256?: string
+  evidenceSha256?: string
+  /** Present only for a freshly measured run; it names the server-held draft. */
+  pendingId?: string
   replayArchive?: { sha256: string; base64: string } | null
   binding: {
     connectionId: string
@@ -81,7 +85,93 @@ type SliderCrankSourcePoseJobView = {
   physicalFunctionApproval: 'NOT_RUN'
   limitations: string
 }
+type SavedSliderCrankSummary = {
+  status: string
+  checkedAt: string
+  protocolSha256: string
+  bindingSha256: string
+  evidenceSha256: string
+  checkerVersion: string
+  rendererBackend: string
+  sourceSha256: string
+  specSha256: string
+  contractSha256: string
+  anglesDeg: number[]
+  replayAvailable: boolean
+}
+type SavedSliderCrankEntry = {
+  id: string
+  savedAt: string
+  integrity: 'PASS' | 'ERROR'
+  bindingCurrent: boolean
+  reasons: string[]
+  summary: SavedSliderCrankSummary | null
+}
 type Request = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+const sliderCrankEndpoint = (jobId: string) =>
+  '/api/jobs/' + encodeURIComponent(jobId) + '/assembly/source-poses'
+/** Mirrors the server-side identifier shapes; the browser never invents one. */
+const PENDING_ID = /^slider-crank-pending:[a-f0-9-]{36}$/
+const EVIDENCE_ID = /^slider-crank-evidence:[a-f0-9-]{36}$/
+const NOT_BOUND = 'Slider-crank source-pose results are not bound to this source, specification and nine-pose protocol.'
+
+/**
+ * One acceptance gate for a freshly measured run and for a reopened saved
+ * result: nine declared poses, the current hashes, and no motion promotion.
+ */
+function sliderCrankViewProblem(data: SliderCrankSourcePoseJobView | undefined, input: {
+  sourceSha256: string
+  specSha256: string
+  instanceIds?: readonly string[]
+}): string | null {
+  const expectedIds = input.instanceIds ?? Object.values(data?.binding?.roles ?? {})
+  if (expectedIds.length < 4 || expectedIds.length > 8 || new Set(expectedIds).size !== expectedIds.length ||
+    data?.schemaVersion !== 2 || data.mode !== 'slider-crank' ||
+    data.checkerVersion !== SOURCE_POSE_CHECKER_VERSION ||
+    !['native', 'wasm'].includes(data.rendererBackend) ||
+    data.sourceSha256 !== input.sourceSha256 || data.specSha256 !== input.specSha256 ||
+    data.report?.sourceSha256 !== input.sourceSha256 ||
+    !/^[a-f0-9]{64}$/.test(data.report?.protocolSha256 ?? '') ||
+    !Array.isArray(data.report?.results) || data.report.results.length > 9 ||
+    data.binding?.sampleCount !== 9 || !Array.isArray(data.binding?.anglesDeg) || data.binding.anglesDeg.length !== 9 ||
+    !Array.isArray(data.binding?.poses) || data.binding.poses.length !== 9 ||
+    data.report.results.some((result, index) =>
+      !['PASS', 'FAIL', 'NOT_RUN', 'ERROR'].includes(result.status) ||
+      typeof result.reason !== 'string' ||
+      (result.id === 'execution'
+        ? index !== data.report.results.length - 1 || result.status === 'PASS'
+        : result.id !== data.binding.poses[index]?.id)
+    ) ||
+    data.binding.poses.some((pose, index) => {
+      const result = data.report.results[index]
+      const measuredStatus = result?.id === pose.id ? result.status : 'NOT_RUN'
+      return pose.id !== `angle-${index}` || pose.status !== measuredStatus || typeof pose.reason !== 'string' ||
+        !Number.isFinite(pose.angleDeg) || pose.angleDeg !== data.binding.anglesDeg[index] ||
+        !pose.transforms || Object.keys(pose.transforms).length !== expectedIds.length ||
+        expectedIds.some(id => !Object.hasOwn(pose.transforms, id) || !validateRigidTransform(pose.transforms[id]).success)
+    }) ||
+    !['PASS', 'FAIL', 'NOT_RUN', 'ERROR'].includes(data.report.status) ||
+    (data.report.status === 'PASS' && data.binding.poses.some(pose => pose.status !== 'PASS')) ||
+    data.binding.userConfirmed !== true || data.binding.independentParameterSemanticsVerified !== false ||
+    data.productMotionApproval !== 'NOT_RUN' || data.physicalFunctionApproval !== 'NOT_RUN' ||
+    (data.pendingId !== undefined && !PENDING_ID.test(data.pendingId))) {
+    return NOT_BOUND
+  }
+  return null
+}
+
+function isSavedSummary(value: unknown): value is SavedSliderCrankSummary {
+  const summary = value as SavedSliderCrankSummary | null
+  return Boolean(summary) && typeof summary?.status === 'string' &&
+    typeof summary.checkedAt === 'string' && /^[a-f0-9]{64}$/.test(summary.protocolSha256 ?? '') &&
+    /^[a-f0-9]{64}$/.test(summary.bindingSha256 ?? '') && /^[a-f0-9]{64}$/.test(summary.evidenceSha256 ?? '') &&
+    typeof summary.checkerVersion === 'string' && ['native', 'wasm'].includes(summary.rendererBackend) &&
+    /^[a-f0-9]{64}$/.test(summary.sourceSha256 ?? '') && /^[a-f0-9]{64}$/.test(summary.specSha256 ?? '') &&
+    /^[a-f0-9]{64}$/.test(summary.contractSha256 ?? '') &&
+    Array.isArray(summary.anglesDeg) && summary.anglesDeg.length === 9 &&
+    summary.anglesDeg.every(angle => Number.isFinite(angle)) && typeof summary.replayAvailable === 'boolean'
+}
 
 export async function fetchSourcePoseCheck(input: {
   jobId: string
@@ -132,6 +222,7 @@ export async function fetchSliderCrankSourcePoseCheck(input: {
   sourceSha256: string
   specSha256: string
   instanceIds?: readonly string[]
+  retainForSave?: true
 }, request: Request = fetch): Promise<{ data?: SliderCrankSourcePoseJobView; error?: string }> {
   try {
     const response = await request('/api/jobs/' + encodeURIComponent(input.jobId) + '/assembly/source-poses', {
@@ -145,6 +236,7 @@ export async function fetchSliderCrankSourcePoseCheck(input: {
         specSha256: input.specSha256,
         sampleCount: 9,
         confirmedBinding: true,
+        retainForSave: input.retainForSave,
       }),
     })
     if (response.status === 409) return { error: 'The job or assembly changed during the source-pose check. Refresh before retrying.' }
@@ -153,38 +245,8 @@ export async function fetchSliderCrankSourcePoseCheck(input: {
       return { error: typeof issue.error === 'string' ? issue.error : 'Slider-crank source-pose inspection failed.' }
     }
     const data = await response.json() as SliderCrankSourcePoseJobView
-    const expectedIds = input.instanceIds ?? Object.values(data?.binding?.roles ?? {})
-    if (expectedIds.length < 4 || expectedIds.length > 8 || new Set(expectedIds).size !== expectedIds.length ||
-      data?.schemaVersion !== 2 || data.mode !== 'slider-crank' ||
-      data.checkerVersion !== SOURCE_POSE_CHECKER_VERSION ||
-      !['native', 'wasm'].includes(data.rendererBackend) ||
-      data.sourceSha256 !== input.sourceSha256 || data.specSha256 !== input.specSha256 ||
-      data.report?.sourceSha256 !== input.sourceSha256 ||
-      !/^[a-f0-9]{64}$/.test(data.report?.protocolSha256 ?? '') ||
-      !Array.isArray(data.report?.results) || data.report.results.length > 9 ||
-      data.binding?.sampleCount !== 9 || !Array.isArray(data.binding?.anglesDeg) || data.binding.anglesDeg.length !== 9 ||
-      !Array.isArray(data.binding?.poses) || data.binding.poses.length !== 9 ||
-      data.report.results.some((result, index) =>
-        !['PASS', 'FAIL', 'NOT_RUN', 'ERROR'].includes(result.status) ||
-        typeof result.reason !== 'string' ||
-        (result.id === 'execution'
-          ? index !== data.report.results.length - 1 || result.status === 'PASS'
-          : result.id !== data.binding.poses[index]?.id)
-      ) ||
-      data.binding.poses.some((pose, index) => {
-        const result = data.report.results[index]
-        const measuredStatus = result?.id === pose.id ? result.status : 'NOT_RUN'
-        return pose.id !== `angle-${index}` || pose.status !== measuredStatus || typeof pose.reason !== 'string' ||
-          !Number.isFinite(pose.angleDeg) || pose.angleDeg !== data.binding.anglesDeg[index] ||
-          !pose.transforms || Object.keys(pose.transforms).length !== expectedIds.length ||
-          expectedIds.some(id => !Object.hasOwn(pose.transforms, id) || !validateRigidTransform(pose.transforms[id]).success)
-      }) ||
-      !['PASS', 'FAIL', 'NOT_RUN', 'ERROR'].includes(data.report.status) ||
-      (data.report.status === 'PASS' && data.binding.poses.some(pose => pose.status !== 'PASS')) ||
-      data.binding.userConfirmed !== true || data.binding.independentParameterSemanticsVerified !== false ||
-      data.productMotionApproval !== 'NOT_RUN' || data.physicalFunctionApproval !== 'NOT_RUN') {
-      return { error: 'Slider-crank source-pose results are not bound to this source, specification and nine-pose protocol.' }
-    }
+    const problem = sliderCrankViewProblem(data, input)
+    if (problem) return { error: problem }
     return { data }
   } catch {
     return { error: 'Slider-crank source-pose inspection failed.' }
@@ -211,6 +273,10 @@ function SliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState('')
   const [saved, setSaved] = React.useState<{ key: string; data: SliderCrankSourcePoseJobView } | null>(null)
+  const [history, setHistory] = React.useState<SavedSliderCrankEntry[] | null>(null)
+  const [nextCursor, setNextCursor] = React.useState<string | null>(null)
+  const [historyBusy, setHistoryBusy] = React.useState(false)
+  const [savedEvidenceSha256, setSavedEvidenceSha256] = React.useState<string | null>(null)
   const key = [jobId, sourceSha256, specSha256, 'slider-crank'].join(':')
   const displayed = saved?.key === key ? saved.data : null
   const sampledCases = displayed?.binding.poses.slice(
@@ -223,11 +289,72 @@ function SliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
     setLoading(true)
     setError('')
     setSaved(null)
-    const result = await fetchSliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, instanceIds: spec.instances.map(instance => instance.id) })
+    setSavedEvidenceSha256(null)
+    const result = await fetchSliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, retainForSave: true, instanceIds: spec.instances.map(instance => instance.id) })
     if (result.data) setSaved({ key, data: result.data })
     else setError(result.error ?? 'Slider-crank source-pose inspection failed.')
     setLoading(false)
   }
+
+  const historyUrl = sliderCrankEndpoint(jobId) + '?mode=slider-crank'
+
+  const loadHistory = async (cursor?: string) => {
+    const response = await fetch(historyUrl + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { cache: 'no-store' })
+    if (!response.ok) throw new Error('Saved nine-pose results could not be loaded.')
+    const page = await response.json() as { entries: SavedSliderCrankEntry[]; nextCursor: string | null }
+    if (!Array.isArray(page.entries) || page.entries.some(entry => !entry || !EVIDENCE_ID.test(entry.id) ||
+      !['PASS', 'ERROR'].includes(entry.integrity) || typeof entry.bindingCurrent !== 'boolean' ||
+      !Array.isArray(entry.reasons) || entry.reasons.some(reason => typeof reason !== 'string') ||
+      (entry.integrity === 'PASS' && !isSavedSummary(entry.summary))) ||
+      (page.nextCursor !== null && !EVIDENCE_ID.test(page.nextCursor))) {
+      throw new Error('Saved nine-pose results could not be loaded.')
+    }
+    setHistory(previous => cursor ? [...(previous ?? []), ...page.entries] : page.entries)
+    setNextCursor(page.nextCursor)
+  }
+
+  const withHistory = async (action: () => Promise<void>) => {
+    setHistoryBusy(true)
+    setError('')
+    try {
+      await action()
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : 'Saved nine-pose results could not be loaded.')
+    } finally {
+      setHistoryBusy(false)
+    }
+  }
+
+  const saveResult = (result: SliderCrankSourcePoseJobView) => withHistory(async () => {
+    const response = await fetch(sliderCrankEndpoint(jobId), {
+      method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'slider-crank', action: 'save', sourceSha256, specSha256, pendingId: result.pendingId }),
+    })
+    const payload = await response.json()
+    if (!response.ok || !EVIDENCE_ID.test(payload.saved?.id ?? '') ||
+      payload.saved?.evidenceSha256 !== result.evidenceSha256 ||
+      payload.saved?.bindingSha256 !== result.bindingSha256) {
+      throw new Error(typeof payload.error === 'string' ? payload.error : 'The nine-pose result could not be saved.')
+    }
+    setSavedEvidenceSha256(result.evidenceSha256 ?? null)
+    setSaved({ key, data: { ...result, pendingId: undefined } })
+    await loadHistory()
+  })
+
+  const openResult = (entry: SavedSliderCrankEntry) => withHistory(async () => {
+    const response = await fetch(historyUrl + '&entry=' + encodeURIComponent(entry.id), { cache: 'no-store' })
+    if (!response.ok) throw new Error('Saved nine-pose result could not be opened.')
+    const detail = await response.json()
+    const result = detail.result as SliderCrankSourcePoseJobView | undefined
+    if (detail.id !== entry.id || detail.integrity !== 'PASS' || detail.bindingCurrent !== true ||
+      !result || result.pendingId !== undefined || result.evidenceSha256 !== entry.summary?.evidenceSha256 ||
+      result.bindingSha256 !== entry.summary?.bindingSha256 ||
+      sliderCrankViewProblem(result, { sourceSha256, specSha256, instanceIds: spec.instances.map(instance => instance.id) })) {
+      throw new Error('The saved nine-pose result no longer matches this job.')
+    }
+    setSaved({ key, data: result })
+    setSavedEvidenceSha256(result.evidenceSha256 ?? null)
+  })
 
   if (!kinematics || !sourceParameter || !range || range.unit !== 'deg') return null
   return <section className="mt-3 border-t border-[color:var(--shell-hairline)] pt-2 text-[var(--shell-text-label)]"
@@ -245,11 +372,32 @@ function SliderCrankSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
         <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
         <span>{t('I confirm using the embedded slider-crank source parameter and nine-pose protocol. Continuous source behavior and physical function remain unverified.')}</span>
       </label>
-      <button type="submit" disabled={loading || !confirmed}
+      <button type="submit" disabled={loading || historyBusy || !confirmed}
         className="self-start rounded border border-[color:var(--shell-hairline)] px-2 py-1">
         {loading ? t('Rendering nine slider-crank poses…') : t('Run nine-pose slider-crank check')}
       </button>
     </form>
+    <div className="mt-2 flex flex-wrap gap-2">
+      {displayed?.pendingId && <button type="button" disabled={loading || historyBusy}
+        className="rounded border border-[color:var(--shell-hairline)] px-2 py-1"
+        onClick={() => void saveResult(displayed)}>{t('Save nine-pose result')}</button>}
+      <button type="button" disabled={loading || historyBusy} onClick={() => void withHistory(() => loadHistory())}
+        className="rounded border border-[color:var(--shell-hairline)] px-2 py-1">{t('Show nine-pose history')}</button>
+    </div>
+    {savedEvidenceSha256 && <p role="status">{t('Saved nine-pose evidence')} · <code>{savedEvidenceSha256.slice(0, 12)}</code></p>}
+    {history && <ul aria-label={t('Nine-pose history')} className="mt-2 space-y-1">
+      {history.length === 0 && <li>{t('No saved nine-pose results')}</li>}
+      {history.map(entry => <li key={entry.id}>
+        {entry.summary?.status ?? entry.integrity} · <code>{entry.summary?.evidenceSha256.slice(0, 12)}</code>
+        {entry.bindingCurrent && entry.integrity === 'PASS' ? <button type="button" disabled={loading || historyBusy}
+          className="ml-2 rounded border border-[color:var(--shell-hairline)] px-2 py-1"
+          onClick={() => void openResult(entry)}>{t('Open saved nine-pose result')}</button>
+          : <p>{t('Historical evidence')} · {entry.reasons.map(reason => t(reason)).join(' · ')}</p>}
+      </li>)}
+      {nextCursor && <li><button type="button" disabled={loading || historyBusy}
+        className="rounded border border-[color:var(--shell-hairline)] px-2 py-1"
+        onClick={() => void withHistory(() => loadHistory(nextCursor))}>{t('Load more')}</button></li>}
+    </ul>}
     {error && <p role="alert" className="mt-2 text-[var(--shell-fail)]">{t(error)}</p>}
     {displayed && <div className="mt-2">
       <p className="font-medium">{t('Nine-pose source comparison')}: {displayed.report.status}</p>

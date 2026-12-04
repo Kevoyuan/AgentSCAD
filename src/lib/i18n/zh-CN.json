@@ -1418,5 +1418,15 @@
   "The sampled local role could not be confirmed.": "无法确认采样截面的局部类型。",
   "A single circle inside the supplied datum window matched the requested local role at each sampled station.": "每个采样截面的基准范围内都有唯一圆形候选，其局部类型符合要求。",
   "Requirement contract current": "需求合同是否当前",
-  "Renderer backend": "渲染后端"
+  "Renderer backend": "渲染后端",
+  "Save nine-pose result": "保存九姿态结果",
+  "Show nine-pose history": "查看九姿态历史",
+  "Saved nine-pose evidence": "已保存的九姿态证据",
+  "Nine-pose history": "九姿态历史",
+  "No saved nine-pose results": "暂无已保存的九姿态结果",
+  "Open saved nine-pose result": "打开已保存的九姿态结果",
+  "Saved nine-pose results could not be loaded.": "无法加载已保存的九姿态结果。",
+  "The nine-pose result could not be saved.": "无法保存九姿态结果。",
+  "Saved nine-pose result could not be opened.": "无法打开已保存的九姿态结果。",
+  "The saved nine-pose result no longer matches this job.": "保存的九姿态结果已与当前任务不匹配。"
 }
