@@ -175,6 +175,8 @@ export async function POST(request: NextRequest, { params }: Context) {
         parameters: { agentscad_pose: false },
         parts: generated.map(part => ({ partId: part.id, selector: part.selector })),
         options: { signal },
+        // A request-scoped render stays observable under its lease; it never reuses an earlier result.
+        cache: false,
       });
       const byPart = new Map(rendered.map(part => [part.partId, part.stl]));
       const instances = lease!.spec.instances.map(instance => {
