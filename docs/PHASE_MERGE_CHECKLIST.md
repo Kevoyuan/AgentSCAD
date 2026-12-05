@@ -41,19 +41,19 @@ function.
 <!-- BENCH-GATE-SUMMARY:START -->
 family       self-check cases  refs  adv   unscored  pass  fail  not-run  layers
 ----------------------------------------------------------------------------------------------
-assembly     ?          20    6     8     6         12    8     0        104/120
-gear         ?          6     1     5     0         1     4     1        7/12
-slider       ?          17    3     14    0         3     14    0        51/77
-l4           ?          5     1     4     0         1     4     0        14/25
-twin         ?          6     1     5     0         1     5     0        11/24
-vtwin        ?          5     1     4     0         1     4     0        11/20
-declaration  ?          4     1     3     0         1     3     0        7/20
-v8           ?          20    3     17    0         3     15    2        93/119
-planetary    ?          4     1     3     0         1     3     0        4/8
-planetary3   ?          4     1     3     0         1     3     0        4/8
-product      ?          21    5     16    0         5     15    1        81/135
-thread       ?          8     2     6     0         2     5     1        25/35
-cam          ?          5     1     4     0         1     4     0        10/15
+assembly     OK         20    6     8     6         12    8     0        104/120
+gear         OK         6     1     5     0         1     4     1        7/12
+slider       OK         17    3     14    0         3     14    0        51/77
+l4           OK         5     1     4     0         1     4     0        14/25
+twin         OK         6     1     5     0         1     5     0        11/24
+vtwin        OK         5     1     4     0         1     4     0        11/20
+declaration  OK         4     1     3     0         1     3     0        7/20
+v8           OK         20    3     17    0         3     15    2        93/119
+planetary    OK         4     1     3     0         1     3     0        4/8
+planetary3   OK         4     1     3     0         1     3     0        4/8
+product      OK         21    5     16    0         5     15    1        81/135
+thread       OK         8     2     6     0         2     5     1        25/35
+cam          OK         5     1     4     0         1     4     0        10/15
 
 overall: PASS; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PASS / 87 FAIL-or-ERROR / 5 NOT_RUN; **422/618** observed layer entries. Generated 2026-11-22T18:43:45.645Z. This paragraph and the matrix above are generated from `bench/matrix.json` by `bun run bench:docs`; do not hand-edit them.
 <!-- BENCH-GATE-SUMMARY:END -->

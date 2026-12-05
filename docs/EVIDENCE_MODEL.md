@@ -1,0 +1,127 @@
+# Evidence model
+
+AgentSCAD separates what was measured from what is missing. This document explains the five evidence states, the gate/coverage split, and the version binding that makes a report replayable.
+
+## The five states
+
+```ts
+type EvidenceStatus = "PASS" | "FAIL" | "SKIP" | "ERROR" | "NOT_RUN";
+```
+
+| State | Meaning | What it is not |
+|---|---|---|
+| `PASS` | The named check ran on this input and the measured value met the declared requirement. | Not a physical-function or user-acceptance claim. |
+| `FAIL` | The named check ran and the measured value violated the requirement. | Not an unknown and not a rendering error. |
+| `SKIP` | The check does not apply to this task or this input. | Not a pass. |
+| `ERROR` | The check could not complete because of a tool, parse or runtime failure. | Not a geometry result. |
+| `NOT_RUN` | The required evidence does not exist for this input. | Not a soft failure and not a pass. |
+
+The rule is simple: a missing required fact never becomes a `PASS`. It stays `NOT_RUN` until a tool actually runs and attaches its observed value.
+
+## Why `NOT_RUN` exists
+
+Most pipelines have two outcomes: success and failure. That is not enough for CAD:
+
+- a continuous motion proof may be unsupported because the checker only samples poses;
+- a physical fit may be unmeasured because there is no material or force model;
+- a source-pose check may be inconclusive because the triangulation changed;
+- a reconstruction may exceed its wall-clock budget;
+- an interface may be ambiguous because two features match the declared tolerance.
+
+Collapsing those into `FAIL` invents a failure. Collapsing them into `PASS` hides a gap. `NOT_RUN` keeps the gap visible and names the reason in the report.
+
+## Gate and coverage
+
+The benchmark reports two numbers:
+
+| Number | Definition | What it guards |
+|---|---|---|
+| **Gate** | Every required evidence layer is `PASS`. | Correctness. |
+| **Coverage** | Passed layers divided by observed layers. | Progress. |
+
+A candidate at 14/15 and a candidate at 0/15 both fail the gate. A single binary number hides the difference. Coverage keeps it visible, and the report lists the missing layer separately.
+
+The 13-family matrix currently records 422 passed layers out of 618 observed. That is not a 68% success rate. It is a statement about how many layers the recorded tasks declared and exercised.
+
+## The 12 layers
+
+| Layer | Evidence ids | Repair target |
+|---|---|---|
+| `compile` | `compile` | SCAD compilation |
+| `parts-identity` | `distinct-exported-parts`, `measured-part-identity` | selectors, parting strategy |
+| `topology` | `part-connectivity`, `frame-connectivity` | booleans, wall thickness, connectivity |
+| `joint-frames` | `measured-joint-frames` | declared axes and transforms |
+| `fit` | `diametral-clearance`, `bearing-fit`, `guide-clearance`, `thread-coaxiality`, `contact-gap`, `bore-clearance`, `head-clearance` | bore/shaft dimensions, tolerance, guide gap, thread alignment |
+| `balance` | `counterweight-balance` | crank counterweights and throw phase |
+| `retention` | `axial-retention`, `unresolved-axial-retention` | retention features and latches |
+| `assembly-path` | `assembly-path` | insertion path |
+| `disassembly-path` | `disassembly-path` | removal order |
+| `rigid-motion` | `rigid-motion`, `sampled-motion`, `motion-range-*` | kinematics and collision |
+| `source-motion` | `source-motion` | SCAD parameterisation between poses |
+| `reconstruction` | `assembly-reconstruction` | export, re-import, reassemble |
+
+Layers are not a mirror of the storage taxonomy. A layer exists only if it has a repair target no other layer shares. `intent-preserved`, declaration preconditions and repair-preservation are reported but not mapped to a layer.
+
+## Version binding
+
+Every report binds:
+
+- the source SHA;
+- the specification SHA;
+- the requirement confirmation fingerprint;
+- the SHA of every measured part STL;
+- the checker version;
+- the evidence mode, when a stricter mode exists.
+
+A stale report is retained for history but cannot count as a current `PASS`. The outcome ledger is separate and append-only: `DELIVERED` means the artifacts exist, not that the user accepted the part.
+
+## Data flow
+
+```
+source + spec + confirmed requirements
+        │
+        ▼
+render (native or WASM OpenSCAD)
+        │
+        ▼
+mesh + per-part STL hashes
+        │
+        ▼
+deterministic checkers
+  compile · identity · topology · frames · fit · balance
+  retention · paths · motion · source motion · reconstruction
+        │
+        ▼
+evidence report (PASS / FAIL / SKIP / ERROR / NOT_RUN)
+        │
+        ├── user review: apply, export, accept or reject
+        └── snapshot: version-bound history
+```
+
+The model is not in the measurement path. It can propose a candidate and a repair, but it cannot decide whether the candidate passes.
+
+## How to read a report
+
+1. Check the source, spec and requirement hashes match the version you care about.
+2. Read the gate first. If it is not `PASS`, find the failed layer.
+3. Read the coverage second. A low coverage with a green gate means the task did not declare much, not that the part is proven.
+4. Read every `NOT_RUN` with its reason. Ask whether the missing evidence matters for the decision you are about to make.
+5. Never read a `PASS` as a physical-function claim. It is a measured fact on the recorded geometry.
+
+## What a `PASS` does not prove
+
+- continuous motion between samples;
+- physical fit, force, friction, deformation or tolerance stack;
+- manufacture, material or surface finish;
+- user acceptance or intent;
+- independent hidden evaluation.
+
+These are separate evidence layers, and they are not implied by a green geometry gate.
+
+## Related
+
+- [Benchmark report](./BENCHMARK_REPORT.md)
+- [Failure atlas](./FAILURE_ATLAS.md)
+- [Case study](./CASE_STUDY.md)
+- [Evaluation commands](./BENCHMARK.md)
+- [Visual benchmark page](../bench/index.html)
