@@ -4,6 +4,8 @@ This document is not another eval script. It defines a **target a product can ev
 
 The difference is what happens when the number moves. A scoring benchmark tells you where you are. A target benchmark has to make every score change point at the subsystem that needs work. The first is a number; the second has to be a vector.
 
+**Visual report:** [`index.html`](./index.html) is the same matrix as a designed, self-contained page. Open it locally or link to it from a portfolio; it has no build step and no external dependencies.
+
 ---
 
 ## 1. Why the current metric cannot drive anything
@@ -269,19 +271,19 @@ loaded run; wall time is not a performance claim.
 ```
 family       self-check cases  refs  adv   unscored  pass  fail  not-run  layers
 ----------------------------------------------------------------------------------------------
-assembly     ?          20    6     8     6         12    8     0        104/120
-gear         ?          6     1     5     0         1     4     1        7/12
-slider       ?          17    3     14    0         3     14    0        51/77
-l4           ?          5     1     4     0         1     4     0        14/25
-twin         ?          6     1     5     0         1     5     0        11/24
-vtwin        ?          5     1     4     0         1     4     0        11/20
-declaration  ?          4     1     3     0         1     3     0        7/20
-v8           ?          20    3     17    0         3     15    2        93/119
-planetary    ?          4     1     3     0         1     3     0        4/8
-planetary3   ?          4     1     3     0         1     3     0        4/8
-product      ?          21    5     16    0         5     15    1        81/135
-thread       ?          8     2     6     0         2     5     1        25/35
-cam          ?          5     1     4     0         1     4     0        10/15
+assembly     OK         20    6     8     6         12    8     0        104/120
+gear         OK         6     1     5     0         1     4     1        7/12
+slider       OK         17    3     14    0         3     14    0        51/77
+l4           OK         5     1     4     0         1     4     0        14/25
+twin         OK         6     1     5     0         1     5     0        11/24
+vtwin        OK         5     1     4     0         1     4     0        11/20
+declaration  OK         4     1     3     0         1     3     0        7/20
+v8           OK         20    3     17    0         3     15    2        93/119
+planetary    OK         4     1     3     0         1     3     0        4/8
+planetary3   OK         4     1     3     0         1     3     0        4/8
+product      OK         21    5     16    0         5     15    1        81/135
+thread       OK         8     2     6     0         2     5     1        25/35
+cam          OK         5     1     4     0         1     4     0        10/15
 ```
 <!-- BENCH-GATE-MATRIX:END -->
 
