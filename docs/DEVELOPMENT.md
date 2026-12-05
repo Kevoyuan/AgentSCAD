@@ -109,6 +109,18 @@ OPENSCAD_BIN=openscad bun run test:openscad
 
 If OpenSCAD is not installed, install it first and make sure `openscad` is available in PATH.
 
+### Local native gate
+
+CI does not run native OpenSCAD. Before merging geometry work, run:
+
+```bash
+bun run native:gate
+```
+
+It maps changed paths since `origin/main` (plus staged, unstaged and untracked files) to the native test files that cover them, prints the mapping, and runs only those files. `--list` prints the mapping without rendering; `--full` runs the whole native suite. Docs, UI and other non-geometry changes exit without rendering. A change under `benchmarks/` runs the full native suite; a change under `bench/` is reported separately because the benchmark has its own self-check.
+
+The gate is local only. It does not add a GitHub Actions job, so ordinary PRs stay at Core CI time.
+
 On Linux:
 
 ```bash
@@ -182,7 +194,7 @@ The native suite runs only locally, with OpenSCAD installed:
 OPENSCAD_BIN=openscad bun run test:openscad
 ```
 
-There is no GitHub Actions job for it, so CI cannot fail on a native OpenSCAD regression. Run the suite locally before merging changes that touch SCAD generation, parametric rebuild, STL, assembly, collision or export.
+There is no GitHub Actions job for it, so CI cannot fail on a native OpenSCAD regression. Run `bun run native:gate` for a changed-only pass, or `bun run native:gate --full` before a release, on changes that touch SCAD generation, parametric rebuild, STL, assembly, collision or export.
 
 
 ## Assembly ZIP integrity verification

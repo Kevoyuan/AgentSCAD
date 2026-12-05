@@ -14,6 +14,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 | Lint | `bun run lint` |
 | Test | `bun run test` |
 | Test native OpenSCAD integration | `bun run test:openscad` |
+| Native gate for changed geometry | `bun run native:gate` (`--list`, `--full`) |
 | Test OpenSCAD WASM runtime | `bun run test:wasm` |
 | Audit dependency licenses | `bun run license:audit` |
 | Check OpenSCAD libraries | `bun run scad:libs:check` |
