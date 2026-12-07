@@ -44,11 +44,28 @@ export interface ScadExecutionOptions {
 
 /** Native OpenSCAD is external; serverless uses the reviewed child-process WASM runtime. */
 const OPENSCAD_BIN = process.env.OPENSCAD_BIN || "openscad";
-const MAX_VALIDATED_STL_CACHE_ENTRIES = 2;
+/**
+ * A job validates every part and then renders every part, so the working set is
+ * the part count, not one file. The old capacity of two thrashed as soon as an
+ * assembly had three or more parts, and the second compile it was meant to
+ * avoid came back. Keep enough slots for the largest fixture plus headroom, and
+ * bound the total bytes so a few large meshes cannot pin the serverless heap.
+ */
+const MAX_VALIDATED_STL_CACHE_ENTRIES = 16;
+const MAX_VALIDATED_STL_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_VALIDATED_STL_BYTES = 32 * 1024 * 1024;
 const validatedStlCache = new Map<string, { stl: Buffer; output: string }>();
+let validatedStlCacheBytes = 0;
 
 function validatedStlCacheKey(scadSource: string): string {
   return createHash("sha256").update(`${usesOpenScadWasm() ? "wasm" : "native"}:`).update(scadSource).digest("hex");
+}
+
+function dropValidatedStl(key: string): void {
+  const entry = validatedStlCache.get(key);
+  if (!entry) return;
+  validatedStlCacheBytes -= entry.stl.length;
+  validatedStlCache.delete(key);
 }
 
 /**
@@ -57,20 +74,26 @@ function validatedStlCacheKey(scadSource: string): string {
  * for the same CGAL compile twice (validation, then STL render).
  */
 function cacheValidatedStl(scadSource: string, stl: Buffer, output = ""): void {
-  if (stl.length > 32 * 1024 * 1024) return;
-  validatedStlCache.set(validatedStlCacheKey(scadSource), { stl, output });
-  while (validatedStlCache.size > MAX_VALIDATED_STL_CACHE_ENTRIES) {
+  if (stl.length > MAX_VALIDATED_STL_BYTES) return;
+  const key = validatedStlCacheKey(scadSource);
+  dropValidatedStl(key);
+  validatedStlCache.set(key, { stl, output });
+  validatedStlCacheBytes += stl.length;
+  while (
+    validatedStlCache.size > MAX_VALIDATED_STL_CACHE_ENTRIES ||
+    validatedStlCacheBytes > MAX_VALIDATED_STL_CACHE_BYTES
+  ) {
     const oldest = validatedStlCache.keys().next().value;
     if (oldest === undefined) break;
-    validatedStlCache.delete(oldest);
+    dropValidatedStl(oldest);
   }
 }
 
 function takeValidatedStl(scadSource: string): { stl: Buffer; output: string } | null {
   const key = validatedStlCacheKey(scadSource);
-  const stl = validatedStlCache.get(key) ?? null;
-  validatedStlCache.delete(key);
-  return stl;
+  const entry = validatedStlCache.get(key) ?? null;
+  dropValidatedStl(key);
+  return entry;
 }
 
 function quoteShellArg(value: string): string {

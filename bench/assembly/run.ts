@@ -6,11 +6,18 @@
  * submission passes and every `adversarial-*` submission does not. If a cheat
  * starts scoring, the benchmark is broken and this exits nonzero — that is the
  * only thing standing between this and a demo that scores itself.
+ *
+ * Cases run serially by default. `AGENTSCAD_BENCH_CONCURRENCY=<n>` runs n cases
+ * at once; pair it with `AGENTSCAD_RENDER_CONCURRENCY=1` so total render
+ * concurrency tracks the core count instead of n times the per-case default.
+ * Scheduling is the only thing that changes: the report is expected to be
+ * status-identical to a serial run, and `bun run bench:assembly:check` stays the
+ * reference invocation.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { digestPublicTasks } from "../public-task-digests";
-
+import { mapWithConcurrency, resolveCaseConcurrency } from "../concurrency";
 import { expectedOutcome, loadSubmissions, loadTasks, type BenchTask, type EvidenceStatus, type Submission } from "./bench";
 import { scoreSubmission, type CaseReport } from "./score";
 
@@ -99,12 +106,22 @@ async function main(): Promise<void> {
   }
   if (work.length === 0) throw new Error(`No submission matches "${submissionFilter}"`);
 
-  const reports: CaseReport[] = [];
-  for (const { task, submission } of work) {
-    const report = await scoreSubmission(task, submission);
-    reports.push(report);
-    if (verbose) console.log(`ran ${task.id} / ${submission.id} → ${report.status}`);
+  // Cases are independent: each one renders its own workspace and reports its
+  // own evidence. Running several at once changes scheduling only, never what a
+  // case measures. Serial stays the default so a gate run keeps the timing it
+  // was baselined under; opt in with AGENTSCAD_BENCH_CONCURRENCY.
+  const caseConcurrency = resolveCaseConcurrency();
+  if (caseConcurrency > 1 && !process.env.AGENTSCAD_RENDER_CONCURRENCY) {
+    console.warn(
+      `AGENTSCAD_BENCH_CONCURRENCY=${caseConcurrency} without AGENTSCAD_RENDER_CONCURRENCY: ` +
+        "each case can still start several renders, so total render concurrency is not bounded by core count."
+    );
   }
+  const reports = await mapWithConcurrency(work, caseConcurrency, async ({ task, submission }) => {
+    const report = await scoreSubmission(task, submission);
+    if (verbose) console.log(`ran ${task.id} / ${submission.id} → ${report.status}`);
+    return report;
+  });
 
   printMatrix(reports, selected);
   if (verbose || selfCheck) printReasons(reports);
