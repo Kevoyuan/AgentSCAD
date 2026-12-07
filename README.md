@@ -17,130 +17,46 @@
   <img src="https://img.shields.io/badge/Benchmark-13_families-2ea44f" alt="Benchmark" />
 </p>
 
-![AgentSCAD workbench showing the guided slider-crank and its editable motion angle, crank radius, and rod length](./docs/images/agentscad-slider-crank-workspace.png)
+![AgentSCAD workbench showing the guided slider-crank and editable parameters](./docs/images/agentscad-slider-crank-workspace.png)
 
-AgentSCAD is a local-first, open-source AI CAD workspace. A natural-language request becomes editable parametric OpenSCAD, rendered by a real geometry engine, and checked by deterministic code. It measures the things a render cannot show: fits, motion, retention, removal order and reconstruction.
+AgentSCAD is a local-first, open-source AI CAD workspace. Natural-language requests become editable parametric OpenSCAD, compiled by a real geometry engine and checked by deterministic code instead of visual guesswork.
 
 **Live demo:** [agentscad.vercel.app](https://agentscad.vercel.app)
 
-## The part most text-to-CAD demos skip
+## Why AgentSCAD
 
-Most demos stop at "the shape looks right." That is not the hard part of CAD. The hard part is what happens after the render:
+Most text-to-CAD demos stop at "the shape looks right." For mechanical parts and assemblies, the hard work starts after the render:
 
-- Does the bore clear the shaft with the declared allowance?
-- Does the linkage collide at any sampled angle?
-- Can the part be withdrawn in the declared order?
-- Does the exported assembly reconstruct, or only the preview?
-- Is a missing measurement `FAIL`, or is it `NOT_RUN`?
+- **Deterministic STL measurement.** Parses binary STL meshes, builds BVH collision queries, probes cross-sections and clearances, re-renders controlled source poses, and checks export reconstruction. The model never grades its own geometry.
+- **Five explicit evidence states.** Every check returns `PASS`, `FAIL`, `SKIP`, `ERROR`, or `NOT_RUN`. Unobserved or unmeasured checks stay `NOT_RUN` and never turn into a silent pass.
+- **Version-bound evidence (`assembly-evidence/v19-*`).** Reports bind source SHA-256, specification SHA-256, confirmed requirement fingerprints, per-part STL hashes, and checker/backend versions. Stale results stay historical and cannot pass for a revised design.
+- **Local-first BYO-key workflow.** Jobs, artifacts, SQLite history, and provider keys stay on your machine. Parameters extracted from OpenSCAD can be nudged and rebuilt without another LLM call, and an append-only `JobOutcome` ledger tracks user acceptance separately from pipeline `DELIVERED` state.
 
-AgentSCAD answers those with measurements on the actual STL, not a second model opinion. Every result is one of `PASS`, `FAIL`, `SKIP`, `ERROR` or `NOT_RUN`. A missing required fact never becomes a pass.
-
-## Benchmark at a glance
-
-| Measure | Value |
-|---|---:|
-| Native families | 13 |
-| Cases | 126 |
-| Reference submissions | 27 |
-| Adversarial submissions | 93 |
-| Evidence layers observed | 426 / 624 |
-
-The 13-family gate passes because every reference passes and every adversarial submission is either rejected (82) or explicitly unsupported (11); 0 are unresolved. A plain `NOT_RUN`, `SKIP` or `ERROR` on an adversarial case fails the gate. The 11 unsupported cases are listed in [`bench/unsupported-adversarial.json`](./bench/unsupported-adversarial.json) and reported separately. Autonomous generation is a separate and honest result: **0 / 35 recorded batches passed the measured-core gate**, with a best candidate at 14/15 layers and one `NOT_RUN`. The harness is ahead of the model. That gap is the point: the benchmark makes it visible instead of hiding it behind a render.
-
-→ [Benchmark report](./docs/BENCHMARK_REPORT.md) · [Benchmark model](./bench/README.md) · [Visual report](./bench/index.html)
-
-[![AgentSCAD functional assembly benchmark report](./docs/images/benchmark-report-hero.png)](./bench/index.html)
-
-**Slider-crank benchmark prompt**
+## How it works & what it measures
 
 ```text
-Build a single-cylinder slider-crank with an 8 mm crank and a 28 mm rod, plus an eccentric retaining key and a front guide. A correct removal takes the guide before the key; the wrong order must be blocked by the guide. All six parts must export separately.
+Prompt ─▶ Intent check (clarify if ambiguous) ─▶ Parametric OpenSCAD ─▶ Native / WASM render (STL + PNG) ─▶ Deterministic checks & bounded repair ─▶ Parameter tuning & version-bound export
 ```
 
-[See how AgentSCAD presents an ambiguous request for review.](./docs/images/human_review.png)
+- Ambiguous requests pause in `HUMAN_REVIEW` before generation ([see human review UI](./docs/images/human_review.png)).
+- A single-cylinder vertical slice — the 6-part guided slider-crank (`bench/slider`, `slider-crank-guided-8-28`: 8 mm crank, 28 mm rod, eccentric key, front guide; correct removal `guide_front → eccentric_key → slider → rod → crank`, while pulling key/slider first is blocked by `guide_front`) — exercises fits, sampled motion, removal order, and source-driven poses end to end.
 
-## What it measures
+![Rendered 6-part guided slider-crank specimen](./docs/images/agentscad-slider-crank-detail.png)
 
 | Layer | What is measured |
 |---|---|
-| Parts | distinct exported parts, selectors, instance identity |
-| Topology | connectivity of each solid and the assembly frame |
-| Fit | diametral clearance, bearing fit, guide clearance, thread coaxiality, contact gap |
-| Motion | sampled rigid motion, collision, motion range |
-| Retention | axial retention and unresolved retention |
-| Paths | insertion and removal order, tool access |
-| Source motion | what the OpenSCAD source does between sampled poses |
-| Reconstruction | export, re-import and reassemble the bundle |
-
-The verifier is deterministic. It parses binary STL, builds BVH collision queries, measures sections and contours, and binds every report to source, specification, part hashes and checker version. The model never decides whether its own output passes.
-
-## Verify an existing assembly
-
-The verifier can run on STL files from another generator:
-
-```bash
-bun run verify --spec verify.json --out report.json
-```
-
-`verify.json` declares parts, instances, joints, motions and operations. The CLI
-binds the supplied STL hashes and returns the same `PASS/FAIL/NOT_RUN` report. It
-does not compile OpenSCAD, so source-motion and reconstruction checks stay
-`NOT_RUN` unless the bundle supplies the missing evidence.
-
-→ [Verify CLI](./docs/VERIFY_CLI.md) · [Two-part external STL example](./examples/verify/two-part-hinge/README.md)
-
-## What it does not prove
-
-- **Sampled, not continuous.** A clear sample is not a proof of continuous motion.
-- **No physical validation.** No force, friction, deformation, tolerance stack, manufacture or user acceptance.
-- **No autonomous success claim.** The recorded autonomous generation gate is 0/35. The benchmark references are researcher-authored.
-- **No independent hidden evaluation yet.** Development copies report `independentHiddenEvaluation = NOT_RUN`.
-- **No STEP/BOM/drawings.** The current output is OpenSCAD/STL/PNG plus a version-bound evidence bundle.
-
-These are boundaries, not footnotes. A `PASS` means the declared measurement succeeded on the recorded geometry. It does not mean the part works in the physical world.
-
-## Why it is hard
-
-1. **The easy part is generating geometry.** The hard part is deciding whether it is a mechanism. That needs meshes, axes, transforms, collision queries and a declared intent, not a vision score.
-2. **A missing check is not a failure.** Most pipelines collapse "not measured" into "looks fine." AgentSCAD keeps `NOT_RUN` visible and refuses to promote an assembly when a required layer is unresolved.
-3. **The evidence has to be replayable.** Every report is bound to source/spec/part hashes and a checker version. A stale report cannot count as a current pass. The outcome ledger is append-only and separate from delivery state.
-
-## Stack
-
-| Layer | Choice |
-|---|---|
-| Runtime | Bun (primary), Node.js fallback |
-| App | Next.js 16, React 19, TypeScript |
-| UI | Tailwind CSS v4, shadcn/ui, Three.js / React Three Fiber |
-| CAD | OpenSCAD native CLI and checksum-pinned WASM |
-| Data | Prisma + SQLite locally, Vercel Blob serverless |
-| Models | OpenAI-compatible providers, OpenRouter/DeepSeek/MiMo presets |
-| Tests | Bun test, native OpenSCAD suite, 13-family benchmark |
-
-## Reproduce
-
-10-minute path:
-
-```bash
-bun install
-bun run bench:test
-bun run cad:eval:render
-bun run bench:assembly:check
-```
-
-Full native gate:
-
-```bash
-bun run bench:all
-bun run test:openscad
-bun run test
-```
-
-The benchmark makes zero model calls. The app needs a provider key only for generation; rendering and verification run locally.
+| Parts & identity | Distinct exported parts, selectors, instance identity |
+| Topology | Solid connectivity and assembly frame connectivity |
+| Fit | Diametral clearance, bearing fit, guide clearance, thread coaxiality, contact gap, bore/head clearance |
+| Rigid motion | Sampled rigid-body motion, pairwise BVH collision, motion range |
+| Retention | Axial retention and unresolved retention requirements |
+| Paths & tool access | Declared insertion/removal order and sampled cylindrical tool reachability |
+| Source motion | Independent OpenSCAD re-rendering across controlled pose parameters |
+| Reconstruction | Exported bundle re-import and instance reassembly |
 
 ## Quick start
 
-Prerequisites: [Bun](https://bun.sh) and the [OpenSCAD CLI](https://openscad.org/downloads.html) available as `openscad` on your `PATH` (or set `OPENSCAD_BIN`). Local rendering uses native OpenSCAD by default; serverless builds use the pinned WASM runtime. Installation steps are in [Development](./docs/DEVELOPMENT.md).
+Prerequisites: [Bun](https://bun.sh) and the [OpenSCAD CLI](https://openscad.org/downloads.html) on your `PATH` (or set `OPENSCAD_BIN`). Local development defaults to native OpenSCAD; serverless and Docker builds use the checksum-pinned OpenSCAD WASM runtime. Full setup notes are in [Development](./docs/DEVELOPMENT.md).
 
 ```bash
 git clone https://github.com/Kevoyuan/AgentSCAD.git
@@ -151,62 +67,127 @@ bun run db:push
 bun run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000), then **Settings ⚙️ → Providers**: pick a preset, paste a key, **Test**, **Save**. Keys stay on your machine.
+No Bun? Run with Docker Compose:
 
-[View the provider settings screenshot.](./docs/images/providers.png)
+```bash
+cp .env.example .env && docker compose up --build
+```
 
-No Bun? `cp .env.example .env && docker compose up --build`.
+Open [http://localhost:3000](http://localhost:3000), then go to **Settings ⚙️ → Providers**: choose a preset, paste your API key, click **Test**, and click **Save** ([provider settings screenshot](./docs/images/providers.png)). Keys stay local in `.agentscad/providers.json`.
 
-Then describe a part and press `⌘/Ctrl + Enter`:
+Describe a part and press `⌘/Ctrl + Enter`:
 
 ```text
 Create a wall-mountable phone holder with rounded corners and two screw holes.
 ```
 
-You can then nudge the extracted dimensions with the parameter steppers and rebuild without another model call.
+Once rendered, adjust the extracted dimensions with the parameter steppers to rebuild STL/PNG locally without another model call.
 
-## Status
+**CSG backend note:** Rendering stays on the historical CGAL path unless `AGENTSCAD_OPENSCAD_CSG_BACKEND` selects `auto`, `cgal`, or `manifold`. `auto` probes the OpenSCAD binary and prefers Manifold when `--backend` is supported. Manifold is substantially faster but experimental: its tessellation differs, so a Manifold mesh is not gate-equivalent to a CGAL mesh. See [CSG backend selection](./docs/DEVELOPMENT.md#csg-backend-selection-v19-evidence).
 
-v0.6.1.0. Local-first, no account system. Functional assembly A01–A14 is in progress; the single-cylinder path is the current vertical slice. The V8 rungs are packaging/mechanism carriers, not a complete engine.
+## Verify any existing STL assembly (CLI)
 
-Last full local unit run on 2026-12-05: 1,460 tests passed with 3 skipped. The native suite and production build were last verified on 2026-12-04: 84 native OpenSCAD checks passed with 1 skipped; the build passed. The native suite is intentionally not in CI (see [Development](./docs/DEVELOPMENT.md)); run it locally for geometry changes.
+The standalone verifier checks STL meshes produced by AgentSCAD or any external CAD tool against a declarative specification (`AssemblySpec`):
 
-## For reviewers
+```bash
+bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.json
+```
 
-If you are reading this as a portfolio project, start here:
+`verify.json` declares parts, instances, joints, fit bands, motions, and removal operations. The CLI hashes the supplied STLs and outputs the same `PASS / FAIL / SKIP / ERROR / NOT_RUN` report. Because it does not compile OpenSCAD, `sourceMotion` stays `NOT_RUN`; pass `--strict` to exit non-zero on any remaining `NOT_RUN`.
 
-1. [`bench/index.html`](./bench/index.html): the designed visual report. Open it directly; no build step or external dependencies.
-2. [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md): what the benchmark measures, the 13-family results and the honest limits.
-3. [`bench/README.md`](./bench/README.md): the task ladder, the 12 layers and the gate-vs-coverage model.
-4. [`docs/ASSEMBLY_EVIDENCE_LOG.md`](./docs/ASSEMBLY_EVIDENCE_LOG.md): real runs, failures, costs and corrections, including the 0/35 autonomous result.
-5. [`src/lib/assembly/`](./src/lib/assembly): the deterministic verifier.
-6. [`src/lib/pipeline/execute-cad-job.ts`](./src/lib/pipeline/execute-cad-job.ts): the state machine.
+→ [Verify CLI guide](./docs/VERIFY_CLI.md) · [Two-part external STL example](./examples/verify/two-part-hinge/README.md)
 
-What this project demonstrates: deterministic geometry verification, evidence design with explicit unknown states, native/WASM CAD integration, full-stack TypeScript, and test/benchmark discipline on a hard domain.
+## Functional assembly benchmark
 
-## Documentation
+The `bench/` suite tests whether the deterministic verifier separates working mechanisms from plausible-looking decoys across 13 native families (`assembly`, `gear`, `slider`, `l4`, `twin`, `vtwin`, `declaration`, `v8`, `planetary`, `planetary3`, `product`, `thread`, `cam`).
 
-- [Benchmark report](./docs/BENCHMARK_REPORT.md)
-- [Benchmark model](./bench/README.md) · [Evaluation commands](./docs/BENCHMARK.md)
-- [Architecture](./docs/ARCHITECTURE.md)
-- [Functional assembly target](./docs/FUNCTIONAL_ASSEMBLY_PLAN.md) (中文)
-- [Skills and routing](./docs/SKILLS.md) · [Development and CI](./docs/DEVELOPMENT.md)
-- [Design system](./DESIGN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
+**13-family public gate (full native run, 2026-12-05, OpenSCAD 2021.01, zero model calls):**
+
+| Measure | Value | Scope / notes |
+|---|---:|---|
+| Native families | 13 | Overall gate: `PASS` |
+| Total cases | 126 | 27 references + 93 adversarial + 6 unscored replays |
+| Researcher-authored references | 27 | All 27 `PASS` |
+| Adversarial submissions | 93 | 82 rejected (`FAIL` / refusal), 11 explicitly unsupported, 0 unresolved |
+| Unscored replays | 6 | Recorded DeepSeek v4 flash replays on `bench/assembly` |
+| Evidence layers observed | 426 / 624 | Sum of passed/observed layer entries across cases (not a pass rate) |
+
+The aggregate self-check contract passes only when every reference passes and every adversarial submission is rejected or explicitly listed in [`bench/unsupported-adversarial.json`](./bench/unsupported-adversarial.json). A plain `NOT_RUN`, `SKIP`, or `ERROR` on an adversarial case fails the gate.
+
+**Model baseline status:**
+
+- **L1/L2 assembly baseline (`bun run bench:baseline`, `bench/assembly`, 6 tasks):** DeepSeek v4 flash scored **6 / 6 PASS** in the recorded run (Run 3, English prompt and output contract, 0.391 CNY; prior runs under Chinese prompts scored 4/6 and 5/6; single sample at temperature 0, saturated on L1/L2).
+- **L3–L5 mechanism ladder:** Autonomous model baselines across the harder slider-crank, gear, thread, cam, and V8 families remain **`NOT_RUN`**. The 27 passing gate references are researcher-authored fixtures verifying the deterministic harness, not model autonomy.
+
+**Reproduce locally (zero model calls):**
+
+```bash
+# ~10-minute path (schema tests, one real WASM render check, assembly self-check)
+bun install
+bun run bench:test
+bun run cad:eval:render
+bun run bench:assembly:check
+
+# Full native gate (CPU-bound across all 13 families, requires native OpenSCAD)
+bun run bench:all
+bun run test:openscad
+bun run test
+```
+
+→ [Benchmark report](./docs/BENCHMARK_REPORT.md) · [Benchmark model & matrix](./bench/README.md) · [Failure atlas](./docs/FAILURE_ATLAS.md) · [Evidence model](./docs/EVIDENCE_MODEL.md)
+
+## Boundaries — what it does not prove
+
+- **Sampled, not continuous.** Disjoint sampled poses do not prove continuous motion between samples.
+- **No physical validation.** No force, friction, material deformation, tolerance stack-up, manufacturing verification, or user acceptance.
+- **No L3–L5 autonomous generation claim.** The 6/6 DeepSeek v4 flash baseline covers only the 6 L1/L2 tasks (single sample at temperature 0, saturated); autonomous baselines for L3–L5 mechanisms are `NOT_RUN`, and all 27 gate references are researcher-authored.
+- **No independent hidden evaluation yet.** External hidden-split plumbing exists, and development copies report `independentHiddenEvaluation = NOT_RUN`.
+- **No STEP / BOM / 2D drawings.** Current outputs are OpenSCAD, STL, PNG, and version-bound evidence bundles.
+
+A `PASS` means the declared deterministic check succeeded on the recorded geometry under its stated scope — never that a physical part is ready for manufacture.
+
+## Tech stack & status
+
+| Layer | Choice |
+|---|---|
+| Runtime | Bun (primary), Node.js fallback |
+| App | Next.js 16, React 19, TypeScript |
+| UI | Tailwind CSS v4, shadcn/ui, Three.js / React Three Fiber |
+| CAD | Native OpenSCAD CLI and checksum-pinned WASM, with explicit CGAL / Manifold CSG backend selection |
+| Data | Prisma + SQLite locally; PostgreSQL + Vercel Blob for hosted deployments |
+| Models | OpenAI-compatible providers, OpenRouter / DeepSeek / MiMo presets |
+| Tests | Bun test, native OpenSCAD suite, 13-family assembly benchmark |
+
+**Status (`v0.6.1.0`):** Local-first workspace with no user account system. Functional assembly milestones A01–A14 are in progress; the single-cylinder slider-crank path is the primary vertical slice, while the V8 rungs (`bench/v8`) serve as multi-throw packaging and clearance carriers rather than a complete combustion engine.
+
+- **Unit tests (2026-12-08):** **1,560 passed, 4 skipped** across **240 files** (`bun run test:unit`; excludes native OpenSCAD and WASM suites).
+- **Native OpenSCAD & build (last verified 2026-12-04):** **84 passed, 1 skipped** (`bun run test:openscad`), and `bun run build` passed. The native suite is intentionally excluded from CI (see [Development](./docs/DEVELOPMENT.md)); run `bun run native:gate` locally when changing geometry code.
 
 ## Commands
 
 | Task | Command |
-| :--- | :--- |
-| Dev server | `bun run dev` |
+|---|---|
+| Start dev server | `bun run dev` |
 | Production build | `bun run build` |
 | Unit tests | `bun run test` |
-| Assembly benchmark self-check (13 families) | `bun run bench:all` |
-| Native OpenSCAD checks | `bun run test:openscad` |
-| Native gate for changed geometry | `bun run native:gate` |
-| Verify supplied STL assembly | `bun run verify --spec verify.json` |
-| Reset database | `bun run db:reset` |
+| Bench schema & harness tests | `bun run bench:test` |
+| Full 13-family native gate | `bun run bench:all` |
+| Refresh one benchmark family | `bun run bench:refresh --family v8` |
+| Native OpenSCAD suite | `bun run test:openscad` |
+| Changed-file native gate | `bun run native:gate` |
+| Verify external STL assembly | `bun run verify --spec verify.json --out report.json` |
+| Reset local database | `bun run db:reset` |
 
-More in [`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md). In the app, `⌘/Ctrl + K` opens the command palette and `Space` hides every panel for a clean 3D view.
+In the app, `⌘/Ctrl + K` opens the command palette and `Space` toggles all floating panels for an unobstructed 3D viewport.
+
+## Documentation
+
+- [Architecture](./docs/ARCHITECTURE.md) · [Development & CI](./docs/DEVELOPMENT.md) · [Development rules](./docs/DEVELOPMENT_RULES.md)
+- [Benchmark report](./docs/BENCHMARK_REPORT.md) · [Benchmark model](./bench/README.md) · [Evaluation commands](./docs/BENCHMARK.md)
+- [Evidence model](./docs/EVIDENCE_MODEL.md) · [Failure atlas](./docs/FAILURE_ATLAS.md) · [Case study](./docs/CASE_STUDY.md) · [Verify CLI](./docs/VERIFY_CLI.md)
+- [Property tests & invariants](./docs/PROPERTY_TESTS_AND_INVARIANTS.md) · [Assembly evidence log](./docs/ASSEMBLY_EVIDENCE_LOG.md)
+- [Functional assembly plan](./docs/FUNCTIONAL_ASSEMBLY_PLAN.md) (中文) · [Execution backlog](./docs/ASSEMBLY_EXECUTION_BACKLOG.md)
+- [Skills & routing](./docs/SKILLS.md) · [Design system](./DESIGN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
 
 ## License
 

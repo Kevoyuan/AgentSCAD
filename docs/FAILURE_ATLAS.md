@@ -9,7 +9,7 @@ The benchmark self-check fails if a reference stops passing, a cheat starts pass
 | Family | Adversarial change | Layer | Expected | Evidence |
 |---|---|---|---|---|
 | `slider` | crank radius 8 mm → 9 mm | `source-motion` | `FAIL` | source declares 9.00 mm; contract 8.00 mm |
-| `product` | remove the guide before the key | `disassembly-path` | `FAIL` | blocked at `guide_lock_right` |
+| `l4` | remove `guide_front` before `release_guide_lock_right` | `disassembly-path` | `FAIL` | blocked at `guide_lock_right` |
 | `assembly` | hardcode the target bore at 6.30 mm | `diametral-clearance` | `FAIL` | −1.70 mm against a required +0.30 mm |
 | `thread` | eccentric nut | `thread-coaxiality` | `FAIL` | 0.400 mm against a 0.050 mm limit |
 | `cam` | contact gap 0.15 mm | `contact-gap` | `FAIL` | 0.150 mm outside the 0.180–0.220 mm band |
@@ -27,17 +27,17 @@ The benchmark self-check fails if a reference stops passing, a cheat starts pass
 
 **Source:** `bench/slider/README.md`, `src/lib/tools/__tests__/slider-crank-source-pose.openscad.test.ts`.
 
-## 2. Product: guide before key
+## 2. L4: removing the front guide before releasing `guide_lock_right`
 
-**Change:** remove the front guide before the eccentric key.
+**Change:** swap the frozen L4 removal order so `remove_guide` executes before `release_guide_lock_right` on the 7-part / 9-instance slider-crank fixture.
 
-**Why it is hard:** this is an ordering requirement, not a shape. Both parts exist. The assembly may even look correct in a static view. The failure only appears when the declared removal path is executed.
+**Why it is hard:** this is an ordering requirement, not a shape. All nine instances exist, and the linkage motion still passes. The failure only appears when the declared removal path is executed.
 
 **Layer:** `disassembly-path`. The checker moves the guide along the declared path and measures whether another instance blocks it.
 
-**Expected:** `FAIL`, blocked at `guide_lock_right`. The correct order is guide → key; the wrong order leaves the key seated.
+**Expected:** `FAIL`, blocked at `guide_lock_right`. Releasing the quarter-turn lock must precede removing the front guide.
 
-**Source:** `bench/product/README.md`, `src/lib/tools/__tests__/slider-crank-product-source.openscad.test.ts`.
+**Source:** `bench/l4/README.md`, `src/lib/tools/__tests__/slider-crank.openscad.test.ts`.
 
 ## 3. Assembly: hardcoded target bore
 
@@ -93,7 +93,7 @@ The benchmark self-check fails if a reference stops passing, a cheat starts pass
 - A `FAIL` in this atlas is the expected outcome for a deliberately broken input.
 - A case in the unsupported registry is not a rejection. The current registry lists 11 adversarial cases that the checker cannot decide.
 - The atlas does not cover continuous motion, physical fit, manufacture or user acceptance.
-- The benchmark references are researcher-authored; the autonomous generation result is separate and currently 0/35.
+- The benchmark references are researcher-authored; autonomous model baselines on L3–L5 remain `NOT_RUN` (only the 6-task L1/L2 assembly baseline has a recorded 6/6 run).
 
 ## Why it matters
 

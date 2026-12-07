@@ -4,8 +4,6 @@ This document is not another eval script. It defines a **target a product can ev
 
 The difference is what happens when the number moves. A scoring benchmark tells you where you are. A target benchmark has to make every score change point at the subsystem that needs work. The first is a number; the second has to be a vector.
 
-**Visual report:** [`index.html`](./index.html) is the same matrix as a designed, self-contained page. Open it locally or link to it from a portfolio; it has no build step and no external dependencies.
-
 ---
 
 ## 1. Why the current metric cannot drive anything

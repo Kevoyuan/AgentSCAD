@@ -17,127 +17,46 @@
   <img src="https://img.shields.io/badge/Benchmark-13_families-2ea44f" alt="Benchmark" />
 </p>
 
-![AgentSCAD 工作台中的导向式滑块曲柄，右侧可调整运动角度、曲柄半径和连杆长度](./docs/images/agentscad-slider-crank-workspace.png)
+![AgentSCAD 工作台中的导向式滑块曲柄与可编辑参数](./docs/images/agentscad-slider-crank-workspace.png)
 
-AgentSCAD 是一个本地优先的开源 AI CAD 工作区。一句自然语言需求会变成可编辑的参数化 OpenSCAD，由真实的几何引擎渲染，并由确定性代码检查。它测量渲染图看不出来的东西：配合、运动、保持、拆卸顺序和重构。
+AgentSCAD 是一个本地优先的开源 AI CAD 工作区。自然语言需求会被转化为可编辑的参数化 OpenSCAD 代码，由真实的几何引擎编译，再交由确定性代码完成测量与验证，而不是凭渲染图猜测是否可用。
 
 **在线演示：** [agentscad.vercel.app](https://agentscad.vercel.app)
 
-## 大多数 text-to-CAD 演示跳过的那部分
+## 为什么做 AgentSCAD
 
-大多数演示停在"形状看着对"。这不是 CAD 里最难的部分。真正难的是渲染之后：
+大多数 text-to-CAD 演示停留在“形状看着对”。对于机械零件与装配体，真正的难点从渲染之后才开始：
 
-- 孔和轴在声明的间隙下是否真的通过？
-- 连杆在采样角度里是否会碰撞？
-- 零件能否按声明的顺序拆出？
-- 导出的装配能否重构，还是只有预览能看？
-- 缺失的测量是 `FAIL`，还是 `NOT_RUN`？
+- **确定性 STL 测量。** 直接解析二进制 STL 网格，构建 BVH 碰撞查询，探测截面与配合间隙，重渲染受控源码姿态，并检验导出后的重构一致性。模型从不负责评判自己的几何结果。
+- **五态显式证据语义。** 每项检查都返回 `PASS`、`FAIL`、`SKIP`、`ERROR` 或 `NOT_RUN`。未观测或未执行的检查会如实保留为 `NOT_RUN`，绝不静默伪装为通过。
+- **版本绑定证据（`assembly-evidence/v19-*`）。** 报告绑定源码 SHA-256、规格 SHA-256、已确认的需求指纹、逐件 STL 哈希以及检查器/后端版本。过期结果仅作历史记录，不能作为当前修改版本的通过凭据。
+- **本地优先的自带密钥（BYO-key）工作流。** 任务、产物、SQLite 历史和模型密钥均保留在本机。从 OpenSCAD 提取的参数可通过步进器微调并本地重建，无需再次调用大模型；用户验收通过只追加的 `JobOutcome` 账本记录，与流水线的 `DELIVERED` 状态严格区分。
 
-AgentSCAD 用真实 STL 上的测量回答这些问题，而不是再问模型一遍。每个结果只能是 `PASS`、`FAIL`、`SKIP`、`ERROR` 或 `NOT_RUN`。缺失的必要事实永远不会被写成通过。
-
-## 评测一览
-
-| 指标 | 数值 |
-|---|---:|
-| 原生家族 | 13 |
-| 用例 | 126 |
-| 参考提交 | 27 |
-| 对抗提交 | 93 |
-| 已观测证据层 | 426 / 624 |
-
-13 族门禁通过，是因为每个参考都通过，且每个对抗提交要么被拒绝（82），要么被显式列为 unsupported（11）；未解决为 0。对抗提交如果是普通的 `NOT_RUN`、`SKIP` 或 `ERROR`，门禁会失败。11 个 unsupported 案例列在 [`bench/unsupported-adversarial.json`](./bench/unsupported-adversarial.json)，单独报告，不计入拒绝数。自主生成是另一个诚实的结果：**35 次记录批次里，0 次通过 measured-core 门禁**，最好的一次是 14/15 层，差一个 `NOT_RUN`。验证器领先于模型。这个差距就是重点：评测让它可见，而不是用一张渲染图盖住。
-
-→ [评测报告](./docs/BENCHMARK_REPORT.md) · [评测模型](./bench/README.md) · [可视化报告](./bench/index.html)
-
-[![AgentSCAD 功能装配评测报告](./docs/images/benchmark-report-hero.png)](./bench/index.html)
-
-**滑块曲柄评测提示词（英文原文）**
+## 工作流与测量维度
 
 ```text
-Build a single-cylinder slider-crank with an 8 mm crank and a 28 mm rod, plus an eccentric retaining key and a front guide. A correct removal takes the guide before the key; the wrong order must be blocked by the guide. All six parts must export separately.
+自然语言需求 ─▶ 意图检查（有歧义先确认） ─▶ 参数化 OpenSCAD ─▶ 原生 / WASM 渲染（STL + PNG） ─▶ 确定性检查与受限修复 ─▶ 参数微调与版本绑定导出
 ```
 
-[查看 AgentSCAD 如何提示用户确认有歧义的需求。](./docs/images/human_review.png)
+- 存在歧义的需求会在生成前停在 `HUMAN_REVIEW`（[查看人工确认界面](./docs/images/human_review.png)）。
+- 当前以单缸路径作为核心纵向切片——六件导向式滑块曲柄（`bench/slider`、`slider-crank-guided-8-28`：8 mm 曲柄、28 mm 连杆、偏心保持键与前导向件；正确拆卸顺序为 `guide_front → eccentric_key → slider → rod → crank`，先拆键或滑块会被 `guide_front` 挡住）端到端验证配合、采样运动、拆卸顺序与源码驱动姿态。
 
-## 它测量什么
+![六件导向式滑块曲柄渲染样本](./docs/images/agentscad-slider-crank-detail.png)
 
-| 层 | 测量内容 |
+| 层级 | 测量内容 |
 |---|---|
-| 零件 | 独立导出的零件、选择器、实例身份 |
-| 拓扑 | 每个实体和装配框架的连通性 |
-| 配合 | 直径间隙、轴承配合、导向间隙、螺纹同轴度、接触间隙 |
-| 运动 | 采样刚体运动、碰撞、运动范围 |
-| 保持 | 轴向保持与未解决的保持 |
-| 路径 | 插入与拆卸顺序、工具可达性 |
-| 源码运动 | OpenSCAD 源码在采样姿态之间做了什么 |
-| 重构 | 导出、重新导入并重组装配 |
-
-验证器是确定性的。它解析二进制 STL，建立 BVH 碰撞查询，测量截面和轮廓，并把每份报告绑定到源码、规格、零件哈希和检查器版本。模型不参与判断自己的输出是否通过。
-
-## 验证已有装配
-
-验证器可以直接跑其他生成器导出的 STL：
-
-```bash
-bun run verify --spec verify.json --out report.json
-```
-
-`verify.json` 声明零件、实例、关节、运动和拆卸操作。CLI 绑定 STL 哈希，返回同样的 `PASS/FAIL/NOT_RUN` 报告。它不编译 OpenSCAD，所以源码运动和重构检查会保持 `NOT_RUN`，除非 bundle 提供了相应证据。
-
-→ [Verify CLI](./docs/VERIFY_CLI.md) · [两零件外部 STL 示例](./examples/verify/two-part-hinge/README.md)
-
-## 它不证明什么
-
-- **采样，不是连续。** 某个采样点通过，不等于连续运动被证明。
-- **没有实物验证。** 没有力、摩擦、变形、公差堆叠、制造或用户验收。
-- **没有自主成功率声明。** 记录的自主生成门禁是 0/35；评测参考是研究者编写的。
-- **还没有独立隐藏评测。** 开发副本报告 `independentHiddenEvaluation = NOT_RUN`。
-- **没有 STEP/BOM/工程图。** 当前输出是 OpenSCAD/STL/PNG 加上版本绑定的证据包。
-
-这些是边界，不是脚注。`PASS` 只表示声明的测量在记录的几何上成立，不表示零件在物理世界里能用。
-
-## 难在哪
-
-1. **生成几何是容易的部分。** 难的是判断它是不是一个机构。这需要网格、轴、变换、碰撞查询和声明的意图，而不是视觉评分。
-2. **缺失的检查不是失败。** 大多数流水线把"没测"折叠成"看起来没问题"。AgentSCAD 保留 `NOT_RUN`，并且在必要层未解决时拒绝把装配升级为通过。
-3. **证据必须可回放。** 每份报告都绑定源码、规格、零件哈希和检查器版本。过期的报告不能算作当前通过；结果账本是只追加的，和交付状态分开。
-
-## 技术栈
-
-| 层 | 选择 |
-|---|---|
-| 运行时 | Bun（主），Node.js 备选 |
-| 应用 | Next.js 16、React 19、TypeScript |
-| UI | Tailwind CSS v4、shadcn/ui、Three.js / React Three Fiber |
-| CAD | 原生 OpenSCAD CLI 与校验和锁定的 WASM |
-| 数据 | 本地 Prisma + SQLite，Serverless 用 Vercel Blob |
-| 模型 | OpenAI 兼容 provider，OpenRouter/DeepSeek/MiMo 预设 |
-| 测试 | Bun test、原生 OpenSCAD 套件、13 族评测 |
-
-## 复现
-
-10 分钟路径：
-
-```bash
-bun install
-bun run bench:test
-bun run cad:eval:render
-bun run bench:assembly:check
-```
-
-完整原生门禁：
-
-```bash
-bun run bench:all
-bun run test:openscad
-bun run test
-```
-
-评测不调用任何模型。应用只有在生成时才需要 provider key；渲染和验证都在本地运行。
+| 零件与身份 | 独立导出的零件数量、选择器与实例身份 |
+| 拓扑 | 单件实体与装配框架的连通性 |
+| 配合 | 直径间隙、轴承配合、导向间隙、螺纹同轴度、接触间隙、缸孔/缸盖间隙 |
+| 刚体运动 | 采样刚体位姿、两两 BVH 碰撞、运动范围 |
+| 轴向保持 | 轴向保持约束与未解决的保持需求 |
+| 路径与工具可达性 | 声明的装拆顺序与采样圆柱工具可达性 |
+| 源码运动 | 跨越受控姿态参数的独立 OpenSCAD 重渲染验证 |
+| 重构 | 导出装配包的重新导入与实例重组验证 |
 
 ## 快速开始
 
-前置条件：[Bun](https://bun.sh)，以及可在 `PATH` 中直接调用的 [OpenSCAD CLI](https://openscad.org/downloads.html)（也可设置 `OPENSCAD_BIN`）。本地渲染默认使用原生 OpenSCAD；Serverless 构建使用校验和锁定的 WASM 运行时。安装步骤见[开发文档](./docs/DEVELOPMENT.md)。
+前置条件：[Bun](https://bun.sh)，以及可在 `PATH` 中调用的 [OpenSCAD CLI](https://openscad.org/downloads.html)（或设置 `OPENSCAD_BIN`）。本地开发默认使用原生 OpenSCAD；Serverless 与 Docker 构建使用校验和锁定的 OpenSCAD WASM 运行时。完整安装说明见[开发文档](./docs/DEVELOPMENT.md)。
 
 ```bash
 git clone https://github.com/Kevoyuan/AgentSCAD.git
@@ -148,62 +67,127 @@ bun run db:push
 bun run dev
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)，然后 **设置 ⚙️ → Providers**：选一个预设，粘贴 API key，**测试**，**保存**。密钥只留在你本机。
+本机未安装 Bun？可使用 Docker Compose 运行：
 
-[查看 Provider 设置截图。](./docs/images/providers.png)
+```bash
+cp .env.example .env && docker compose up --build
+```
 
-没有 Bun？`cp .env.example .env && docker compose up --build`。
+打开 [http://localhost:3000](http://localhost:3000)，进入 **设置 ⚙️ → Providers**：选择预设，粘贴 API key，点击 **Test** 并 **Save**（[Provider 设置截图](./docs/images/providers.png)）。密钥仅保存在本机 `.agentscad/providers.json`。
 
-然后描述一个零件，按 `⌘/Ctrl + Enter`：
+输入零件描述并按 `⌘/Ctrl + Enter`：
 
 ```text
 做一个可壁挂的手机支架，圆角，开两个螺丝孔。
 ```
 
-之后可以用参数步进器微调提取出的尺寸，不调用模型也能重建。
+渲染完成后，可以直接通过参数步进器微调提取出的尺寸并在本地重建 STL/PNG，无需再次调用模型。
 
-## 现状
+**CSG 后端说明：** 除非通过 `AGENTSCAD_OPENSCAD_CSG_BACKEND` 显式选择 `auto`、`cgal` 或 `manifold`，否则渲染默认保持历史 CGAL 路径。`auto` 会探测二进制并在支持 `--backend` 时优先使用 Manifold。Manifold 更快但属于实验性选项：其三角化网格与 CGAL 不同，因此 Manifold 网格与 CGAL 网格不具备门禁等价性。详见 [CSG 后端选择](./docs/DEVELOPMENT.md#csg-backend-selection-v19-evidence)。
 
-v0.6.1.0。本地优先，没有账号体系。功能装配 A01–A14 仍在进行中；单缸路径是当前的纵向切片。V8 各级只是封装/机构载体，不是完整发动机。
+## 验证任意已有 STL 装配（CLI）
 
-2026-12-05 最后一次完整单元测试：1,460 个通过、3 个跳过。原生套件和生产构建最后一次验证是在 2026-12-04：84 个原生 OpenSCAD 检查通过、1 个跳过；构建通过。原生套件按决定不放进 CI（见[开发文档](./docs/DEVELOPMENT.md)）；涉及几何的改动请在本地跑。
+独立验证器可直接依据声明式规格（`AssemblySpec`）检查 AgentSCAD 或任意外部 CAD 工具导出的 STL 网格：
 
-## 给评审者
+```bash
+bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.json
+```
 
-如果你把这里当作作品集来读，建议按这个顺序：
+`verify.json` 声明零件、实例、关节、配合窗口、运动和拆卸操作。CLI 会计算输入 STL 的哈希，并输出相同的 `PASS / FAIL / SKIP / ERROR / NOT_RUN` 报告。由于 CLI 不编译 OpenSCAD，`sourceMotion` 会保持 `NOT_RUN`；传入 `--strict` 可在存在任何 `NOT_RUN` 时返回非零退出码。
 
-1. [`bench/index.html`](./bench/index.html)：设计过的可视化报告。直接打开，不需要构建或外部依赖。
-2. [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md)：评测测什么、13 族结果和诚实的边界。
-3. [`bench/README.md`](./bench/README.md)：任务阶梯、12 层证据、门禁与覆盖率的区别。
-4. [`docs/ASSEMBLY_EVIDENCE_LOG.md`](./docs/ASSEMBLY_EVIDENCE_LOG.md)：真实运行、失败、费用和订正，包括 0/35 的自主结果。
-5. [`src/lib/assembly/`](./src/lib/assembly)：确定性验证器。
-6. [`src/lib/pipeline/execute-cad-job.ts`](./src/lib/pipeline/execute-cad-job.ts)：状态机。
+→ [Verify CLI 文档](./docs/VERIFY_CLI.md) · [两零件外部 STL 示例](./examples/verify/two-part-hinge/README.md)
 
-这个项目展示的东西：确定性几何验证、带显式未知状态的证据设计、原生/WASM CAD 集成、全栈 TypeScript，以及在一个难领域里的测试和评测纪律。
+## 功能装配评测
 
-## 文档
+`bench/` 套件跨 13 个原生家族（`assembly`、`gear`、`slider`、`l4`、`twin`、`vtwin`、`declaration`、`v8`、`planetary`、`planetary3`、`product`、`thread`、`cam`）检验确定性验证器能否将真实机构与“看着像但违背约束”的对抗提交区分开来。
 
-- [评测报告](./docs/BENCHMARK_REPORT.md)
-- [评测模型](./bench/README.md) · [评测命令](./docs/BENCHMARK.md)
-- [架构](./docs/ARCHITECTURE.md)
-- [功能装配目标与执行计划](./docs/FUNCTIONAL_ASSEMBLY_PLAN.md)
-- [技能与路由](./docs/SKILLS.md) · [开发与 CI](./docs/DEVELOPMENT.md)
-- [设计系统](./DESIGN.md) · [更新日志](./CHANGELOG.md) · [贡献指南](./CONTRIBUTING.md)
+**13 族公开门禁（2026-12-05 完整原生实跑，OpenSCAD 2021.01，零模型调用）：**
+
+| 指标 | 数值 | 口径说明 |
+|---|---:|---|
+| 原生家族 | 13 | 总体门禁：`PASS` |
+| 总用例数 | 126 | 27 个参考 + 93 个对抗 + 6 个不计分回放 |
+| 研究者编写的参考提交 | 27 | 27 个全部 `PASS` |
+| 对抗提交 | 93 | 82 个被拒绝（`FAIL` / 声明拒收），11 个显式列为 unsupported，0 个未解决 |
+| 不计分回放 | 6 | `bench/assembly` 中记录的 DeepSeek v4 flash 回放 |
+| 已观测证据层条目 | 426 / 624 | 各用例通过/已观测证据层之和（并非通过率） |
+
+聚合自检合同只有在**全部参考通过**且**全部对抗提交要么被拒绝、要么显式列在 [`bench/unsupported-adversarial.json`](./bench/unsupported-adversarial.json)** 时才通过。任何未列明的对抗提交 `NOT_RUN`、`SKIP` 或 `ERROR` 都会让门禁失败。
+
+**模型基线现状：**
+
+- **L1/L2 装配基线（`bun run bench:baseline`、`bench/assembly`，6 个任务）：** DeepSeek v4 flash 在记录批次中取得 **6 / 6 PASS**（第 3 轮，英文提示词与输出合同，花费 0.391 元；此前中文提示词两轮分别为 4/6 与 5/6；单次 temperature 0 采样，在 L1/L2 上已饱和）。
+- **L3–L5 机构阶梯：** 面向更复杂滑块曲柄、齿轮、螺纹、凸轮与 V8 家族的自主模型基线目前仍为 **`NOT_RUN`**。门禁中通过的 27 个参考提交均由研究者编写，用于验证确定性验证框架，而非模型自主生成能力。
+
+**本地复现（零模型调用）：**
+
+```bash
+# 约 10 分钟快速路径（schema 测试、一次真实 WASM 渲染检查、基础装配自检）
+bun install
+bun run bench:test
+bun run cad:eval:render
+bun run bench:assembly:check
+
+# 完整原生门禁（13 个家族串联渲染，需本机安装原生 OpenSCAD）
+bun run bench:all
+bun run test:openscad
+bun run test
+```
+
+→ [评测报告](./docs/BENCHMARK_REPORT.md) · [评测模型与矩阵](./bench/README.md) · [失败图谱](./docs/FAILURE_ATLAS.md) · [证据模型](./docs/EVIDENCE_MODEL.md)
+
+## 边界说明——它不证明什么
+
+- **离散采样，而非连续运动。** 采样角度互不干涉，不代表样本之间的连续运动已被证明。
+- **没有物理世界验证。** 不测量受力、摩擦、材料变形、公差堆叠、加工制造或真实用户验收。
+- **不包含 L3–L5 自主生成声明。** DeepSeek v4 flash 的 6/6 基线仅覆盖 6 个 L1/L2 任务（temperature 0 单样本，已饱和）；L3–L5 自主基线仍为 `NOT_RUN`，27 个门禁参考均为研究者编写。
+- **尚无独立隐藏评测。** 外部隐藏集框架已实现，但开发副本报告 `independentHiddenEvaluation = NOT_RUN`。
+- **不支持 STEP / BOM / 二维工程图。** 当前输出为 OpenSCAD、STL、PNG 及版本绑定的证据包。
+
+`PASS` 仅表示所声明的确定性检查在当前口径与记录几何上成立，不表示零件在物理世界中可直接制造使用。
+
+## 技术栈与现状
+
+| 层 | 选型 |
+|---|---|
+| 运行时 | Bun（主），Node.js 备选 |
+| 应用 | Next.js 16、React 19、TypeScript |
+| UI | Tailwind CSS v4、shadcn/ui、Three.js / React Three Fiber |
+| CAD | 原生 OpenSCAD CLI 与校验和锁定的 WASM，可显式选择 CGAL / Manifold CSG 后端 |
+| 数据 | 本地 Prisma + SQLite；托管模式支持 PostgreSQL + Vercel Blob |
+| 模型 | OpenAI 兼容 provider，内置 OpenRouter / DeepSeek / MiMo 预设 |
+| 测试 | Bun test、原生 OpenSCAD 套件、13 族装配评测 |
+
+**现状（`v0.6.1.0`）：** 本地优先工作区，无用户账号体系。功能装配里程碑 A01–A14 正在推进中；单缸曲柄滑块路径是当前的纵向切片，而 V8 各级（`bench/v8`）是多曲拐封装与间隙验证载体，并非完整发动机。
+
+- **单元测试（2026-12-08）：** `bun run test:unit` 在 **240 个文件** 中 **1,560 通过、4 跳过**（不含原生 OpenSCAD 与 WASM 测试套件）。
+- **原生 OpenSCAD 与构建（最后验证 2026-12-04）：** `bun run test:openscad` **84 通过、1 跳过**，`bun run build` 通过。原生套件按决定不接入 CI（见[开发文档](./docs/DEVELOPMENT.md)）；涉及几何代码的修改请在本地运行 `bun run native:gate`。
 
 ## 常用命令
 
 | 任务 | 命令 |
-| :--- | :--- |
-| 开发服务器 | `bun run dev` |
+|---|---|
+| 启动开发服务器 | `bun run dev` |
 | 生产构建 | `bun run build` |
 | 单元测试 | `bun run test` |
-| 装配评测自检（13 个家族） | `bun run bench:all` |
-| 原生 OpenSCAD 检查 | `bun run test:openscad` |
+| 评测 schema 与框架测试 | `bun run bench:test` |
+| 完整 13 族原生门禁 | `bun run bench:all` |
+| 只刷新单个评测家族 | `bun run bench:refresh --family v8` |
+| 原生 OpenSCAD 测试套件 | `bun run test:openscad` |
 | 按改动触发的原生门禁 | `bun run native:gate` |
-| 验证已有 STL 装配 | `bun run verify --spec verify.json` |
-| 重置数据库 | `bun run db:reset` |
+| 验证外部 STL 装配 | `bun run verify --spec verify.json --out report.json` |
+| 重置本地数据库 | `bun run db:reset` |
 
-更多见 [`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md)。应用内 `⌘/Ctrl + K` 打开命令面板，`Space` 收起全部面板以获得干净的 3D 视图。
+在应用界面中，`⌘/Ctrl + K` 可打开命令面板，`Space` 可收起所有浮层面板以获得纯净 3D 视图。
+
+## 文档索引
+
+- [系统架构](./docs/ARCHITECTURE.md) · [开发与 CI](./docs/DEVELOPMENT.md) · [开发规则](./docs/DEVELOPMENT_RULES.md)
+- [评测报告](./docs/BENCHMARK_REPORT.md) · [评测模型](./bench/README.md) · [评测命令](./docs/BENCHMARK.md)
+- [证据模型](./docs/EVIDENCE_MODEL.md) · [失败图谱](./docs/FAILURE_ATLAS.md) · [案例研究](./docs/CASE_STUDY.md) · [Verify CLI](./docs/VERIFY_CLI.md)
+- [属性测试与不变量](./docs/PROPERTY_TESTS_AND_INVARIANTS.md) · [装配证据日志](./docs/ASSEMBLY_EVIDENCE_LOG.md)
+- [功能装配计划](./docs/FUNCTIONAL_ASSEMBLY_PLAN.md) · [执行待办清单](./docs/ASSEMBLY_EXECUTION_BACKLOG.md)
+- [技能与路由](./docs/SKILLS.md) · [设计系统](./DESIGN.md) · [更新日志](./CHANGELOG.md) · [贡献指南](./CONTRIBUTING.md)
 
 ## 许可证
 

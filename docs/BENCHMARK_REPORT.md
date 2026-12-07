@@ -30,8 +30,8 @@ A candidate at 14/15 and a candidate at 0/15 both fail the gate. A single binary
 | Adversarial submissions | 93 |
 | Evidence layers observed | 426 / 624 |
 | Overall gate | PASS |
-| Autonomous `measuredCorePassed` | 0 / 35 recorded batches |
-| Best recorded autonomous candidate | 14 / 15 layers, one `NOT_RUN` |
+| Recorded L1/L2 model baseline (`bench/assembly`) | 6 / 6 PASS (DeepSeek v4 flash, 1 sample at temp 0, saturated) |
+| Autonomous L3–L5 model baselines | NOT_RUN (references are researcher-authored) |
 
 The 126 cases include 27 references, 93 adversarial submissions and 6 unscored cases. The gate passes because every reference passes and every adversarial submission is either rejected (82) or explicitly unsupported (11); 0 are unresolved. A plain `NOT_RUN`, `SKIP` or `ERROR` on an adversarial case fails the gate. The 11 unsupported cases are listed in [`bench/unsupported-adversarial.json`](../bench/unsupported-adversarial.json) and are not counted as rejected.
 
@@ -53,13 +53,12 @@ That is correct for delivery. As a progress metric it is not:
 
 The summary read `measured-core still 0` for several rounds while real progress was invisible. The benchmark therefore reports the gate and the coverage separately, and records the gap kind for each missing layer: `cannot measure`, `cannot build`, `not attempted`, or `failed`.
 
-The recorded batches:
+The historical metric-design illustration used 35 early, pre-wiring product-trial attempts (recorded before `source-motion` and `axial-retention` were wired into `judge-assembly.ts`):
 
-- 35 batches / 35 task attempts with evidence
-- attempts with `measuredCorePassed === true`: **0**
-- closest candidate: `aVlhoH / guided-gated-hinge-v1`, **14 non-intent PASS / 1 NOT_RUN** (`unresolved-axial-retention`)
+- 35 heterogeneous product-trial attempts evaluated under the legacy binary `measuredCorePassed` gate
+- legacy binary passes: **0** (closest candidate: `aVlhoH / guided-gated-hinge-v1`, **14 non-intent PASS / 1 NOT_RUN** on `unresolved-axial-retention`)
 
-Boundary: these 35 attempts span multiple task sets. Prompts, parsers and checks changed between them. They are not a comparable series. They show that a binary metric discards ordering information; they do not support a success-rate claim.
+Boundary: these 35 early product-trial attempts span multiple task sets, prompts, parsers and pre-wiring checks. They are not a comparable series, are not a current autonomous-generation score, and are distinct from the later standardized 6-task L1/L2 `bench:baseline` run (where DeepSeek v4 flash scored 6/6 at temperature 0). They exist here solely to show why a binary gate discards ordering information.
 
 ## 4. The task ladder
 
@@ -176,7 +175,7 @@ separately, not counted as rejected.
 
 **This benchmark does not prove:**
 
-- that a model can autonomously generate a passing mechanism; the recorded autonomous gate is 0/35;
+- autonomous model capability across the L3–L5 mechanism ladder (only the 6-task L1/L2 assembly baseline has a recorded 6/6 run; L3–L5 model baselines remain `NOT_RUN` and the 27 gate references are researcher-authored);
 - continuous motion between samples;
 - physical fit, force, friction, deformation, manufacture or user acceptance;
 - independent hidden evaluation; every development copy reports `independentHiddenEvaluation = NOT_RUN` until an independent maintainer exists;
@@ -223,7 +222,6 @@ This benchmark is one attempt to make that question measurable. It is deliberate
 
 ## 11. Files
 
-- [`bench/index.html`](../bench/index.html): designed visual report, self-contained, no build step
 - [`bench/README.md`](../bench/README.md): task ladder, layer model, gap kinds, scoring
 - [`bench/self-check.ts`](../bench/self-check.ts): the aggregate self-check contract
 - [`bench/unsupported-adversarial.json`](../bench/unsupported-adversarial.json): explicitly unsupported adversarial cases
@@ -237,4 +235,4 @@ This benchmark is one attempt to make that question measurable. It is deliberate
 
 The benchmark fixtures and harness are part of AgentSCAD (MIT). Third-party CAD application or library source is not copied into this repository. External product comparisons are summarized in the README and in this report; any local calibration notes are kept outside the published tree.
 
-The matrix in this report was generated from `bench/matrix.json` on 2026-11-22. Re-run `bun run bench:all` to refresh it; the report should not be cited as current after the task set or checker semantics change.
+The matrix in this report was generated from `bench/matrix.json` on 2026-12-05. Re-run `bun run bench:all` to refresh it; the report should not be cited as current after the task set or checker semantics change.
