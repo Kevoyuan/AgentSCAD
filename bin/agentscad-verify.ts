@@ -24,17 +24,7 @@ import {
   verifyExitCode,
   type VerifyAssemblyReport,
 } from "../src/lib/verify/verify-assembly";
-
-interface Bundle {
-  schemaVersion?: string;
-  spec?: unknown;
-  parts?: Record<string, string>;
-  source?: string;
-  sourceFile?: string;
-  fitRequirements?: unknown[];
-  kinematics?: Record<string, unknown>;
-  assemblyMesh?: string;
-}
+import { isRecord, partPath, validateBundleShape } from "../src/lib/verify/verify-bundle";
 
 function argument(name: string): string | null {
   const index = process.argv.indexOf(name);
@@ -59,49 +49,17 @@ Exit codes:
   3  checker/runtime failure`;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function looksLikeSpec(value: unknown): boolean {
-  return isRecord(value) && value.schemaVersion === 1 && Array.isArray(value.parts) && Array.isArray(value.instances);
-}
-
-async function loadBundle(specPath: string): Promise<{ bundle: Bundle; baseDir: string }> {
+async function loadBundle(specPath: string): Promise<{ bundle: ReturnType<typeof validateBundleShape>; baseDir: string }> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(specPath, "utf8"));
   } catch (error) {
     throw new VerifyInputError(`Cannot read or parse ${specPath}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (looksLikeSpec(parsed)) {
-    return { bundle: { spec: parsed, parts: {} }, baseDir: path.dirname(path.resolve(specPath)) };
-  }
-  if (!isRecord(parsed) || !isRecord(parsed.spec)) {
-    throw new VerifyInputError("The bundle must contain a top-level \"spec\" object, or be a raw AssemblySpec.");
-  }
-  if (parsed.schemaVersion !== undefined && parsed.schemaVersion !== "agentscad.verify.v1") {
-    throw new VerifyInputError(`Unsupported bundle schemaVersion: ${String(parsed.schemaVersion)}.`);
-  }
-  if (parsed.source !== undefined && parsed.sourceFile !== undefined) {
-    throw new VerifyInputError("Use either \"source\" or \"sourceFile\", not both.");
-  }
-  if (parsed.parts !== undefined && !isRecord(parsed.parts)) {
-    throw new VerifyInputError("The bundle's \"parts\" field must be an object mapping part IDs to STL paths.");
-  }
-  if (parsed.parts && Object.values(parsed.parts).some((value) => typeof value !== "string")) {
-    throw new VerifyInputError("Every \"parts\" value must be an STL path string.");
-  }
-  return { bundle: parsed as unknown as Bundle, baseDir: path.dirname(path.resolve(specPath)) };
-}
-
-function partPath(partId: string, bundle: Bundle, baseDir: string, partsDir: string | null): string {
-  const declared = bundle.parts?.[partId];
-  if (declared) return path.resolve(partsDir ?? baseDir, declared);
-  if (partsDir) return path.resolve(partsDir, `${partId}.stl`);
-  throw new VerifyInputError(
-    `No STL path for part "${partId}". Add it to "parts" or pass --parts-dir.`,
-  );
+  return {
+    bundle: validateBundleShape(parsed),
+    baseDir: path.dirname(path.resolve(specPath)),
+  };
 }
 
 function printReport(report: VerifyAssemblyReport): void {

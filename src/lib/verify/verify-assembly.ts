@@ -17,6 +17,9 @@ import { assemblySpecificationHash } from "../assembly/spec-hash";
 import { validateAssemblySpec, type AssemblySpec } from "../assembly/assembly-spec";
 import { readBinaryStl } from "../geometry/stl-mesh";
 import type { RenderedAssemblyPart } from "../tools/assembly-part-renderer";
+import { VerifyInputError, VerifyRuntimeError } from "./verify-errors";
+
+export { VerifyInputError, VerifyRuntimeError } from "./verify-errors";
 
 export interface VerifyKinematics {
   connectionId: string;
@@ -66,20 +69,6 @@ export interface VerifyAssemblyReport {
     notRun: number;
     skip: number;
   };
-}
-
-export class VerifyInputError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "VerifyInputError";
-  }
-}
-
-export class VerifyRuntimeError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "VerifyRuntimeError";
-  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -151,7 +140,7 @@ function validateKinematics(value: unknown): VerifyKinematics | undefined {
   return row as unknown as VerifyKinematics;
 }
 
-function summarizeEvidence(evidence: unknown): VerifyAssemblyReport["summary"] {
+export function summarizeEvidence(evidence: unknown): VerifyAssemblyReport["summary"] {
   const summary = { pass: 0, fail: 0, error: 0, notRun: 0, skip: 0 };
   const record = asRecord(evidence);
   if (!record) return summary;
