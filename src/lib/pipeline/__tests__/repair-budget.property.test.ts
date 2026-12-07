@@ -1,6 +1,6 @@
 import { describe, test } from "bun:test";
 import { ModelRequestError, type ModelErrorCode } from "@/lib/model-runtime";
-import { isRetryableRepairError, resolveMaxAutoRepairs } from "../execute-cad-job";
+import { isBenchmarkModelBlocker, isRetryableRepairError, resolveMaxAutoRepairs } from "../execute-cad-job";
 import { expectProperty, integer, pick, runProperty } from "@/lib/testing/property";
 
 const codes: ModelErrorCode[] = [
@@ -34,6 +34,46 @@ describe("validation repair budget properties", () => {
         expectProperty(value === canonical, "canonical 0..60 strings must be preserved");
       }
       expectProperty(resolveMaxAutoRepairs({}) === 1, "default budget must be one");
+    });
+  });
+
+  test("malformed decimal strings fall back instead of parsing a prefix", () => {
+    runProperty("strict repair budget", 300, (rng) => pick(rng, [
+      "12abc",
+      "1.5",
+      "0x10",
+      "12 34",
+      "+12",
+      "--12",
+      "12e3",
+    ]), (raw) => {
+      expectProperty(
+        resolveMaxAutoRepairs({ AGENTSCAD_MAX_AUTO_REPAIRS: raw }) === 1,
+        `malformed value ${JSON.stringify(raw)} must fall back to 1`,
+      );
+    });
+  });
+
+  test("benchmark mode ignores only unmeasured A001 contract evidence", () => {
+    runProperty("benchmark A001 filter", 500, (rng) => ({
+      ruleId: pick(rng, ["A001", "C001", "R003", "R001", "V001"] as const),
+      status: pick(rng, ["PASS", "FAIL", "ERROR", "SKIP", "NOT_RUN", undefined] as const),
+      benchmark: rng() < 0.5,
+    }), ({ ruleId, status, benchmark }) => {
+      const rule = {
+        rule_id: ruleId,
+        rule_name: "generated",
+        level: "ENGINEERING",
+        passed: status === "PASS",
+        status,
+        is_critical: true,
+        message: "generated",
+      };
+      const expected = !benchmark
+        || ruleId !== "A001"
+        || status === "FAIL"
+        || status === "ERROR";
+      expectProperty(isBenchmarkModelBlocker(rule, benchmark) === expected, "A001 filtering must preserve measured failures");
     });
   });
 
