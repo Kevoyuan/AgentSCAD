@@ -380,7 +380,8 @@ describe("guarding a repair against a weakened declaration", () => {
     }
     const shiftedFrame = structuredClone(before);
     shiftedFrame.connections[0].frameA.origin[2] = 1;
-    expect(codes(assertRepairPreservesAssembly({ before, after: shiftedFrame }))).toEqual(["requirement-relaxed"]);
+    expect(codes(assertRepairPreservesAssembly({ before, after: shiftedFrame })))
+      .toEqual(["connection-changed", "requirement-relaxed"]);
     expect(assertRepairPreservesAssembly({ before: base, after: before }).ok).toBe(true);
   });
 

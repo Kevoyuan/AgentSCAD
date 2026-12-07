@@ -101,16 +101,89 @@ describe("minimal patch repair properties", () => {
     });
   });
 
-  test("patch selection only targets long non-simplify sources", () => {
-    runProperty("patch selection", 200, (rng) => ({
+  test("patch selection follows the size policy and visual feedback lowers the threshold", () => {
+    runProperty("patch selection", 400, (rng) => ({
       length: integer(rng, 0, 12_000),
       mode: pick(rng, ["patch", "full", undefined] as const),
       strategy: pick(rng, ["compile", "simplify", undefined] as const),
-    }), ({ length, mode, strategy }) => {
+      visual: rng() < 0.5,
+    }), ({ length, mode, strategy, visual }) => {
       const source = "x".repeat(length);
-      const should = shouldTryPatchRepair(repairInput(source, { repairMode: mode, repairStrategy: strategy }));
-      const expected = mode !== "full" && strategy !== "simplify" && length >= 4_000;
-      expectProperty(should === expected, "patch selection must match the budget policy");
+      const visualFeedback = visual ? { role: "user" as const, content: "visual feedback" } : undefined;
+      const should = shouldTryPatchRepair(repairInput(source, {
+        repairMode: mode,
+        repairStrategy: strategy,
+        visualFeedback,
+      }));
+      const expected = mode !== "full" && strategy !== "simplify" && (visual || length >= 4_000);
+      expectProperty(should === expected, "patch selection must match the budget/visual policy");
+    });
+  });
+
+  test("direct patch application re-checks edit and size limits", () => {
+    runProperty("direct patch limits", 300, (rng) => {
+      const lines = Array.from({ length: 30 }, (_, index) => `anchor_${index} = ${index};`);
+      const source = lines.join("\n");
+      const editCount = integer(rng, 0, 30);
+      const replacementLength = integer(rng, 0, 90_000);
+      return {
+        source,
+        lines,
+        editCount,
+        replacementLength,
+      };
+    }, ({ source, lines, editCount, replacementLength }) => {
+      const edits = Array.from({ length: editCount }, (_, index) => ({
+        find: lines[index]!,
+        replace: "x".repeat(replacementLength),
+      }));
+      const patch = { summary: "generated", edits };
+      const totalReplacement = edits.reduce((sum, edit) => sum + edit.replace.length, 0);
+      const oversized = edits.length > 24
+        || edits.some((edit) => edit.replace.length > 40_000)
+        || totalReplacement > 80_000;
+      let failed = false;
+      try {
+        applyScadPatch(source, patch);
+      } catch {
+        failed = true;
+      }
+      expectProperty(failed === (oversized || edits.length === 0), "applyScadPatch must enforce the same limits as parse");
+    });
+  });
+
+  test("overlapping anchors are rejected", () => {
+    runProperty("overlap rejection", 200, (rng) => {
+      const word = `abcdefghij_${integer(rng, 0, 9)}`;
+      const first = word.slice(0, 6);
+      const second = word.slice(1, 7);
+      return { source: `${word}\n`, first, second };
+    }, ({ source, first, second }) => {
+      let failed = false;
+      try {
+        applyScadPatch(source, {
+          summary: "overlap",
+          edits: [
+            { find: first, replace: `${first}!` },
+            { find: second, replace: `${second}!` },
+          ],
+        });
+      } catch {
+        failed = true;
+      }
+      expectProperty(failed, "overlapping original-source spans must be rejected");
+    });
+  });
+
+  test("empty edits are rejected rather than silently succeeding", () => {
+    runProperty("empty patch", 100, (rng) => ({ source: `value = ${integer(rng, 0, 10)};` }), ({ source }) => {
+      let failed = false;
+      try {
+        parseScadPatch(JSON.stringify({ summary: "noop", edits: [] }), source);
+      } catch {
+        failed = true;
+      }
+      expectProperty(failed, "an empty edits array must not be a successful patch");
     });
   });
 });
