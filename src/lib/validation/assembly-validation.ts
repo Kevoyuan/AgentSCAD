@@ -11,6 +11,7 @@ import type { ValidationResult } from "../mesh-validator";
 import { assessAssemblyRequirements, hasAssemblyRequirementAssertion, type AssemblyRequirementAssertion } from "./assembly-requirement-assertions";
 import {diagnoseAssemblySource,summarizeAssemblySourceDiagnostics,type AssemblySourceDiagnostics} from "../assembly/source-diagnostics";
 import { isCadamVisualProfile } from "./validation-profile";
+import { composeAssemblyStatus } from "./assembly-status";
 
 export interface AssemblyValidationResult extends ValidationResult {
   assemblyDiagnostics?:AssemblySourceDiagnostics;
@@ -100,7 +101,6 @@ export async function validateAssemblyArtifact(input: {
     if (spec.connections.some(connection => connection.type === "revolute")) layers.add("jointFrames");
     const evidence = prepared.manifest.evidence;
     const selected = Object.entries(evidence).filter(([layer]) => layers.has(layer));
-    const failures = selected.filter(([, item]) => item.status === "FAIL");
     const disconnected = prepared.manifest.partConnectivity.filter(part => part.status === "FAIL");
     const unresolvedParts = prepared.manifest.partConnectivity.filter(part => part.status !== "PASS");
     const unresolvedRequirements = benchmarkGeometryOnly ? [] : unknownsInScope(withDerivedUnknowns(contract, derived));
@@ -112,10 +112,15 @@ export async function validateAssemblyArtifact(input: {
         ]
       : [];
     const assertions = assessAssemblyRequirements(contract, spec, prepared);
-    const status = failures.length || disconnected.length || assertions.some(item => item.status === "FAIL") ? "FAIL"
-      : selected.some(([, item]) => item.status === "ERROR") || assertions.some(item => item.status === "ERROR") ? "ERROR"
-      : selected.length !== layers.size || selected.some(([, item]) => item.status !== "PASS")
-        || assertions.some(item => item.status !== "PASS") || unresolvedParts.length || unresolvedRequirements.length || uncheckedRequirements.length ? "NOT_RUN" : "PASS";
+    const status = composeAssemblyStatus({
+      selectedStatuses: selected.map(([, item]) => item.status),
+      expectedLayerCount: layers.size,
+      disconnectedCount: disconnected.length,
+      unresolvedPartCount: unresolvedParts.length,
+      unresolvedRequirementCount: unresolvedRequirements.length,
+      uncheckedRequirementCount: uncheckedRequirements.length,
+      assertionStatuses: assertions.map((item) => item.status),
+    });
     const findings = collectAssemblyFindings({ manifest: prepared.manifest, kinematics: prepared.kinematics });
     const details = selected.map(([layer, item]) => `${layer} ${item.status}: ${item.reason}`);
     details.push(...unresolvedParts.map(part => `${part.partId} connectivity ${part.status}: ${part.reason}`));

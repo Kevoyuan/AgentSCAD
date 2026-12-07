@@ -30,6 +30,13 @@ export function applyValidationProfile(
   if (profile !== "cadam-visual") return [...results];
   return results.map((result) => {
     if (!CADAM_VISUAL_NOT_APPLICABLE.has(result.rule_id)) return result;
+    // Idempotence: a second application must not prepend the explanation again.
+    if (result.status === "SKIP"
+      && result.passed === true
+      && result.is_critical === false
+      && result.message.startsWith("Skipped — not applicable to the CADAM visual profile.")) {
+      return result;
+    }
     return {
       ...result,
       passed: true,
