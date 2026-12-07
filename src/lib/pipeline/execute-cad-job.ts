@@ -31,6 +31,7 @@ import {
   clearValidationCache,
   getCriticalValidationFailures,
   validateRenderedArtifacts,
+  type ValidationResult,
 } from "@/lib/tools/validation-tool";
 import { runRepair } from "@/lib/repair/repair-controller";
 import {
@@ -88,9 +89,27 @@ export const STALE_REPAIR_LEASE_MS = 6 * 60_000;
 export function resolveMaxAutoRepairs(env: Record<string, string | undefined> = process.env): number {
   const raw = env.AGENTSCAD_MAX_AUTO_REPAIRS;
   if (raw === undefined || raw.trim() === "") return 1;
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 0) return 1;
+  const trimmed = raw.trim();
+  // Strict decimal input: "12abc" and "1.5" are configuration errors, not 12
+  // and 1. Silently accepting trailing junk makes an env typo look canonical.
+  if (!/^-?\d+$/.test(trimmed)) return 1;
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 0) return 1;
   return Math.min(parsed, 60);
+}
+
+/**
+ * In benchmark geometry-only mode the legacy A001 contract-confirmation gate is
+ * reported separately. But a measured A001 failure is still a model failure:
+ * only NOT_RUN/SKIP contract or unsupported-requirement rows are ignored.
+ */
+export function isBenchmarkModelBlocker(
+  rule: ValidationResult,
+  benchmarkGeometryOnly: boolean,
+): boolean {
+  if (!benchmarkGeometryOnly) return true;
+  if (rule.rule_id !== "A001") return true;
+  return rule.status === "FAIL" || rule.status === "ERROR";
 }
 
 /** A bounded output cut-off is retryable: the next step can ask for a smaller patch. */
@@ -1139,7 +1158,7 @@ async function runCadJob(
 
     let finalValidationResults = validationResults;
     const criticalFailures = getCriticalValidationFailures(validationResults)
-      .filter((rule) => !benchmarkGeometryOnly || rule.rule_id !== "A001");
+      .filter((rule) => isBenchmarkModelBlocker(rule, benchmarkGeometryOnly));
     const validationQuality = buildJobQuality({
       state: criticalFailures.length > 0 ? "HUMAN_REVIEW" : "DELIVERED",
       scadSource: scadCode,
@@ -1314,7 +1333,7 @@ async function runCadJob(
               });
             }
             const stillFailing = getCriticalValidationFailures(revalidationResults)
-              .filter((rule) => !benchmarkGeometryOnly || rule.rule_id !== "A001");
+              .filter((rule) => isBenchmarkModelBlocker(rule, benchmarkGeometryOnly));
             const repairQuality = buildJobQuality({
               state: stillFailing.length > 0 ? "HUMAN_REVIEW" : "DELIVERED",
               scadSource: repairedScad,

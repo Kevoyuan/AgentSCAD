@@ -92,6 +92,7 @@ export function normalizeVisualRepairReport(rawContent: string): VisualRepairRep
     : Array.isArray(parsed.issues)
       ? parsed.issues
       : parsed.passed === true
+        || (Array.isArray(parsed.missing_features) && parsed.missing_features.length > 0)
         ? []
         : null;
   if (!rawIssues) throw new Error("Vision response is missing an issues array");

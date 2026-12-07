@@ -11,6 +11,9 @@ describe("validation repair budget", () => {
     expect(resolveMaxAutoRepairs({ AGENTSCAD_MAX_AUTO_REPAIRS: "60" })).toBe(60);
     expect(resolveMaxAutoRepairs({ AGENTSCAD_MAX_AUTO_REPAIRS: "61" })).toBe(60);
     expect(resolveMaxAutoRepairs({ AGENTSCAD_MAX_AUTO_REPAIRS: "not-a-number" })).toBe(1);
+    expect(resolveMaxAutoRepairs({ AGENTSCAD_MAX_AUTO_REPAIRS: "12abc" })).toBe(1);
+    expect(resolveMaxAutoRepairs({ AGENTSCAD_MAX_AUTO_REPAIRS: "1.5" })).toBe(1);
+    expect(resolveMaxAutoRepairs({ AGENTSCAD_MAX_AUTO_REPAIRS: "0x10" })).toBe(1);
   });
 
   test("treats output truncation as retryable even when the router marks it non-retryable", () => {

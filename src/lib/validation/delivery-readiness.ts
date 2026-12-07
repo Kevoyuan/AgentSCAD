@@ -58,7 +58,9 @@ export interface DeliveryReadinessReport {
 }
 
 const FAILED_STATES = new Set(["VALIDATION_FAILED", "GEOMETRY_FAILED", "RENDER_FAILED"]);
-const ACTIVE_STATES = new Set(["SCAD_GENERATED", "RENDERED", "VALIDATED", "DEBUGGING", "REPAIRING"]);
+// VALIDATED is a completed validation state, not an in-flight pipeline state.
+// Keeping it here hid critical failures behind a "pipeline running" report.
+const ACTIVE_STATES = new Set(["SCAD_GENERATED", "RENDERED", "DEBUGGING", "REPAIRING"]);
 
 export function isSkippedValidation(result: DeliveryValidationResult): boolean {
   return getValidationEvidenceStatus(result) === "SKIP";

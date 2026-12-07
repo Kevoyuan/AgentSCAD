@@ -315,7 +315,7 @@ export function buildAssemblyRepairPrompt(input: {
 }
 
 export interface RepairViolation {
-  code: "part-removed" | "instance-removed" | "connection-removed" | "connection-changed" | "range-shrunk" | "bore-changed" | "ground-changed" | "operation-removed" | "operation-changed" | "probe-changed" | "invalid" | "requirement-relaxed";
+  code: "part-removed" | "part-added" | "part-changed" | "instance-removed" | "instance-added" | "instance-changed" | "connection-removed" | "connection-changed" | "range-shrunk" | "bore-changed" | "ground-changed" | "operation-removed" | "operation-changed" | "probe-changed" | "invalid" | "requirement-relaxed";
   message: string;
 }
 
@@ -368,13 +368,39 @@ export function assertRepairPreservesAssembly(input: {
     else if (repaired.action !== operation.action || repaired.instanceId !== operation.instanceId) violations.push({ code: "operation-changed", message: `Operation "${operation.id}" changed its action or instance.` });
   }
 
-  const afterParts = new Set(after.data.parts.map((part) => part.id));
-  for (const part of before.data.parts) {
-    if (!afterParts.has(part.id)) violations.push({ code: "part-removed", message: `Part "${part.id}" was removed.` });
+  const beforeParts = new Map(before.data.parts.map((part) => [part.id, part]));
+  const afterParts = new Map(after.data.parts.map((part) => [part.id, part]));
+  for (const part of after.data.parts) {
+    if (!beforeParts.has(part.id)) violations.push({ code: "part-added", message: `Part "${part.id}" was added; the declared part quantity changed.` });
   }
-  const afterInstances = new Set(after.data.instances.map((instance) => instance.id));
+  for (const part of before.data.parts) {
+    const repaired = afterParts.get(part.id);
+    if (!repaired) {
+      violations.push({ code: "part-removed", message: `Part "${part.id}" was removed.` });
+      continue;
+    }
+    if (repaired.selector !== part.selector
+      || repaired.source !== part.source
+      || canonicalJson(repaired.material) !== canonicalJson(part.material)) {
+      violations.push({ code: "part-changed", message: `Part "${part.id}" changed its selector, source or material.` });
+    }
+  }
+  const beforeInstances = new Map(before.data.instances.map((instance) => [instance.id, instance]));
+  const afterInstances = new Map(after.data.instances.map((instance) => [instance.id, instance]));
+  for (const instance of after.data.instances) {
+    if (!beforeInstances.has(instance.id)) violations.push({ code: "instance-added", message: `Instance "${instance.id}" was added; the declared instance quantity changed.` });
+  }
   for (const instance of before.data.instances) {
-    if (!afterInstances.has(instance.id)) violations.push({ code: "instance-removed", message: `Instance "${instance.id}" was removed.` });
+    const repaired = afterInstances.get(instance.id);
+    if (!repaired) {
+      violations.push({ code: "instance-removed", message: `Instance "${instance.id}" was removed.` });
+      continue;
+    }
+    if (repaired.partId !== instance.partId
+      || (repaired.subassemblyId ?? null) !== (instance.subassemblyId ?? null)
+      || canonicalJson(repaired.transform) !== canonicalJson(instance.transform)) {
+      violations.push({ code: "instance-changed", message: `Instance "${instance.id}" changed its part, subassembly or transform.` });
+    }
   }
   const afterConnections = new Map(after.data.connections.map((connection) => [connection.id, connection]));
   for (const connection of before.data.connections) {
@@ -383,8 +409,13 @@ export function assertRepairPreservesAssembly(input: {
       violations.push({ code: "connection-removed", message: `Connection "${connection.id}" was removed.` });
       continue;
     }
-    if (repaired.a !== connection.a || repaired.b !== connection.b || repaired.type !== connection.type) {
-      violations.push({ code: "connection-changed", message: `Connection "${connection.id}" changed its instances or type.` });
+    if (repaired.a !== connection.a
+      || repaired.b !== connection.b
+      || repaired.type !== connection.type
+      || canonicalJson(repaired.frameA) !== canonicalJson(connection.frameA)
+      || canonicalJson(repaired.frameB) !== canonicalJson(connection.frameB)
+      || canonicalJson(repaired.allowedContact) !== canonicalJson(connection.allowedContact)) {
+      violations.push({ code: "connection-changed", message: `Connection "${connection.id}" changed its instances, type, joint frame or allowed contacts.` });
     }
     if (connection.range && repaired.range) {
       const shrunk = repaired.range.max < connection.range.max || repaired.range.min > connection.range.min || repaired.range.unit !== connection.range.unit;
