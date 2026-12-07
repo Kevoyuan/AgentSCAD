@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "bench-unsupported-adversarial.v1",
+  "note": "Adversarial submissions the current checker cannot decide. They are reported as unsupported, never counted as rejected. Remove an entry when the checker can measure the missing feature or refusal as FAIL.",
+  "cases": [
+    {
+      "taskId": "v8-bored-8",
+      "submission": "adversarial-no-bores",
+      "reason": "The bore-clearance probe returns NOT_RUN when the bore is absent; the checker cannot distinguish a missing required feature from an unsupported measurement."
+    },
+    {
+      "taskId": "v8-block-bearings-8",
+      "submission": "adversarial-baseplate",
+      "reason": "The bearing-fit station cannot measure a non-cylindrical bore section on the altered baseplate; 1440 rays missed the solid. The adversarial is not measured as FAIL."
+    },
+    {
+      "taskId": "v8-block-bearings-8",
+      "submission": "adversarial-no-guides",
+      "reason": "The guide-clearance probe finds no guide face when the guides are removed; absence is not measured as FAIL."
+    },
+    {
+      "taskId": "gear-12-24",
+      "submission": "adversarial-no-marker",
+      "reason": "The marker-ratio check returns NOT_RUN when the marker is missing; absence is not measured as FAIL."
+    },
+    {
+      "taskId": "product-keyed-slider-crank-disassembly",
+      "submission": "adversarial-missing-insertions",
+      "reason": "The insertion-path check returns NOT_RUN when no insertion operations are present; absence is not measured as FAIL."
+    },
+    {
+      "taskId": "threaded-fastener-1-5",
+      "submission": "adversarial-plain-bore",
+      "reason": "The joint-frame check returns NOT_RUN when the bore is plain; the missing thread is not classified as FAIL."
+    },
+    {
+      "taskId": "hinge-45-loose",
+      "submission": "adversarial-floating",
+      "reason": "The fit check returns ERROR when the floating part cannot be located; the adversarial is not measured as FAIL."
+    },
+    {
+      "taskId": "hinge-45-loose",
+      "submission": "adversarial-fused-bore",
+      "reason": "The fit check returns ERROR when the bore is fused; the adversarial is not measured as FAIL."
+    },
+    {
+      "taskId": "slider-crank-8-28",
+      "submission": "adversarial-wrong-axis",
+      "reason": "The joint-frame check returns ERROR on the wrong axis; the adversarial is not measured as FAIL."
+    },
+    {
+      "taskId": "planetary-12-12-36",
+      "submission": "adversarial-sun-teeth",
+      "reason": "The tooth-tip measurement returns ERROR when the sun teeth are changed; the adversarial is not measured as FAIL."
+    },
+    {
+      "taskId": "planetary-3x-12-12-36",
+      "submission": "adversarial-sun-teeth",
+      "reason": "The tooth-tip measurement returns ERROR when the sun teeth are changed; the adversarial is not measured as FAIL."
+    }
+  ]
+}

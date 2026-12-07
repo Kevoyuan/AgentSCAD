@@ -39,6 +39,7 @@ function textFromContent(content: unknown): string {
 function parseUsage(value: unknown): ModelErrorEvidence["usage"] | undefined {
   if (!value || typeof value !== "object") return undefined;
   const usage = value as Record<string, unknown>;
+  const promptDetails = usage.prompt_tokens_details as Record<string, unknown> | undefined;
   const completionDetails = usage.completion_tokens_details as Record<string, unknown> | undefined;
   const parsed = {
     promptTokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined,
@@ -46,6 +47,15 @@ function parseUsage(value: unknown): ModelErrorEvidence["usage"] | undefined {
     totalTokens: typeof usage.total_tokens === "number" ? usage.total_tokens : undefined,
     reasoningTokens: typeof completionDetails?.reasoning_tokens === "number"
       ? completionDetails.reasoning_tokens
+      : undefined,
+    promptCacheHitTokens: typeof usage.prompt_cache_hit_tokens === "number"
+      ? usage.prompt_cache_hit_tokens
+      : undefined,
+    promptCacheMissTokens: typeof usage.prompt_cache_miss_tokens === "number"
+      ? usage.prompt_cache_miss_tokens
+      : undefined,
+    cachedPromptTokens: typeof promptDetails?.cached_tokens === "number"
+      ? promptDetails.cached_tokens
       : undefined,
   };
   return Object.values(parsed).some((entry) => entry !== undefined) ? parsed : undefined;

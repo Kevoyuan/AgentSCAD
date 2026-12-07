@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  buildVisualFeedbackMessage,
   independentViewReviewReason,
   normalizeVisualRepairReport,
   resolvePostRepairOutcome,
   runVisualAnalysis,
   visualRepairReportToValidationResult,
 } from "./visual-repair-controller";
+import type { VisualReviewPacket } from "./visual-review-packet";
 import { hasImageInput } from "@/lib/tools/model-router";
 
 describe("visual repair evidence", () => {
@@ -18,6 +20,48 @@ describe("visual repair evidence", () => {
       issues: [],
       missing_features: [],
     }))).toThrow("without an actionable visual issue");
+  });
+
+  test("accepts a passed response with an empty issues array or omitted issues", () => {
+    const withEmpty = normalizeVisualRepairReport(JSON.stringify({
+      passed: true, confidence: 0.9, summary: "matches", issues: [], missing_features: [],
+    }));
+    expect(withEmpty.visual_issues).toEqual([]);
+    expect(withEmpty.overall_visual_match).toBe(0.9);
+
+    const omitted = normalizeVisualRepairReport(JSON.stringify({
+      passed: true, confidence: 0.8, summary: "matches",
+    }));
+    expect(omitted.visual_issues).toEqual([]);
+    expect(omitted.overall_visual_match).toBe(0.8);
+  });
+
+  test("derives a bounded visual score from issue severity when no explicit match is returned", () => {
+    const medium = normalizeVisualRepairReport(JSON.stringify({
+      passed: false,
+      confidence: 0.9,
+      issues: [{ severity: "warning", feature: "bore ratio", message: "bore is visibly oversized" }],
+    }));
+    expect(medium.overall_visual_match).toBe(0.5);
+
+    const high = normalizeVisualRepairReport(JSON.stringify({
+      passed: false,
+      confidence: 0.9,
+      issues: [{ severity: "critical", feature: "fan", message: "fan is missing" }],
+    }));
+    expect(high.overall_visual_match).toBe(0.2);
+  });
+
+  test("does not let model confidence masquerade as a high visual-match score", () => {
+    const report = normalizeVisualRepairReport(JSON.stringify({
+      passed: false,
+      confidence: 0.98,
+      summary: "the model is a box, not a V8",
+      issues: [{ severity: "critical", feature: "V8 form", message: "box-like enclosure, not an engine" }],
+      missing_features: ["cylinder banks", "crankshaft"],
+    }));
+    expect(report.overall_visual_match).toBeLessThanOrEqual(0.3);
+    expect(report.visual_issues.some((issue) => issue.severity === "high")).toBe(true);
   });
 
   test("normalizes the blind visual-validation contract into repair issues", () => {
@@ -55,6 +99,7 @@ describe("visual repair evidence", () => {
 
     const localized = normalizeVisualRepairReport(JSON.stringify({
       confidence: 0.9,
+      overall_visual_match: 0.8,
       issues: [{
         severity: "warning", feature: "opening", message: "appears misplaced",
         view: "right", location: "center of the right wall", confidence: 0.9,
@@ -131,6 +176,55 @@ describe("visual repair evidence", () => {
       { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
     ] }])).toBe(true);
     expect(hasImageInput([{ role: "user", content: "text only" }])).toBe(false);
+  });
+
+  test("visual feedback carries issue text and the exact contact sheet", () => {
+    const report = normalizeVisualRepairReport(JSON.stringify({
+      passed: false,
+      confidence: 0.9,
+      issues: [{ severity: "critical", feature: "fan", message: "front fan is missing", view: "isometric" }],
+    }));
+    const packet = {
+      png: Buffer.from("sheet bytes"),
+      evidence: {
+        sheetSha256: "a".repeat(64),
+        quadrants: ["isometric", "front", "right", "top"],
+      },
+    } as unknown as VisualReviewPacket;
+    const message = buildVisualFeedbackMessage(report, packet);
+    expect(Array.isArray(message.content)).toBe(true);
+    const parts = message.content as Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    expect(parts.find((part) => part.type === "text")?.text).toContain("front fan is missing");
+    expect(parts.find((part) => part.type === "image_url")?.image_url?.url)
+      .toBe(`data:image/png;base64,${Buffer.from("sheet bytes").toString("base64")}`);
+    expect(parts.find((part) => part.type === "text")?.text).toContain("a".repeat(64));
+  });
+
+  test("visual feedback falls back to the single preview when no contact sheet exists", () => {
+    const report = normalizeVisualRepairReport(JSON.stringify({
+      passed: false,
+      confidence: 0.9,
+      issues: [{ severity: "critical", feature: "ring", message: "ring hides the planets" }],
+    }));
+    const message = buildVisualFeedbackMessage(report, undefined, Buffer.from("preview bytes"));
+    const parts = message.content as Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    expect(parts.find((part) => part.type === "text")?.text).toContain("single preview");
+    expect(parts.find((part) => part.type === "image_url")?.image_url?.url)
+      .toBe(`data:image/png;base64,${Buffer.from("preview bytes").toString("base64")}`);
+  });
+
+  test("advisory visual findings inform repair without blocking delivery", () => {
+    const report = normalizeVisualRepairReport(JSON.stringify({
+      passed: false,
+      confidence: 0.9,
+      issues: [{ severity: "critical", feature: "fan", message: "front fan is missing" }],
+    }));
+    const gate = visualRepairReportToValidationResult(report);
+    const advisory = visualRepairReportToValidationResult(report, { advisory: true });
+    expect(gate.is_critical).toBe(true);
+    expect(advisory.status).toBe("FAIL");
+    expect(advisory.is_critical).toBe(false);
+    expect(advisory.message).toContain("Advisory only");
   });
 
   test("visual analysis fails closed unless exactly one bounded image source is supplied", async () => {

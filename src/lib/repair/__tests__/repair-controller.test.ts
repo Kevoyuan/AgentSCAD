@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { assertRepairCompletionUsable, buildRepairPrompt } from "@/lib/repair/repair-controller";
+import { assertRepairCompletionUsable, buildRepairPrompt, runRepair } from "@/lib/repair/repair-controller";
 import type { ModelCompletionResponse } from "@/lib/tools/model-router";
+import type { MimoMessage } from "@/lib/mimo";
 
 function completion(overrides: Partial<ModelCompletionResponse> = {}): ModelCompletionResponse {
   return {
@@ -135,4 +136,70 @@ describe("measured assembly failures in the repair prompt", () => {
     // The existing goal wording is still there, so the block is additive.
     expect(prompt).toContain("Fix ONLY the failed validation checks listed above.");
   });
+});
+
+test("repair inserts visual feedback before the repair prompt without dropping the system message", async () => {
+  const feedback: MimoMessage = {
+    role: "user",
+    content: [
+      { type: "text", text: "Visual feedback: the front fan is missing." },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
+    ],
+  };
+  let seen: MimoMessage[] = [];
+  const result = await runRepair({
+    originalRequest: "make a turbofan",
+    partFamily: "unknown",
+    currentScadCode: "wall = 1;\nmodule generated_part() { cube([10,10,wall]); }\ngenerated_part();\n",
+    validationResults: [{
+      rule_id: "V001", rule_name: "Visual Design Intent Match", level: "SEMANTIC",
+      passed: false, status: "FAIL", is_critical: false, message: "front fan is missing",
+    }],
+    visualFeedback: feedback,
+  }, {
+    complete: (async (request: { messages: MimoMessage[] }) => {
+      seen = request.messages;
+      return completion({ content: "// repaired\nwall = 1;\nmodule generated_part() { cube([10,10,wall]); }\ngenerated_part();\n" });
+    }) as never,
+  });
+
+  expect(seen[0]?.role).toBe("system");
+  expect(seen[1]).toEqual(feedback);
+  expect(seen[2]?.role).toBe("user");
+  expect(String(seen[2]?.content)).toContain("Visual Evidence");
+  expect(String(seen[2]?.content)).toContain("V001");
+  // The image is used for this attempt only; later repair turns keep the text
+  // findings but not the base64 contact sheet.
+  expect(JSON.stringify(result.repairMeta.conversation)).not.toContain("image_url");
+});
+
+test("repair continues the same conversation instead of starting a fresh thread", async () => {
+  const history: MimoMessage[] = [
+    { role: "system", content: "repair system" },
+    { role: "user", content: "original request and first source" },
+    { role: "assistant", content: "first candidate" },
+  ];
+  let seen: MimoMessage[] = [];
+  const result = await runRepair({
+    originalRequest: "make a 10 mm cube with a 2 mm wall",
+    partFamily: "unknown",
+    currentScadCode: "wall = 1;\nmodule generated_part() { cube([10,10,wall]); }\ngenerated_part();\n",
+    validationResults: [{
+      rule_id: "R001", rule_name: "Minimum Wall Thickness", level: "ENGINEERING",
+      passed: false, status: "FAIL", is_critical: true, message: "wall is too thin",
+    }],
+    conversation: history,
+  }, {
+    complete: (async (request: { messages: MimoMessage[] }) => {
+      seen = request.messages;
+      return completion({ content: "// repaired\nwall = 2;\nmodule generated_part() { cube([10,10,wall]); }\ngenerated_part();\n" });
+    }) as never,
+  });
+
+  expect(seen.slice(0, 3)).toEqual(history);
+  expect(seen).toHaveLength(4);
+  expect(seen[3]?.role).toBe("user");
+  expect(result.repairMeta.conversation?.slice(0, 3)).toEqual(history);
+  expect(result.repairMeta.conversation?.at(-1)?.role).toBe("assistant");
+  expect(result.repairMeta.assistantResponse).toContain("wall = 2;");
 });

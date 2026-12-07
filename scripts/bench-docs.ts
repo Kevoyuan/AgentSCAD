@@ -15,6 +15,9 @@ export interface MatrixFamily {
   cases: number;
   references: number;
   adversarial: number;
+  rejected?: number;
+  unresolved?: number;
+  unsupported?: number;
   unscored: number;
   passed: number;
   failed: number;
@@ -49,6 +52,7 @@ export function validateMatrix(value: unknown): BenchMatrix {
       if (typeof field !== "number" || !Number.isFinite(field)) throw new Error(`families[${index}].${name} must be a number`);
       return field;
     };
+    const optionalNumber = (field: unknown, name: string) => field === undefined ? undefined : number(field, name);
     if (typeof row.family !== "string" || !/^[a-z0-9]+$/.test(row.family)) throw new Error(`families[${index}].family is invalid`);
     return {
       family: row.family,
@@ -59,6 +63,9 @@ export function validateMatrix(value: unknown): BenchMatrix {
       cases: number(row.cases, "cases"),
       references: number(row.references, "references"),
       adversarial: number(row.adversarial, "adversarial"),
+      rejected: optionalNumber(row.rejected, "rejected"),
+      unresolved: optionalNumber(row.unresolved, "unresolved"),
+      unsupported: optionalNumber(row.unsupported, "unsupported"),
       unscored: number(row.unscored, "unscored"),
       passed: number(row.passed, "passed"),
       failed: number(row.failed, "failed"),
@@ -80,12 +87,15 @@ export function validateMatrix(value: unknown): BenchMatrix {
   };
 }
 
-export function totals(matrix: BenchMatrix): { cases: number; references: number; adversarial: number; unscored: number; passed: number; failed: number; notRun: number; layersPassed: number; layersObserved: number } {
+export function totals(matrix: BenchMatrix): { cases: number; references: number; adversarial: number; rejected: number; unresolved: number; unsupported: number; unscored: number; passed: number; failed: number; notRun: number; layersPassed: number; layersObserved: number } {
   const sum = (pick: (row: MatrixFamily) => number) => matrix.families.reduce((total, row) => total + pick(row), 0);
   return {
     cases: sum((row) => row.cases),
     references: sum((row) => row.references),
     adversarial: sum((row) => row.adversarial),
+    rejected: sum((row) => row.rejected ?? 0),
+    unresolved: sum((row) => row.unresolved ?? 0),
+    unsupported: sum((row) => row.unsupported ?? 0),
     unscored: sum((row) => row.unscored),
     passed: sum((row) => row.passed),
     failed: sum((row) => row.failed),
@@ -95,12 +105,20 @@ export function totals(matrix: BenchMatrix): { cases: number; references: number
   };
 }
 
+function hasSelfCheckCounts(matrix: BenchMatrix): boolean {
+  return matrix.families.some((row) => row.rejected !== undefined || row.unresolved !== undefined || row.unsupported !== undefined);
+}
+
 export function renderMatrixTable(matrix: BenchMatrix): string {
-  const header = "family       self-check cases  refs  adv   unscored  pass  fail  not-run  layers   ";
-  const lines = matrix.families.map((row) =>
-    `${row.family.padEnd(12)} ${row.selfCheck.padEnd(10)} ${String(row.cases).padEnd(5)} ${String(row.references).padEnd(5)} ${String(row.adversarial).padEnd(5)} ${String(row.unscored).padEnd(9)} ${String(row.passed).padEnd(5)} ${String(row.failed).padEnd(5)} ${String(row.notRun).padEnd(8)} ${row.layers.passed}/${row.layers.observed}`.trimEnd(),
+  const withCounts = hasSelfCheckCounts(matrix);
+  const header = withCounts
+    ? "family       self-check cases  refs  adv   rej   unres  unsup  unscored  pass  fail  not-run  layers"
+    : "family       self-check cases  refs  adv   unscored  pass  fail  not-run  layers";
+  const lines = matrix.families.map((row) => withCounts
+    ? `${row.family.padEnd(12)} ${row.selfCheck.padEnd(10)} ${String(row.cases).padEnd(5)} ${String(row.references).padEnd(5)} ${String(row.adversarial).padEnd(5)} ${String(row.rejected ?? 0).padEnd(5)} ${String(row.unresolved ?? 0).padEnd(6)} ${String(row.unsupported ?? 0).padEnd(6)} ${String(row.unscored).padEnd(9)} ${String(row.passed).padEnd(5)} ${String(row.failed).padEnd(5)} ${String(row.notRun).padEnd(8)} ${row.layers.passed}/${row.layers.observed}`.trimEnd()
+    : `${row.family.padEnd(12)} ${row.selfCheck.padEnd(10)} ${String(row.cases).padEnd(5)} ${String(row.references).padEnd(5)} ${String(row.adversarial).padEnd(5)} ${String(row.unscored).padEnd(9)} ${String(row.passed).padEnd(5)} ${String(row.failed).padEnd(5)} ${String(row.notRun).padEnd(8)} ${row.layers.passed}/${row.layers.observed}`.trimEnd(),
   );
-  return [header.trimEnd(), "-".repeat(94), ...lines].join("\n");
+  return [header.trimEnd(), "-".repeat(withCounts ? 113 : 94), ...lines].join("\n");
 }
 
 export function renderTotals(matrix: BenchMatrix, extras: { generatedAt?: string } = {}): string {
@@ -111,7 +129,10 @@ export function renderTotals(matrix: BenchMatrix, extras: { generatedAt?: string
     ? ` Rows for unchanged families are carried from the recorded full gate${matrix.provenance.baseGeneratedAt ? ` (${matrix.provenance.baseGeneratedAt})` : ""}; refreshed in this matrix: ${matrix.provenance.refreshedFamilies.join(", ")}.`
     : "";
   const coverage = unverified.length > 0 ? ` Totals exclude ${unverified.length} unverified families.` : "";
-  return `overall: ${matrix.overall || "UNKNOWN"}; **${t.cases} cases** — ${t.references} reference, ${t.adversarial} adversarial, ${t.unscored} unscored; ${t.passed} PASS / ${t.failed} FAIL-or-ERROR / ${t.notRun} NOT_RUN; **${t.layersPassed}/${t.layersObserved}** observed layer entries.${stamp}${provenance}${coverage} This paragraph and the matrix above are generated from \`bench/matrix.json\` by \`bun run bench:docs\`; do not hand-edit them.`;
+  const adversarialDetail = hasSelfCheckCounts(matrix)
+    ? ` (${t.rejected} rejected, ${t.unsupported} unsupported, ${t.unresolved} unresolved)`
+    : "";
+  return `overall: ${matrix.overall || "UNKNOWN"}; **${t.cases} cases** — ${t.references} reference, ${t.adversarial} adversarial${adversarialDetail}, ${t.unscored} unscored; ${t.passed} PASS / ${t.failed} FAIL-or-ERROR / ${t.notRun} NOT_RUN; **${t.layersPassed}/${t.layersObserved}** observed layer entries.${stamp}${provenance}${coverage} This paragraph and the matrix above are generated from \`bench/matrix.json\` by \`bun run bench:docs\`; do not hand-edit them.`;
 }
 
 function spliceBlock(document: string, start: string, end: string, body: string, file: string): string {

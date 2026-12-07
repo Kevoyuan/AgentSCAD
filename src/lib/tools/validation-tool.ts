@@ -13,6 +13,7 @@ import { checkComponents } from "@/lib/validation/component-check";
 import { checkDegenerateGeometry } from "@/lib/validation/degeneracy-check";
 import { checkHoleTargets } from "@/lib/validation/hole-check";
 import { computeReport } from "@/lib/validation/report";
+import { applyValidationProfile, resolveValidationProfile } from "@/lib/validation/validation-profile";
 import type { ValidationCheck, ValidationReport } from "@/lib/validation/validation-types";
 import type { CadValidationTargets } from "@/lib/harness/types";
 import { cleanupArtifactWorkspace } from "@/lib/tools/artifact-store";
@@ -67,7 +68,9 @@ async function runRenderedValidation(
   input: ValidateRenderedInput
 ): Promise<ValidationResult[]> {
   const rawMeshResults = await validateStl(input.stlFilePath, input.wallThickness, input.jobId);
-  const meshResults = input.validationTargets?.manufacturing_mode === "display"
+  const displayMode = input.validationTargets?.manufacturing_mode === "display"
+    || process.env.AGENTSCAD_VALIDATION_MODE === "display";
+  const meshResults = displayMode
     ? rawMeshResults.map((rule) => rule.rule_id === "R001"
       ? { ...rule, passed: false, status: "SKIP" as const, is_critical: false,
           message: "Skipped — FDM wall thickness is not applicable to the explicitly requested display model" }
@@ -115,7 +118,36 @@ async function runRenderedValidation(
   }));
 
   const assemblyResults = await validateAssemblyArtifact(input);
-  return [...meshResults, ...visualResults, ...additionalResults, ...assemblyResults];
+  return promoteActionableCompileWarnings(
+    applyValidationProfile(
+      [...meshResults, ...visualResults, ...additionalResults, ...assemblyResults],
+      resolveValidationProfile(),
+    ),
+  );
+}
+
+const ACTIONABLE_COMPILE_WARNING = /not closed|CGAL error|assertion violation|parser error|unable to convert points/i;
+
+/**
+ * OpenSCAD reports a non-closed mesh or a CGAL conversion failure as a warning
+ * even though it is a measured geometry defect. Keep the measured text, but let
+ * the repair loop act on it instead of treating it as a benign warning.
+ */
+export function promoteActionableCompileWarnings(
+  results: readonly ValidationResult[],
+): ValidationResult[] {
+  return results.map((result) => {
+    if (result.rule_id !== "C001" || result.status !== "WARN") return result;
+    if (!ACTIONABLE_COMPILE_WARNING.test(result.message)) return result;
+    return {
+      ...result,
+      passed: false,
+      status: "FAIL",
+      is_critical: true,
+      level: "ENGINEERING",
+      message: `${result.message} This warning describes a measured mesh defect, not a benign compile warning.`,
+    };
+  });
 }
 
 export function getCriticalValidationFailures(results: ValidationResult[]): ValidationResult[] {

@@ -54,6 +54,12 @@ export interface ModelCompletionResponse {
     completionTokens?: number;
     totalTokens?: number;
     reasoningTokens?: number;
+    /** DeepSeek disk-cache hit tokens. */
+    promptCacheHitTokens?: number;
+    /** DeepSeek disk-cache miss tokens. */
+    promptCacheMissTokens?: number;
+    /** OpenAI-compatible prompt_tokens_details.cached_tokens. */
+    cachedPromptTokens?: number;
   };
 }
 
@@ -105,6 +111,15 @@ export function unpackProviderChatCompletionDetailed(
       totalTokens: typeof u.total_tokens === "number" ? u.total_tokens : undefined,
       reasoningTokens: typeof completionDetails?.reasoning_tokens === "number"
         ? completionDetails.reasoning_tokens
+        : undefined,
+      promptCacheHitTokens: typeof u.prompt_cache_hit_tokens === "number"
+        ? u.prompt_cache_hit_tokens
+        : undefined,
+      promptCacheMissTokens: typeof u.prompt_cache_miss_tokens === "number"
+        ? u.prompt_cache_miss_tokens
+        : undefined,
+      cachedPromptTokens: typeof promptDetails?.cached_tokens === "number"
+        ? promptDetails.cached_tokens
         : undefined,
     };
   }

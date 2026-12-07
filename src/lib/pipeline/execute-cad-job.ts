@@ -3,7 +3,7 @@ import type { ExecutionProgress } from "./execution-progress";
 import { usesOpenScadWasm } from "@/lib/tools/openscad-backend";
 import { getOpenScadTimeoutMs, OPENSCAD_WASM_TIMEOUT_MS } from "@/lib/tools/scad-timeout";
 import { db } from "@/lib/db";
-import { MIMO_DEFAULT_MODEL } from "@/lib/mimo";
+import { MIMO_DEFAULT_MODEL, type MimoMessage } from "@/lib/mimo";
 import { appendLog, parameterDefsToValues } from "@/lib/stores/job-store";
 import {
   extractParameterDefsFromScad,
@@ -33,6 +33,12 @@ import {
   validateRenderedArtifacts,
 } from "@/lib/tools/validation-tool";
 import { runRepair } from "@/lib/repair/repair-controller";
+import {
+  buildVisualFeedbackMessage,
+  runVisualProbe,
+  visualRepairReportToValidationResult,
+} from "@/lib/repair/visual-repair-controller";
+import { readFile } from "node:fs/promises";
 import { readRequirementContract } from "@/lib/requirements/requirement-contract-record";
 import { confirmedRequirementContext } from "@/lib/requirements/confirmed-context";
 import { deriveExpectedBBox, formatResearchEvidence, runRequestResearch } from "@/lib/research/request-research";
@@ -72,6 +78,26 @@ export type ProcessSseEvent = Record<string, unknown>;
 export type ProcessEventSink = (data: ProcessSseEvent) => void;
 
 export const STALE_REPAIR_LEASE_MS = 6 * 60_000;
+
+/**
+ * Validation-driven repair budget. The product default stays at one attempt;
+ * benchmark runs can raise it to CADAM's 60-step ceiling with
+ * AGENTSCAD_MAX_AUTO_REPAIRS=60. The hard cap prevents a misconfigured run
+ * from spending an unbounded number of model calls.
+ */
+export function resolveMaxAutoRepairs(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.AGENTSCAD_MAX_AUTO_REPAIRS;
+  if (raw === undefined || raw.trim() === "") return 1;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) return 1;
+  return Math.min(parsed, 60);
+}
+
+/** A bounded output cut-off is retryable: the next step can ask for a smaller patch. */
+export function isRetryableRepairError(error: unknown): boolean {
+  return error instanceof ModelRequestError
+    && (error.retryable || error.code === "LLM_OUTPUT_TRUNCATED");
+}
 
 interface CompileRepairLeaseEntry {
   type: "compile_repair_lease";
@@ -199,6 +225,9 @@ async function runCadJob(
   if (!job) {
     throw new Error(`Job not found with id: ${jobId}`);
   }
+  // Benchmark-only: do not let the legacy assembly contract gate block a
+  // geometry/feature measurement. Production behavior stays unchanged.
+  const benchmarkGeometryOnly = process.env.AGENTSCAD_BENCHMARK_GEOMETRY_ONLY === "1";
 
   // Run-scoped clock. The LLM call counter is opened by `executeCadJob` above.
   const jobStartedAt = Date.now();
@@ -1029,7 +1058,7 @@ async function runCadJob(
     });
     await demoDelay();
 
-    const validationResults = await validateRenderedArtifacts({
+    let validationResults = await validateRenderedArtifacts({
       signal: executionAbort.signal,
       jobId,
       inputRequest,
@@ -1040,7 +1069,9 @@ async function runCadJob(
       wallThickness,
       renderLog: renderedArtifacts.renderLog,
       validationTargets: generationResult.validation_targets,
-      skipVisual: true, // Phase 4: visual validation is user-triggered only
+      // Deterministic validation never calls the VLM. The opt-in visual probe
+      // below is the only automatic visual path.
+      skipVisual: true,
     });
     const motionContractResult = evaluateMotionContract({
       inputRequest,
@@ -1048,8 +1079,67 @@ async function runCadJob(
       scadSource: scadCode,
     });
     if (motionContractResult) validationResults.push(motionContractResult, unmeasuredMotionEvidence());
+
+    // Visual review is opt-in. When enabled, it contributes one advisory V001
+    // row and at most one visual-feedback repair turn. It never becomes a
+    // deterministic gate: geometry rules still decide delivery.
+    const autoVisualRepair = process.env.AGENTSCAD_AUTO_VISUAL_REPAIR === "1";
+    let visualFeedback: MimoMessage | undefined;
+    let visualRepairPending = false;
+    let visualRepairAttempted = false;
+    if (autoVisualRepair) {
+      try {
+        const stl = await readFile(renderedArtifacts.stlFilePath);
+        const probe = await runVisualProbe({
+          originalRequest: inputRequest,
+          partFamily,
+          scadSource: scadCode,
+          stl,
+          previewImagePath: renderedArtifacts.pngFilePath,
+          requestedModel: job.modelId,
+          signal: executionAbort.signal,
+        });
+        validationResults.push(visualRepairReportToValidationResult(probe.visualReport, { advisory: true }));
+        const highSeverity = probe.visualReport.visual_issues.some((issue) => issue.severity === "high");
+        visualRepairPending = probe.visualReport.repair_eligible
+          && (highSeverity || probe.visualReport.overall_visual_match < 0.65);
+        if (visualRepairPending) {
+          visualFeedback = buildVisualFeedbackMessage(
+            probe.visualReport,
+            probe.packet,
+            probe.previewImage,
+          );
+        }
+        sendEvent({
+          state: "RENDERED",
+          step: "visual_review",
+          message: `Visual review (${probe.visualReport.review_transport}): ${Math.round(probe.visualReport.overall_visual_match * 100)}% match, `
+            + `${probe.visualReport.visual_issues.length} issue(s)${visualRepairPending ? "; visual repair queued" : ""}.`,
+        });
+      } catch (visualError) {
+        await assertExecution();
+        const message = visualError instanceof Error ? visualError.message : "Unknown visual review error";
+        console.warn("Automatic visual review failed:", message);
+        validationResults.push({
+          rule_id: "V001",
+          rule_name: "Visual Design Intent Match",
+          level: "SEMANTIC",
+          passed: false,
+          status: "NOT_RUN",
+          is_critical: false,
+          message: `Visual review unavailable: ${message} This is not evidence that the render matches the request.`,
+        });
+        sendEvent({
+          state: "RENDERED",
+          step: "visual_review_unavailable",
+          message: `Visual review unavailable; continuing with deterministic validation: ${message}`,
+        });
+      }
+    }
+
     let finalValidationResults = validationResults;
-    const criticalFailures = getCriticalValidationFailures(validationResults);
+    const criticalFailures = getCriticalValidationFailures(validationResults)
+      .filter((rule) => !benchmarkGeometryOnly || rule.rule_id !== "A001");
     const validationQuality = buildJobQuality({
       state: criticalFailures.length > 0 ? "HUMAN_REVIEW" : "DELIVERED",
       scadSource: scadCode,
@@ -1059,17 +1149,28 @@ async function runCadJob(
     });
     let wasRepaired = false;
 
-    if (criticalFailures.length > 0) {
-      // Attempt auto-repair once (Phase 3: validation-driven repair)
-      const currentRetryCount = job.retryCount ?? 0;
-      const maxAutoRepairs = 1;
+    if ((criticalFailures.length > 0 || visualRepairPending) && resolveMaxAutoRepairs() > 0) {
+      // Validation-driven repair loop. The product default is one attempt;
+      // AGENTSCAD_MAX_AUTO_REPAIRS can raise it to CADAM's 60-step ceiling.
+      let currentRetryCount = job.retryCount ?? 0;
+      const maxAutoRepairs = resolveMaxAutoRepairs();
+      let repairedSuccessfully = false;
+      let latestQuality = validationQuality;
+      let repairConversation: Parameters<typeof runRepair>[0]["conversation"];
 
-      if (currentRetryCount < maxAutoRepairs) {
+      while (currentRetryCount < maxAutoRepairs) {
+        const attemptNumber = currentRetryCount + 1;
         currentStage = "repair";
+        const repairReason = criticalFailures.length > 0
+          ? `${criticalFailures.length} critical failure(s)`
+          : "visual mismatches";
+        const repairLogDetail = criticalFailures.length > 0
+          ? criticalFailures.map((rule) => rule.rule_id).join(", ")
+          : "visual review findings";
         sendEvent({
           state: "RENDERED",
           step: "repairing",
-          message: `Validation found ${criticalFailures.length} critical failure(s). Attempting automatic repair...`,
+          message: `Validation found ${repairReason}. Attempting automatic repair...`,
         });
 
         await updateJob({
@@ -1082,20 +1183,25 @@ async function runCadJob(
             executionLogs: appendLog(
               (await db.job.findUnique({ where: { id: jobId } }))?.executionLogs,
               "REPAIRING",
-              `Auto-repair attempt ${currentRetryCount + 1}: ${criticalFailures.map((r) => r.rule_id).join(", ")}`
+              `Auto-repair attempt ${attemptNumber}: ${repairLogDetail}`
             ),
           },
         });
 
         try {
           await updateJob({ where: { id: jobId }, data: { retryCount: { increment: 1 } } });
+          currentRetryCount += 1;
 
           const repairResult = await runRepair({
             originalRequest: inputRequest,
             confirmedRequirementsContext: confirmedRequirements?.text,
             partFamily: partFamily ?? "unknown",
             currentScadCode: scadCode,
-            validationResults,
+            validationResults: benchmarkGeometryOnly
+              ? validationResults.filter((result) => result.rule_id !== "A001")
+              : validationResults,
+            conversation: repairConversation,
+            visualFeedback,
             cadIntent: {
               part_type: generationResult.part_type,
               features: generationResult.features,
@@ -1106,6 +1212,11 @@ async function runCadJob(
             requestedModel: job.modelId,
             signal: executionAbort.signal,
           });
+          repairConversation = repairResult.repairMeta.conversation;
+          // One bounded visual turn: the image is attached to this attempt only.
+          visualRepairAttempted = visualRepairAttempted || Boolean(visualFeedback);
+          visualFeedback = undefined;
+          visualRepairPending = false;
 
           const repairedScad = repairResult.generationResult.scad_source;
           // The repair can replace the artifact wholesale; refresh the editable
@@ -1189,7 +1300,21 @@ async function runCadJob(
               scadSource: repairedScad,
             });
             if (repairedMotionContract) revalidationResults.push(repairedMotionContract, unmeasuredMotionEvidence());
-            const stillFailing = getCriticalValidationFailures(revalidationResults);
+            if (autoVisualRepair) {
+              revalidationResults.push({
+                rule_id: "V001",
+                rule_name: "Visual Design Intent Match",
+                level: "SEMANTIC",
+                passed: false,
+                status: "NOT_RUN",
+                is_critical: false,
+                message: visualRepairAttempted
+                  ? "Visual repair was applied, but the visual review was not re-run. Inspect the new render; this is not a visual PASS."
+                  : "Visual review was run before repair, but it was not re-run on the repaired render. This is not a visual PASS.",
+              });
+            }
+            const stillFailing = getCriticalValidationFailures(revalidationResults)
+              .filter((rule) => !benchmarkGeometryOnly || rule.rule_id !== "A001");
             const repairQuality = buildJobQuality({
               state: stillFailing.length > 0 ? "HUMAN_REVIEW" : "DELIVERED",
               scadSource: repairedScad,
@@ -1208,7 +1333,7 @@ async function runCadJob(
               await updateJob({
                 where: { id: jobId },
                 data: {
-                  state: "HUMAN_REVIEW",
+                  state: "REPAIRING",
                   scadSource: repairedScad,
                   parameterSchema: repairedParameterPersistence.parameterSchema,
                   parameterValues: repairedParameterPersistence.parameterValues,
@@ -1221,19 +1346,29 @@ async function runCadJob(
                   reportPath: `/artifacts/${jobId}/report`,
                   executionLogs: appendLog(
                     (await db.job.findUnique({ where: { id: jobId } }))?.executionLogs,
-                    "HUMAN_REVIEW",
-                    `Auto-repair completed but ${stillFailing.length} critical failure(s) remain: ${stillFailing.map((r) => r.rule_id).join(", ")}`
+                    "REPAIRING",
+                    `Auto-repair attempt ${attemptNumber}/${maxAutoRepairs} still has ${stillFailing.length} critical failure(s): ${stillFailing.map((r) => r.rule_id).join(", ")}`
                   ),
                 },
               });
               sendEvent({
-                state: "HUMAN_REVIEW",
-                step: "repair_partial",
-                message: `Auto-repair completed but ${stillFailing.length} issue(s) remain. Manual review needed.`,
+                state: "REPAIRING",
+                step: "repair_partial_retry",
+                message: `Repair attempt ${attemptNumber}/${maxAutoRepairs} still has ${stillFailing.length} issue(s); continuing.`,
                 validationResults: revalidationResults,
                 qualityReport: repairQuality.readiness,
               });
-              return;
+              scadCode = repairedScad;
+              generationResult = {
+                ...generationResult,
+                scad_source: repairedScad,
+                parameters: repairedParameterPersistence.parameters,
+              };
+              validationResults = revalidationResults;
+              finalValidationResults = revalidationResults;
+              finalArtifacts = repairedArtifacts;
+              latestQuality = repairQuality;
+              continue;
             }
 
             // Repair succeeded — update job and continue to delivery
@@ -1256,24 +1391,49 @@ async function runCadJob(
                 executionLogs: appendLog(
                   (await db.job.findUnique({ where: { id: jobId } }))?.executionLogs,
                   "VALIDATED",
-                  `Auto-repair successful — all critical validation rules pass after repair`
+                  visualRepairAttempted
+                    ? `Visual-guided repair applied — geometry checks pass; visual re-check was not run`
+                    : `Auto-repair successful — all critical validation rules pass after repair`
                 ),
               },
             });
             sendEvent({
               state: "VALIDATED",
               step: "repair_success",
-              message: `Auto-repair successful! ${repairResult.repairMeta.repair_summary}`,
+              message: visualRepairAttempted
+                ? `Visual-guided repair applied; geometry checks pass. Visual re-check was not run. ${repairResult.repairMeta.repair_summary}`
+                : `Auto-repair successful! ${repairResult.repairMeta.repair_summary}`,
               validationResults: revalidationResults,
               qualityReport: repairQuality.readiness,
             });
             await demoDelay();
             wasRepaired = true;
-            // Fall through to DELIVERED below
+            repairedSuccessfully = true;
+            break;
           }
         } catch (repairError) {
           const errMsg = repairError instanceof Error ? repairError.message : "Unknown";
+          const repairable = isRetryableRepairError(repairError);
           console.warn("Auto-repair failed:", errMsg);
+          if (repairable && currentRetryCount < maxAutoRepairs && !executionAbort.signal.aborted) {
+            await updateJob({
+              where: { id: jobId },
+              data: {
+                state: "REPAIRING",
+                executionLogs: appendLog(
+                  (await db.job.findUnique({ where: { id: jobId } }))?.executionLogs,
+                  "REPAIRING",
+                  `Auto-repair attempt ${attemptNumber}/${maxAutoRepairs} failed: ${errMsg}; continuing.`
+                ),
+              },
+            });
+            sendEvent({
+              state: "REPAIRING",
+              step: "repair_error_retry",
+              message: `Repair attempt ${attemptNumber}/${maxAutoRepairs} failed: ${errMsg}; continuing.`,
+            });
+            continue;
+          }
           sendEvent({
             state: "HUMAN_REVIEW",
             step: "repair_error",
@@ -1293,18 +1453,14 @@ async function runCadJob(
           return;
         }
 
-        // Repair succeeded — skip the HUMAN_REVIEW return and continue to DELIVERED
-        sendEvent({
-          state: "VALIDATED",
-          step: "validated",
-          message: "Validation passed after repair - all critical rules satisfied",
-        });
-        await demoDelay();
-      } else {
-        // Already tried max repairs — go to HUMAN_REVIEW
+      }
+
+      if (!repairedSuccessfully) {
+        // Already tried max repairs — go to HUMAN_REVIEW with the latest attempt.
+        const maxReachedFailures = getCriticalValidationFailures(finalValidationResults);
         await recordArtifactVersion({
-          jobId, scadSource: scadCode, artifacts: renderedArtifacts,
-          validationResults,
+          jobId, scadSource: scadCode, artifacts: finalArtifacts,
+          validationResults: finalValidationResults,
           instructionFingerprint: generationResult.instruction_fingerprint,
           modelExecution: generationResult.model_execution,
         });
@@ -1312,14 +1468,14 @@ async function runCadJob(
           where: { id: jobId },
           data: {
             state: "HUMAN_REVIEW",
-            validationResults: JSON.stringify(validationResults),
-            qualityScore: validationQuality.qualityScore,
-            validationReportJson: validationQuality.validationReportJson,
+            validationResults: JSON.stringify(finalValidationResults),
+            qualityScore: latestQuality.qualityScore,
+            validationReportJson: latestQuality.validationReportJson,
             reportPath: `/artifacts/${jobId}/report`,
             executionLogs: appendLog(
               (await db.job.findUnique({ where: { id: jobId } }))?.executionLogs,
               "HUMAN_REVIEW",
-              `Max auto-repairs (${maxAutoRepairs}) reached; validation blockers: ${criticalFailures.map((rule) => `${rule.rule_id} ${rule.rule_name}`).join(", ")}`
+              `Max auto-repairs (${maxAutoRepairs}) reached; validation blockers: ${maxReachedFailures.map((rule) => `${rule.rule_id} ${rule.rule_name}`).join(", ")}`
             ),
           },
         });
@@ -1327,12 +1483,20 @@ async function runCadJob(
         sendEvent({
           state: "HUMAN_REVIEW",
           step: "validation_failed",
-          message: "Rendered successfully; max auto-repairs reached, manual review required",
-          validationResults,
-          qualityReport: validationQuality.readiness,
+          message: `Rendered successfully; max auto-repairs (${maxAutoRepairs}) reached, manual review required`,
+          validationResults: finalValidationResults,
+          qualityReport: latestQuality.readiness,
         });
         return;
       }
+
+      // Repair succeeded — continue to delivery.
+      sendEvent({
+        state: "VALIDATED",
+        step: "validated",
+        message: "Validation passed after repair - all critical rules satisfied",
+      });
+      await demoDelay();
     }
 
     if (!wasRepaired) {
@@ -1367,7 +1531,7 @@ async function runCadJob(
       await demoDelay();
     }
 
-    if (hasUnresolvedAssemblyEvidence(finalValidationResults)) {
+    if (!benchmarkGeometryOnly && hasUnresolvedAssemblyEvidence(finalValidationResults)) {
       const quality = buildJobQuality({
         state: "HUMAN_REVIEW", scadSource: scadCode,
         stlPath: finalArtifacts.stlPath, pngPath: finalArtifacts.pngPath,

@@ -39,23 +39,23 @@ is a public self-check, not independent hidden evaluation, model ability or phys
 function.
 
 <!-- BENCH-GATE-SUMMARY:START -->
-family       self-check cases  refs  adv   unscored  pass  fail  not-run  layers
-----------------------------------------------------------------------------------------------
-assembly     OK         20    6     8     6         12    8     0        104/120
-gear         OK         6     1     5     0         1     4     1        7/12
-slider       OK         17    3     14    0         3     14    0        51/77
-l4           OK         5     1     4     0         1     4     0        14/25
-twin         OK         6     1     5     0         1     5     0        11/24
-vtwin        OK         5     1     4     0         1     4     0        11/20
-declaration  OK         4     1     3     0         1     3     0        7/20
-v8           OK         20    3     17    0         3     15    2        93/119
-planetary    OK         4     1     3     0         1     3     0        4/8
-planetary3   OK         4     1     3     0         1     3     0        4/8
-product      OK         21    5     16    0         5     15    1        81/135
-thread       OK         8     2     6     0         2     5     1        25/35
-cam          OK         5     1     4     0         1     4     0        10/15
+family       self-check cases  refs  adv   rej   unres  unsup  unscored  pass  fail  not-run  layers
+-----------------------------------------------------------------------------------------------------------------
+assembly     OK         20    6     8     6     0      2      6         12    8     0        104/120
+gear         OK         6     1     5     4     0      1      0         1     4     1        7/12
+slider       OK         17    3     14    13    0      1      0         3     14    0        51/77
+l4           OK         5     1     4     4     0      0      0         1     4     0        14/25
+twin         OK         6     1     5     5     0      0      0         1     5     0        11/24
+vtwin        OK         5     1     4     4     0      0      0         1     4     0        11/20
+declaration  OK         4     1     3     3     0      0      0         1     3     0        7/20
+v8           OK         21    3     18    15    0      3      0         3     16    2        98/125
+planetary    OK         4     1     3     2     0      1      0         1     3     0        4/8
+planetary3   OK         4     1     3     2     0      1      0         1     3     0        4/8
+product      OK         21    5     16    15    0      1      0         5     15    1        81/135
+thread       OK         8     2     6     5     0      1      0         2     5     1        24/35
+cam          OK         5     1     4     4     0      0      0         1     4     0        10/15
 
-overall: PASS; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PASS / 87 FAIL-or-ERROR / 5 NOT_RUN; **422/618** observed layer entries. Generated 2026-11-22T18:43:45.645Z. This paragraph and the matrix above are generated from `bench/matrix.json` by `bun run bench:docs`; do not hand-edit them.
+overall: PASS; **126 cases** — 27 reference, 93 adversarial (82 rejected, 11 unsupported, 0 unresolved), 6 unscored; 33 PASS / 88 FAIL-or-ERROR / 5 NOT_RUN; **426/624** observed layer entries. Generated 2026-12-05T14:17:45.120Z. Rows for unchanged families are carried from the recorded full gate (2026-12-05T13:00:26.903Z); refreshed in this matrix: v8. This paragraph and the matrix above are generated from `bench/matrix.json` by `bun run bench:docs`; do not hand-edit them.
 <!-- BENCH-GATE-SUMMARY:END -->
 
 ## What the integration includes
@@ -119,6 +119,6 @@ de-duplicated.
 Known gaps are unchanged: no complete V8 assembly, no independent hidden
 evaluation, no paid-model trial on this tree, no physical manufacture or
 endurance evidence and no user acceptance. The full merge gate was not run on
-this tree, so the last recorded thirteen-family gate (125 cases, 422/618
-observed layers, generated 2026-11-22) remains the newest gate record and does
-not describe this tree.
+this tree at the time of that merge, so the last recorded thirteen-family gate
+then (125 cases, 422/618 observed layers, generated 2026-11-22) did not describe
+this tree. The current gate is recorded in `bench/README.md`.

@@ -25,6 +25,12 @@ export interface ModelErrorEvidence {
     completionTokens?: number;
     totalTokens?: number;
     reasoningTokens?: number;
+    /** DeepSeek disk-cache hit tokens. */
+    promptCacheHitTokens?: number;
+    /** DeepSeek disk-cache miss tokens. */
+    promptCacheMissTokens?: number;
+    /** OpenAI-compatible prompt_tokens_details.cached_tokens. */
+    cachedPromptTokens?: number;
   };
 }
 

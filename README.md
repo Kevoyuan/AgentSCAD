@@ -40,12 +40,12 @@ AgentSCAD answers those with measurements on the actual STL, not a second model 
 | Measure | Value |
 |---|---:|
 | Native families | 13 |
-| Cases | 125 |
+| Cases | 126 |
 | Reference submissions | 27 |
-| Adversarial submissions | 92 |
-| Evidence layers observed | 422 / 618 |
+| Adversarial submissions | 93 |
+| Evidence layers observed | 426 / 624 |
 
-The 13-family gate passes because every reference passes and every adversarial submission is rejected by the self-check. Autonomous generation is a separate and honest result: **0 / 35 recorded batches passed the measured-core gate**, with a best candidate at 14/15 layers and one `NOT_RUN`. The harness is ahead of the model. That gap is the point: the benchmark makes it visible instead of hiding it behind a render.
+The 13-family gate passes because every reference passes and every adversarial submission is either rejected (82) or explicitly unsupported (11); 0 are unresolved. A plain `NOT_RUN`, `SKIP` or `ERROR` on an adversarial case fails the gate. The 11 unsupported cases are listed in [`bench/unsupported-adversarial.json`](./bench/unsupported-adversarial.json) and reported separately. Autonomous generation is a separate and honest result: **0 / 35 recorded batches passed the measured-core gate**, with a best candidate at 14/15 layers and one `NOT_RUN`. The harness is ahead of the model. That gap is the point: the benchmark makes it visible instead of hiding it behind a render.
 
 → [Benchmark report](./docs/BENCHMARK_REPORT.md) · [Benchmark model](./bench/README.md) · [Visual report](./bench/index.html)
 
@@ -73,6 +73,21 @@ Build a single-cylinder slider-crank with an 8 mm crank and a 28 mm rod, plus an
 | Reconstruction | export, re-import and reassemble the bundle |
 
 The verifier is deterministic. It parses binary STL, builds BVH collision queries, measures sections and contours, and binds every report to source, specification, part hashes and checker version. The model never decides whether its own output passes.
+
+## Verify an existing assembly
+
+The verifier can run on STL files from another generator:
+
+```bash
+bun run verify --spec verify.json --out report.json
+```
+
+`verify.json` declares parts, instances, joints, motions and operations. The CLI
+binds the supplied STL hashes and returns the same `PASS/FAIL/NOT_RUN` report. It
+does not compile OpenSCAD, so source-motion and reconstruction checks stay
+`NOT_RUN` unless the bundle supplies the missing evidence.
+
+→ [Verify CLI](./docs/VERIFY_CLI.md) · [Two-part external STL example](./examples/verify/two-part-hinge/README.md)
 
 ## What it does not prove
 
@@ -154,7 +169,7 @@ You can then nudge the extracted dimensions with the parameter steppers and rebu
 
 v0.6.1.0. Local-first, no account system. Functional assembly A01–A14 is in progress; the single-cylinder path is the current vertical slice. The V8 rungs are packaging/mechanism carriers, not a complete engine.
 
-Last full local verification on 2026-12-04: 1,437 unit tests passed with 3 skipped; 84 native OpenSCAD checks passed with 1 skipped; production build passed. The native suite is intentionally not in CI (see [Development](./docs/DEVELOPMENT.md)); run it locally for geometry changes.
+Last full local unit run on 2026-12-05: 1,460 tests passed with 3 skipped. The native suite and production build were last verified on 2026-12-04: 84 native OpenSCAD checks passed with 1 skipped; the build passed. The native suite is intentionally not in CI (see [Development](./docs/DEVELOPMENT.md)); run it locally for geometry changes.
 
 ## For reviewers
 
@@ -188,6 +203,7 @@ What this project demonstrates: deterministic geometry verification, evidence de
 | Assembly benchmark self-check (13 families) | `bun run bench:all` |
 | Native OpenSCAD checks | `bun run test:openscad` |
 | Native gate for changed geometry | `bun run native:gate` |
+| Verify supplied STL assembly | `bun run verify --spec verify.json` |
 | Reset database | `bun run db:reset` |
 
 More in [`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md). In the app, `⌘/Ctrl + K` opens the command palette and `Space` hides every panel for a clean 3D view.

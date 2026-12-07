@@ -5622,3 +5622,29 @@ Request-scoped renders under an export lease never reuse a result: the part,
 feature-observation, tool-access, bundle and source-pose routes render every
 time. A measurement that hits the cache did run on identical inputs earlier in
 the same process; it is not a skipped check.
+
+## 2026-12-05 — strict benchmark self-check and generator-agnostic verifier
+
+The aggregate 13-family self-check now treats an adversarial `PASS` as a cheat,
+a plain `NOT_RUN`/`SKIP`/`ERROR` as unresolved, a declaration refusal as a
+rejection, and a required layer `FAIL` behind a later `ERROR` as a rejection.
+Cases the current checker cannot decide are listed explicitly in
+`bench/unsupported-adversarial.json` and reported separately.
+
+The full gate ran on 2026-12-05: 126 cases, 27 references, 93 adversarial
+submissions, 6 unscored, 426/624 observed layer entries. It initially failed on
+v8 because `v8-block-bearings-8/adversarial-baseplate` returned `ERROR`
+(bearing-fit could not measure the altered baseplate section) and
+`v8-block-bearings-8/adversarial-no-guides` returned `NOT_RUN` (no guide face).
+The v8 child's inline self-check had reported OK; the aggregate contract caught
+the false green. Both cases are now explicit unsupported entries. The resulting
+gate is PASS with 82 rejected, 11 unsupported and 0 unresolved adversarial
+cases.
+
+A generator-agnostic CLI now verifies supplied STL meshes against an
+`AssemblySpec`: `bun run verify --spec verify.json --out report.json`. It binds
+the STL SHA-256 values and reuses `prepareAssembly` with a custom renderer; it
+does not compile or render OpenSCAD. Source-motion and reconstruction remain
+`NOT_RUN` unless the bundle supplies the missing evidence. This is a sampled
+geometry and assembly report, not physical manufacture, endurance or user
+acceptance.

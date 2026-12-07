@@ -43,6 +43,40 @@ A candidate at 14/15 and a candidate at 0/15 both fail the gate. A single binary
 
 The 13-family matrix currently records 422 passed layers out of 618 observed. That is not a 68% success rate. It is a statement about how many layers the recorded tasks declared and exercised.
 
+### Benchmark self-check
+
+The aggregate 13-family gate applies one contract:
+
+- A reference submission must be `PASS`.
+- An adversarial submission is rejected only when it is measured as `FAIL`.
+- A declaration refusal or a required layer `FAIL` behind a later `ERROR` also counts as rejected.
+- A plain `NOT_RUN`, `SKIP` or `ERROR` is unresolved and fails the gate.
+- A case in `bench/unsupported-adversarial.json` is reported as unsupported, never as rejected.
+
+The unsupported list is a triage record. Remove an entry when the checker can measure the missing feature or refusal as `FAIL`.
+
+## Validation profiles
+
+`AGENTSCAD_VALIDATION_PROFILE` selects which questions a run is asking. It does
+not change a measured value; a rule that is not applicable keeps its measured
+row but is reported as `SKIP`.
+
+| Profile | Behaviour |
+|---|---|
+| `standard` (default) | Every implemented rule is reported. |
+| `printable` | Recognised, currently the same as `standard`. |
+| `functional` | Recognised, currently the same as `standard`. |
+| `cadam-visual` | A CADAM-style visual/concept profile: R001, R002, A001, M001 and M002 are `SKIP`; C001, R003, B001, B002, C002, H001, S001/S002 and V001 remain. A001 keeps an explicit `SKIP` row instead of disappearing. |
+
+A measured OpenSCAD warning that says the mesh is not closed or that CGAL could
+not convert it is promoted to a critical `C001 FAIL`. It is a measured geometry
+defect, not a benign compiler warning, and the repair loop must see it. Benign
+compile warnings stay `WARN`.
+
+V001 is advisory unless the user explicitly runs a visual gate. An automatic
+visual repair turn may use a contact sheet as feedback, but a visual finding
+cannot replace the deterministic geometry verdict.
+
 ## The 12 layers
 
 | Layer | Evidence ids | Repair target |

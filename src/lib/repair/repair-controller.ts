@@ -1,4 +1,5 @@
 import { assertAssemblySourcePreserved } from "./assembly-preservation";
+import { runPatchRepair, shouldTryPatchRepair } from "./patch-repair";
 // ---------------------------------------------------------------------------
 // Repair Controller — orchestrates validation-driven LLM repair
 //
@@ -26,6 +27,7 @@ import type { ValidationResult } from "@/lib/mesh-validator";
 import { getValidationEvidenceStatus } from "@/lib/validation/evidence-status";
 import { ASSEMBLY_REPAIR_INVARIANTS, renderAssemblyFindings, type AssemblyFinding } from "@/lib/assembly/repair-findings";
 import { deriveRequirementContract } from "@/lib/requirements/extract-requirements";
+import type { MimoMessage } from "@/lib/mimo";
 
 export interface RepairInput {
   originalRequest: string;
@@ -49,6 +51,20 @@ export interface RepairInput {
    * small or hidden detail for a source that OpenSCAD can compile in budget.
    */
   repairStrategy?: "compile" | "simplify";
+  /** "patch" is the cost-reduced default; "full" is the explicit fallback. */
+  repairMode?: "patch" | "full";
+  /**
+   * Prior conversation turns (system/user/assistant). When present, this
+   * repair continues the same thread instead of re-deriving the task from a
+   * fresh prompt. The caller must include the system message in the history.
+   */
+  conversation?: MimoMessage[];
+  /**
+   * One bounded visual-feedback turn (text findings plus a contact-sheet image).
+   * It is inserted after the conversation history and before the repair prompt,
+   * so the model sees the current render without losing the system instructions.
+   */
+  visualFeedback?: MimoMessage;
   /**
    * Measured assembly failures (fit, disassembly path, motion) from the previous
    * attempt. These are numbers produced by a validator, so they are carried
@@ -68,6 +84,10 @@ export interface RepairResult {
   assumptions: string[];
   instruction_fingerprint?: string;
   model_execution?: { model: string; provider: string; usage?: ModelErrorEvidence["usage"]; latency_ms: number };
+  /** Raw assistant response, retained for the next conversation turn. */
+  assistantResponse?: string;
+  /** Full messages sent plus the assistant response, for the next turn. */
+  conversation?: MimoMessage[];
 }
 
 function emptyStructuredDefaults() {
@@ -138,6 +158,14 @@ export function buildRepairPrompt(input: RepairInput): string {
     input.currentScadCode,
     "```",
     "",
+    ...(input.visualFeedback
+      ? [
+          "## Visual Evidence",
+          "A labelled contact-sheet render of the current model is attached in the preceding user message.",
+          "Use it together with the V001 visual findings below. The image shows the actual exported mesh, not a description.",
+          "",
+        ]
+      : []),
     "## Preserve the existing assembly",
     "Keep every valid embedded assembly declaration and its required parts, joints, ranges, grounded instance and operation identities during repair.",
     "## Validation Results",
@@ -188,10 +216,8 @@ export function buildRepairPrompt(input: RepairInput): string {
           "Keep parameters as top-level assignments.",
         ]),
     "",
-    "Return the full corrected structured JSON with updated scad_source:",
-    '{"part_type": "...", "features": [...], "modeling_plan": [...], "scad_source": "..."}',
-    "",
-    "Output the JSON object first, then a blank line, then the SCAD code in a markdown fence.",
+    "Return only the complete corrected OpenSCAD source in a single ```scad code fence.",
+    "Do not return JSON, prose, or a second copy of the source.",
   ].join("\n");
 }
 
@@ -251,6 +277,30 @@ export async function runRepair(input: RepairInput, dependencies?: {
   generationResult: StructuredGenerationResult;
   repairMeta: RepairResult;
 }> {
+  if (shouldTryPatchRepair(input)) {
+    try {
+      const patchResult = await runPatchRepair(input, dependencies);
+      return {
+        generationResult: {
+          ...emptyStructuredDefaults(),
+          summary: patchResult.repair_summary,
+          scad_source: patchResult.scad_source,
+          parameters: mergeExtractedParameters(
+            extractParameterDefsFromScad(patchResult.scad_source),
+            [],
+          ),
+        },
+        repairMeta: patchResult,
+      };
+    } catch (patchError) {
+      if (input.signal?.aborted) throw patchError;
+      console.warn(
+        "Minimal patch repair failed; falling back to full-source repair:",
+        patchError instanceof Error ? patchError.message : patchError,
+      );
+    }
+  }
+
   const requiresAssembly = input.validationResults.some(result => result.rule_id === "A001")
     || input.currentScadCode.includes("AGENTSCAD_ASSEMBLY_V1")
     || deriveRequirementContract({ request: input.originalRequest }).requirements.some(requirement =>
@@ -270,19 +320,32 @@ export async function runRepair(input: RepairInput, dependencies?: {
   const userPrompt = buildRepairPrompt(input);
 
   const modelStartedAt = Date.now();
+  const visualMessages = input.visualFeedback ? [input.visualFeedback] : [];
+  const messages: MimoMessage[] = input.conversation?.length
+    ? [...input.conversation, ...visualMessages, { role: "user", content: userPrompt }]
+    : [
+        { role: "system", content: systemPrompt },
+        ...visualMessages,
+        { role: "user", content: userPrompt },
+      ];
   const completion = await (dependencies?.complete ?? createChatCompletionDetailed)({
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userPrompt },
-    ],
+    messages,
     model: input.requestedModel?.trim() || undefined,
-    stream: false,
+    stream: true,
+    maxOutputTokens: 65_536,
+    reasoningEffort: "none",
     signal: input.signal,
   });
 
   const rawContent = completion.content;
   assertRepairCompletionUsable(completion);
   const evidence = repairCompletionEvidence(completion);
+  // The image is a bounded, one-turn observation. Keep the text findings in
+  // the durable conversation, but do not replay a base64 contact sheet on every
+  // later repair attempt.
+  const durableMessages = messages.filter((message) =>
+    !(Array.isArray(message.content)
+      && message.content.some((part) => part.type === "image_url")));
 
   let generationResult: StructuredGenerationResult;
   try {
@@ -328,6 +391,8 @@ export async function runRepair(input: RepairInput, dependencies?: {
       usage: completion.usage,
       latency_ms: Date.now() - modelStartedAt,
     },
+    assistantResponse: rawContent,
+    conversation: [...durableMessages, { role: "assistant", content: rawContent }],
   };
 
   // Try to extract explicit repair metadata from response
