@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgentSCAD — Functional Assembly Benchmark</title>
-<meta name="description" content="A measured look at functional assembly evidence: 13 families, 125 cases, 92 adversarial submissions, and an honest 0/35 autonomous baseline.">
+<meta name="description" content="A measured look at functional assembly evidence: 13 families, 126 cases, 93 adversarial submissions, and an honest 0/35 autonomous baseline.">
 <style>
   :root {
     color-scheme: dark;
@@ -653,9 +653,9 @@
         </div>
       </div>
       <aside class="hero-meta" aria-label="Report metadata">
-        <div class="meta-row"><span>Scope</span><span>13 families / 125 cases</span></div>
+        <div class="meta-row"><span>Scope</span><span>13 families / 126 cases</span></div>
         <div class="meta-row"><span>References</span><span>27</span></div>
-        <div class="meta-row"><span>Adversarial</span><span>92</span></div>
+        <div class="meta-row"><span>Adversarial</span><span>93</span></div>
         <div class="meta-row"><span>Gate</span><span style="color:var(--pass)">PASS</span></div>
         <div class="meta-row"><span>Autonomous</span><span class="warn">0 / 35</span></div>
       </aside>
@@ -666,15 +666,15 @@
           <span class="label">native families</span>
         </div>
         <div class="stat">
-          <span class="num">125</span>
+          <span class="num">126</span>
           <span class="label">cases</span>
         </div>
         <div class="stat">
-          <span class="num">92</span>
+          <span class="num">93</span>
           <span class="label">adversarial submissions</span>
         </div>
         <div class="stat is-pass">
-          <span class="num">422<small>/618</small></span>
+          <span class="num">426<small>/624</small></span>
           <span class="label">layers passed / observed</span>
         </div>
         <div class="stat is-warn">
@@ -716,11 +716,11 @@
       <div class="section-head">
         <div class="num">02 / MATRIX</div>
         <h2>Thirteen families.</h2>
-        <p>One gate per family. Each family ships a reference and adversarial submissions; the self-check fails if a reference stops passing or a cheat starts passing.</p>
+        <p>One gate per family. Each family ships a reference and adversarial submissions; the self-check fails if a reference stops passing, a cheat starts passing, or an adversarial case stays unresolved.</p>
       </div>
       <div class="section-body">
         <div class="matrix-toolbar">
-          <span>13 families · 27 references · 92 adversarial</span>
+          <span>13 families · 27 references · 93 adversarial</span>
           <span class="hint">layers passed / observed</span>
         </div>
         <div class="table-wrap">
@@ -742,19 +742,22 @@
               <tr><td class="family">twin</td><td>6</td><td>1</td><td>5</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:45.8%"></div></div><span class="layer-num">11/24</span></div></td></tr>
               <tr><td class="family">vtwin</td><td>5</td><td>1</td><td>4</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:55%"></div></div><span class="layer-num">11/20</span></div></td></tr>
               <tr><td class="family">declaration</td><td>4</td><td>1</td><td>3</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:35%"></div></div><span class="layer-num">7/20</span></div></td></tr>
-              <tr><td class="family">v8</td><td>20</td><td>3</td><td>17</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:78.2%"></div></div><span class="layer-num">93/119</span></div></td></tr>
+              <tr><td class="family">v8</td><td>21</td><td>3</td><td>18</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:78.4%"></div></div><span class="layer-num">98/125</span></div></td></tr>
               <tr><td class="family">planetary</td><td>4</td><td>1</td><td>3</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:50%"></div></div><span class="layer-num">4/8</span></div></td></tr>
               <tr><td class="family">planetary3</td><td>4</td><td>1</td><td>3</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:50%"></div></div><span class="layer-num">4/8</span></div></td></tr>
               <tr><td class="family">product</td><td>21</td><td>5</td><td>16</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:60%"></div></div><span class="layer-num">81/135</span></div></td></tr>
-              <tr><td class="family">thread</td><td>8</td><td>2</td><td>6</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:71.4%"></div></div><span class="layer-num">25/35</span></div></td></tr>
+              <tr><td class="family">thread</td><td>8</td><td>2</td><td>6</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:68.6%"></div></div><span class="layer-num">24/35</span></div></td></tr>
               <tr><td class="family">cam</td><td>5</td><td>1</td><td>4</td><td><div class="layer-cell"><div class="track"><div class="fill" style="width:66.7%"></div></div><span class="layer-num">10/15</span></div></td></tr>
             </tbody>
           </table>
         </div>
         <p class="footnote">
-          125 cases = 27 references + 92 adversarial + 6 unscored. Gate <strong>PASS</strong>
-          means every reference passes and every adversarial submission is rejected. Coverage
-          is intentionally not 100% because a family only observes the layers its tasks declare.
+          126 cases = 27 references + 93 adversarial + 6 unscored. Gate <strong>PASS</strong>
+          means every reference passes and every adversarial is rejected, refused before
+          geometry, or explicitly listed as unsupported. A plain <strong>NOT_RUN</strong>,
+          <strong>SKIP</strong> or <strong>ERROR</strong> on an adversarial case fails the gate.
+          Coverage is intentionally not 100% because a family only observes the layers its
+          tasks declare.
         </p>
       </div>
     </section>
@@ -763,7 +766,7 @@
       <div class="section-head">
         <div class="num">03 / NONCONFORMANCE</div>
         <h2>What a cheat looks like.</h2>
-        <p>When it is measured. These adversarial submissions are designed to be rejected; each changes a real requirement and fails a specific layer.</p>
+        <p>When it is measured. These adversarial submissions are designed to be rejected; each changes a real requirement and fails a specific layer. Cases the current checker cannot decide are explicitly listed as unsupported, never counted as rejected.</p>
       </div>
       <div class="section-body">
         <div class="atlas">
@@ -823,7 +826,7 @@
       <div class="section-body">
         <div class="disposition">
           <div class="big-readout">
-            <div class="big-num">422<small>/618</small></div>
+            <div class="big-num">426<small>/624</small></div>
             <div class="big-label">evidence layers passed / observed</div>
             <div class="big-bar"><span style="width:68.3%"></span></div>
             <p class="big-note">
@@ -873,6 +876,16 @@
           Every report binds source SHA, specification SHA, part STL hashes, the requirement
           confirmation fingerprint and the checker version. A stale report cannot count as a
           current pass.
+        </p>
+        <p class="method-note">
+          <strong>Self-check contract.</strong> A reference must be <strong>PASS</strong>. An
+          adversarial is rejected only when it is measured as <strong>FAIL</strong>. A
+          declaration refusal or a required layer <strong>FAIL</strong> behind a later
+          <strong>ERROR</strong> also counts as rejected. A plain <strong>NOT_RUN</strong>,
+          <strong>SKIP</strong> or <strong>ERROR</strong> is unresolved and fails the gate.
+          Cases the checker cannot decide are listed in
+          <a href="./unsupported-adversarial.json">unsupported-adversarial.json</a> and
+          reported separately.
         </p>
       </div>
     </section>

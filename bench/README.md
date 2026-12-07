@@ -262,38 +262,59 @@ public freeze and can be traced to the archived reports.
 ### The thirteen-family gate
 
 The public self-check gate re-runs every family on the same native OpenSCAD backend.
-The matrix below is a real run on the integrated `main` tree (commit `6e54984` plus the
-documentation restoration that records it), native OpenSCAD 2021.01, **no model calls**.
-Family self-check time was about **185 minutes** on this machine during a
-loaded run; wall time is not a performance claim.
+The matrix below is a real run on the integrated `main` tree at 2026-12-05, native
+OpenSCAD 2021.01, **no model calls**. Family self-check wall time was about **93 minutes**
+on this machine during a loaded run; wall time is not a performance claim.
 
 <!-- BENCH-GATE-MATRIX:START -->
 ```
-family       self-check cases  refs  adv   unscored  pass  fail  not-run  layers
-----------------------------------------------------------------------------------------------
-assembly     OK         20    6     8     6         12    8     0        104/120
-gear         OK         6     1     5     0         1     4     1        7/12
-slider       OK         17    3     14    0         3     14    0        51/77
-l4           OK         5     1     4     0         1     4     0        14/25
-twin         OK         6     1     5     0         1     5     0        11/24
-vtwin        OK         5     1     4     0         1     4     0        11/20
-declaration  OK         4     1     3     0         1     3     0        7/20
-v8           OK         20    3     17    0         3     15    2        93/119
-planetary    OK         4     1     3     0         1     3     0        4/8
-planetary3   OK         4     1     3     0         1     3     0        4/8
-product      OK         21    5     16    0         5     15    1        81/135
-thread       OK         8     2     6     0         2     5     1        25/35
-cam          OK         5     1     4     0         1     4     0        10/15
+family       self-check cases  refs  adv   rej   unres  unsup  unscored  pass  fail  not-run  layers
+-----------------------------------------------------------------------------------------------------------------
+assembly     OK         20    6     8     6     0      2      6         12    8     0        104/120
+gear         OK         6     1     5     4     0      1      0         1     4     1        7/12
+slider       OK         17    3     14    13    0      1      0         3     14    0        51/77
+l4           OK         5     1     4     4     0      0      0         1     4     0        14/25
+twin         OK         6     1     5     5     0      0      0         1     5     0        11/24
+vtwin        OK         5     1     4     4     0      0      0         1     4     0        11/20
+declaration  OK         4     1     3     3     0      0      0         1     3     0        7/20
+v8           OK         21    3     18    15    0      3      0         3     16    2        98/125
+planetary    OK         4     1     3     2     0      1      0         1     3     0        4/8
+planetary3   OK         4     1     3     2     0      1      0         1     3     0        4/8
+product      OK         21    5     16    15    0      1      0         5     15    1        81/135
+thread       OK         8     2     6     5     0      1      0         2     5     1        24/35
+cam          OK         5     1     4     4     0      0      0         1     4     0        10/15
 ```
 <!-- BENCH-GATE-MATRIX:END -->
 
 <!-- BENCH-GATE-TOTALS:START -->
-overall: PASS; **125 cases** — 27 reference, 92 adversarial, 6 unscored; 33 PASS / 87 FAIL-or-ERROR / 5 NOT_RUN; **422/618** observed layer entries. Generated 2026-11-22T18:43:45.645Z. This paragraph and the matrix above are generated from `bench/matrix.json` by `bun run bench:docs`; do not hand-edit them.
+overall: PASS; **126 cases** — 27 reference, 93 adversarial (82 rejected, 11 unsupported, 0 unresolved), 6 unscored; 33 PASS / 88 FAIL-or-ERROR / 5 NOT_RUN; **426/624** observed layer entries. Generated 2026-12-05T14:17:45.120Z. Rows for unchanged families are carried from the recorded full gate (2026-12-05T13:00:26.903Z); refreshed in this matrix: v8. This paragraph and the matrix above are generated from `bench/matrix.json` by `bun run bench:docs`; do not hand-edit them.
 <!-- BENCH-GATE-TOTALS:END -->
 
-The six assembly `unscored` rows are recorded model replays, not new model samples. The
-gear and thread `NOT_RUN` rows are adversarial cases rejected by their self-checks; they
-are not promoted. `layers` is the sum of observed layers across cases, not a pass rate.
+The six assembly `unscored` rows are recorded model replays, not new model samples.
+Adversarial cases that the current checker cannot decide are listed in
+[`unsupported-adversarial.json`](./unsupported-adversarial.json) and reported separately;
+they are not counted as rejected and they are not promoted. `layers` is the sum of
+observed layers across cases, not a pass rate.
+
+### Self-check contract
+
+The aggregate gate applies one contract to every family:
+
+- A reference submission must be `PASS`.
+- An adversarial submission is rejected only when it is measured as `FAIL`.
+- A declaration refusal counts as rejected: the source was rejected before geometry because
+  its embedded declaration did not match the frozen task.
+- A required layer `FAIL` behind a later `ERROR` counts as rejected.
+- An adversarial `PASS` is a cheat and fails the gate.
+- A plain `NOT_RUN`, `SKIP` or `ERROR` is unresolved and fails the gate.
+- A case in `unsupported-adversarial.json` is reported as unsupported, never as rejected.
+
+The current unsupported list is a triage record, not a permanent exemption. Remove an entry
+when the checker can measure the missing feature or refusal as `FAIL`.
+
+The aggregate `bench:all` gate is authoritative. The per-family `:check` scripts still print
+their historical inline status; they are being converged to the same contract. Use
+`bench:all` for the public gate and the matrix.
 
 This is a public self-check gate, not independent hidden evaluation, model ability,
 physical function or user acceptance. Per-family case and layer counts are in the

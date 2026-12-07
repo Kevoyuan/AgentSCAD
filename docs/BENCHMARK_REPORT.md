@@ -1,8 +1,8 @@
 # AgentSCAD Functional Assembly Benchmark
 
 **Status:** public, reproducible, researcher-authored
-**Matrix:** `bench/matrix.json`, generated 2026-11-22
-**Scope:** 13 families, 125 cases, 27 references, 92 adversarial submissions, 422/618 observed evidence layers
+**Matrix:** `bench/matrix.json`, generated 2026-12-05
+**Scope:** 13 families, 126 cases, 27 references, 93 adversarial submissions, 426/624 observed evidence layers
 **Overall gate:** PASS
 
 This report is the short version of the benchmark. The full task formats, layer model and scoring rules are in [`bench/README.md`](../bench/README.md). The evaluator commands are in [`docs/BENCHMARK.md`](./BENCHMARK.md).
@@ -25,15 +25,15 @@ A candidate at 14/15 and a candidate at 0/15 both fail the gate. A single binary
 | Measure | Value |
 |---|---:|
 | Native families | 13 |
-| Cases | 125 |
+| Cases | 126 |
 | Reference submissions | 27 |
-| Adversarial submissions | 92 |
-| Evidence layers observed | 422 / 618 |
+| Adversarial submissions | 93 |
+| Evidence layers observed | 426 / 624 |
 | Overall gate | PASS |
 | Autonomous `measuredCorePassed` | 0 / 35 recorded batches |
 | Best recorded autonomous candidate | 14 / 15 layers, one `NOT_RUN` |
 
-The 125 cases include 27 references, 92 adversarial submissions and 6 unscored cases. The gate passes because every reference passes and every adversarial submission is rejected by the self-check.
+The 126 cases include 27 references, 93 adversarial submissions and 6 unscored cases. The gate passes because every reference passes and every adversarial submission is either rejected (82) or explicitly unsupported (11); 0 are unresolved. A plain `NOT_RUN`, `SKIP` or `ERROR` on an adversarial case fails the gate. The 11 unsupported cases are listed in [`bench/unsupported-adversarial.json`](../bench/unsupported-adversarial.json) and are not counted as rejected.
 
 ## 3. Why the gate is not enough
 
@@ -124,6 +124,20 @@ Examples of adversarial submissions:
 
 The benchmark is not a model comparison. It is a test of whether the measurement harness can tell a working mechanism from a plausible-looking one.
 
+### 6.1 Self-check contract
+
+The aggregate gate applies one contract to every family:
+
+- A reference submission must be `PASS`.
+- An adversarial submission is rejected only when it is measured as `FAIL`.
+- A declaration refusal counts as rejected: the source was rejected before geometry because its embedded declaration did not match the frozen task.
+- A required layer `FAIL` behind a later `ERROR` counts as rejected.
+- An adversarial `PASS` is a cheat and fails the gate.
+- A plain `NOT_RUN`, `SKIP` or `ERROR` is unresolved and fails the gate.
+- A case in `bench/unsupported-adversarial.json` is reported as unsupported, never as rejected.
+
+The unsupported list is a triage record, not a permanent exemption. Remove an entry when the checker can measure the missing feature or refusal as `FAIL`.
+
 ## 7. Results by family
 
 | Family | Cases | References | Adversarial | Layers passed / observed |
@@ -135,22 +149,27 @@ The benchmark is not a model comparison. It is a test of whether the measurement
 | `twin` | 6 | 1 | 5 | 11 / 24 |
 | `vtwin` | 5 | 1 | 4 | 11 / 20 |
 | `declaration` | 4 | 1 | 3 | 7 / 20 |
-| `v8` | 20 | 3 | 17 | 93 / 119 |
+| `v8` | 21 | 3 | 18 | 98 / 125 |
 | `planetary` | 4 | 1 | 3 | 4 / 8 |
 | `planetary3` | 4 | 1 | 3 | 4 / 8 |
 | `product` | 21 | 5 | 16 | 81 / 135 |
-| `thread` | 8 | 2 | 6 | 25 / 35 |
+| `thread` | 8 | 2 | 6 | 24 / 35 |
 | `cam` | 5 | 1 | 4 | 10 / 15 |
-| **Total** | **125** | **27** | **92** | **422 / 618** |
+| **Total** | **126** | **27** | **93** | **426 / 624** |
 
 Each family's `SELF-CHECK OK` line records how many references passed and how many adversarial submissions were rejected. The aggregate gate is `PASS`; coverage is intentionally not 100% because a family only observes the layers its tasks declare.
+
+The case counts in this table are from the 2026-12-05 full gate. It reports 82 rejected,
+11 unsupported and 0 unresolved adversarial cases. The 11 unsupported cases are listed in
+[`bench/unsupported-adversarial.json`](../bench/unsupported-adversarial.json) and reported
+separately, not counted as rejected.
 
 ## 8. What this proves, and what it does not
 
 **This benchmark proves, for the recorded inputs:**
 
 - the references compile and pass their declared evidence layers;
-- the adversarial submissions fail the layer they are designed to break;
+- the adversarial submissions are measured as `FAIL`, refused before geometry, or explicitly listed as unsupported; a plain unresolved adversarial case fails the gate;
 - the self-check rejects a cheat when a check is weakened;
 - the evidence is bound to source, specification, part STLs and checker versions;
 - the same geometry can be measured for fit, motion, disassembly and reconstruction without asking a model whether it looks right.
@@ -206,6 +225,8 @@ This benchmark is one attempt to make that question measurable. It is deliberate
 
 - [`bench/index.html`](../bench/index.html): designed visual report, self-contained, no build step
 - [`bench/README.md`](../bench/README.md): task ladder, layer model, gap kinds, scoring
+- [`bench/self-check.ts`](../bench/self-check.ts): the aggregate self-check contract
+- [`bench/unsupported-adversarial.json`](../bench/unsupported-adversarial.json): explicitly unsupported adversarial cases
 - [`bench/matrix.json`](../bench/matrix.json): aggregate gate matrix
 - [`bench/public-freeze.v1.json`](../bench/public-freeze.v1.json): frozen public task set
 - [`docs/BENCHMARK.md`](./BENCHMARK.md): evaluator commands and evidence boundary

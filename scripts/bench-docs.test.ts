@@ -10,6 +10,9 @@ const families = Array.from({ length: 13 }, (_, index) => ({
   cases: 2,
   references: 1,
   adversarial: 1,
+  rejected: 1,
+  unresolved: 0,
+  unsupported: 0,
   unscored: 0,
   passed: 1,
   failed: 1,
@@ -38,6 +41,7 @@ describe("bench docs generation", () => {
     const totals = renderTotals(matrix);
     expect(totals).toContain("26 cases");
     expect(totals).toContain("13 PASS / 13 FAIL");
+    expect(totals).toContain("13 rejected, 0 unsupported, 0 unresolved");
     expect(totals).toContain("78/91");
     expect(() => validateMatrix({ ...fixture, families: fixture.families.slice(1) })).toThrow();
   });

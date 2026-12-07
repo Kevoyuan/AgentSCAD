@@ -40,12 +40,12 @@ AgentSCAD 用真实 STL 上的测量回答这些问题，而不是再问模型�
 | 指标 | 数值 |
 |---|---:|
 | 原生家族 | 13 |
-| 用例 | 125 |
+| 用例 | 126 |
 | 参考提交 | 27 |
-| 对抗提交 | 92 |
-| 已观测证据层 | 422 / 618 |
+| 对抗提交 | 93 |
+| 已观测证据层 | 426 / 624 |
 
-13 族门禁通过，是因为每个参考都通过，且每个对抗提交都被自检拒绝。自主生成是另一个诚实的结果：**35 次记录批次里，0 次通过 measured-core 门禁**，最好的一次是 14/15 层，差一个 `NOT_RUN`。验证器领先于模型。这个差距就是重点：评测让它可见，而不是用一张渲染图盖住。
+13 族门禁通过，是因为每个参考都通过，且每个对抗提交要么被拒绝（82），要么被显式列为 unsupported（11）；未解决为 0。对抗提交如果是普通的 `NOT_RUN`、`SKIP` 或 `ERROR`，门禁会失败。11 个 unsupported 案例列在 [`bench/unsupported-adversarial.json`](./bench/unsupported-adversarial.json)，单独报告，不计入拒绝数。自主生成是另一个诚实的结果：**35 次记录批次里，0 次通过 measured-core 门禁**，最好的一次是 14/15 层，差一个 `NOT_RUN`。验证器领先于模型。这个差距就是重点：评测让它可见，而不是用一张渲染图盖住。
 
 → [评测报告](./docs/BENCHMARK_REPORT.md) · [评测模型](./bench/README.md) · [可视化报告](./bench/index.html)
 
@@ -73,6 +73,18 @@ Build a single-cylinder slider-crank with an 8 mm crank and a 28 mm rod, plus an
 | 重构 | 导出、重新导入并重组装配 |
 
 验证器是确定性的。它解析二进制 STL，建立 BVH 碰撞查询，测量截面和轮廓，并把每份报告绑定到源码、规格、零件哈希和检查器版本。模型不参与判断自己的输出是否通过。
+
+## 验证已有装配
+
+验证器可以直接跑其他生成器导出的 STL：
+
+```bash
+bun run verify --spec verify.json --out report.json
+```
+
+`verify.json` 声明零件、实例、关节、运动和拆卸操作。CLI 绑定 STL 哈希，返回同样的 `PASS/FAIL/NOT_RUN` 报告。它不编译 OpenSCAD，所以源码运动和重构检查会保持 `NOT_RUN`，除非 bundle 提供了相应证据。
+
+→ [Verify CLI](./docs/VERIFY_CLI.md) · [两零件外部 STL 示例](./examples/verify/two-part-hinge/README.md)
 
 ## 它不证明什么
 
@@ -154,7 +166,7 @@ bun run dev
 
 v0.6.1.0。本地优先，没有账号体系。功能装配 A01–A14 仍在进行中；单缸路径是当前的纵向切片。V8 各级只是封装/机构载体，不是完整发动机。
 
-2026-12-04 最后一次完整本地验证：1,437 个单元测试通过、3 个跳过；84 个原生 OpenSCAD 检查通过、1 个跳过；生产构建通过。原生套件按决定不放进 CI（见[开发文档](./docs/DEVELOPMENT.md)）；涉及几何的改动请在本地跑。
+2026-12-05 最后一次完整单元测试：1,460 个通过、3 个跳过。原生套件和生产构建最后一次验证是在 2026-12-04：84 个原生 OpenSCAD 检查通过、1 个跳过；构建通过。原生套件按决定不放进 CI（见[开发文档](./docs/DEVELOPMENT.md)）；涉及几何的改动请在本地跑。
 
 ## 给评审者
 
@@ -188,6 +200,7 @@ v0.6.1.0。本地优先，没有账号体系。功能装配 A01–A14 仍在进�
 | 装配评测自检（13 个家族） | `bun run bench:all` |
 | 原生 OpenSCAD 检查 | `bun run test:openscad` |
 | 按改动触发的原生门禁 | `bun run native:gate` |
+| 验证已有 STL 装配 | `bun run verify --spec verify.json` |
 | 重置数据库 | `bun run db:reset` |
 
 更多见 [`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md)。应用内 `⌘/Ctrl + K` 打开命令面板，`Space` 收起全部面板以获得干净的 3D 视图。

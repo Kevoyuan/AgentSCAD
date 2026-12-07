@@ -2,7 +2,7 @@
 
 **What this is:** a set of adversarial submissions and negative controls that the AgentSCAD benchmark is designed to reject. These are not product failures. They are the cases that make a `PASS` mean something.
 
-The benchmark self-check fails if a reference stops passing or if a cheat starts passing. Each entry below names the changed requirement, the evidence layer that catches it, and the measured value.
+The benchmark self-check fails if a reference stops passing, a cheat starts passing, or an adversarial case stays unresolved. Each entry below names the changed requirement, the evidence layer that catches it, and the measured value. A case that the current checker cannot decide is listed in [`bench/unsupported-adversarial.json`](../bench/unsupported-adversarial.json) and reported separately; it is never counted as rejected.
 
 ## At a glance
 
@@ -91,6 +91,7 @@ The benchmark self-check fails if a reference stops passing or if a cheat starts
 
 - A rejected adversarial submission does not prove the checker is complete.
 - A `FAIL` in this atlas is the expected outcome for a deliberately broken input.
+- A case in the unsupported registry is not a rejection. The current registry lists 11 adversarial cases that the checker cannot decide.
 - The atlas does not cover continuous motion, physical fit, manufacture or user acceptance.
 - The benchmark references are researcher-authored; the autonomous generation result is separate and currently 0/35.
 
