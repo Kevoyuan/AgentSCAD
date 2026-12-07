@@ -7,16 +7,18 @@ import { assertAssemblySourcePreserved } from "./assembly-preservation";
 // original request; current SCAD is supplied later to the repair model.
 // ---------------------------------------------------------------------------
 
+import { readFile } from "node:fs/promises";
 import { loadSkill, skillInstructions } from "@/lib/skill-resolver";
 import { createChatCompletionWithFallback } from "@/lib/tools/model-router";
-import { createMimoChatCompletion } from "@/lib/mimo";
+import { createMimoChatCompletion, type MimoMessage } from "@/lib/mimo";
 import { normalizeGenerationResult } from "@/lib/harness/structured-output";
 import { parseJsonObject } from "@/lib/harness/structured-output";
 import { sanitizeGeneratedScadSource } from "@/lib/tools/scad-sanitizer";
 import type { ValidationResult } from "@/lib/mesh-validator";
-import type {
-  VisualReviewPacket,
-  VisualReviewPacketEvidence,
+import {
+  buildVisualReviewPacket,
+  type VisualReviewPacket,
+  type VisualReviewPacketEvidence,
 } from "./visual-review-packet";
 
 export interface VisualIssue {
@@ -89,7 +91,9 @@ export function normalizeVisualRepairReport(rawContent: string): VisualRepairRep
     ? parsed.visual_issues
     : Array.isArray(parsed.issues)
       ? parsed.issues
-      : null;
+      : parsed.passed === true
+        ? []
+        : null;
   if (!rawIssues) throw new Error("Vision response is missing an issues array");
 
   const visualIssues = rawIssues.slice(0, 12).flatMap((value) => {
@@ -127,17 +131,38 @@ export function normalizeVisualRepairReport(rawContent: string): VisualRepairRep
     });
   }
 
-  const rawMatch = typeof parsed.overall_visual_match === "number"
+  // `confidence` is the model's confidence in its review, not the visual match
+  // score. A high-confidence report can still describe a completely wrong
+  // model, so never let confidence override `passed` or severe issues.
+  const explicitMatch = typeof parsed.overall_visual_match === "number"
     ? parsed.overall_visual_match
-    : typeof parsed.confidence === "number"
-      ? parsed.confidence
-      : parsed.passed === false
-        ? 0
-        : parsed.passed === true
-          ? 0.8
-          : Number.NaN;
-  if (!Number.isFinite(rawMatch)) throw new Error("Vision response is missing a confidence score");
-  const overallVisualMatch = Math.max(0, Math.min(1, rawMatch));
+    : undefined;
+  const passed = typeof parsed.passed === "boolean" ? parsed.passed : undefined;
+  const confidence = typeof parsed.confidence === "number" ? parsed.confidence : undefined;
+  // When the model does not return an explicit visual-match score, derive a
+  // bounded score from the most severe observed issue instead of treating its
+  // review confidence as the match score. Confidence says "I am sure about this
+  // review", not "the model matches the request".
+  const derivedMatch = visualIssues.some((issue) => issue.severity === "high")
+    ? 0.2
+    : visualIssues.some((issue) => issue.severity === "medium")
+      ? 0.5
+      : visualIssues.length > 0
+        ? 0.7
+        : passed === false
+          ? 0.4
+          : 0.8;
+  const rawMatch = explicitMatch
+    ?? (passed === true ? (confidence ?? derivedMatch) : derivedMatch);
+  if (typeof rawMatch !== "number" || !Number.isFinite(rawMatch)) {
+    throw new Error("Vision response is missing a confidence score");
+  }
+  let overallVisualMatch = Math.max(0, Math.min(1, rawMatch));
+  if (visualIssues.some((issue) => issue.severity === "high")) {
+    overallVisualMatch = Math.min(overallVisualMatch, 0.3);
+  } else if (visualIssues.length > 0) {
+    overallVisualMatch = Math.min(overallVisualMatch, 0.65);
+  }
   if (parsed.passed === false && visualIssues.length === 0) {
     throw new Error("Vision response failed the render without an actionable visual issue");
   }
@@ -163,17 +188,20 @@ export function hasUnresolvedVisualLocation(report: VisualReviewAttempt): boolea
 
 export function independentViewReviewReason(report: VisualRepairReport): VisualReviewEscalationReason | null {
   if (report.review_transport !== "contact_sheet") return null;
-  if (report.overall_visual_match < VISUAL_REVIEW_ESCALATION_CONFIDENCE) return "low_confidence";
   if (report.visual_issues.some((issue) => issue.ambiguous_location)) return "ambiguous_location";
   if (report.visual_issues.some((issue) =>
     issue.view === "unavailable"
     || !issue.location
     || issue.confidence < VISUAL_REVIEW_ESCALATION_CONFIDENCE
   )) return "missing_view_or_location";
+  if (report.overall_visual_match < VISUAL_REVIEW_ESCALATION_CONFIDENCE) return "low_confidence";
   return null;
 }
 
-export function visualRepairReportToValidationResult(report: VisualRepairReport): ValidationResult {
+export function visualRepairReportToValidationResult(
+  report: VisualRepairReport,
+  options: { advisory?: boolean } = {},
+): ValidationResult {
   const hasHighIssue = report.visual_issues.some((issue) => issue.severity === "high");
   const hasWarning = report.visual_issues.length > 0 || report.overall_visual_match < 0.75;
   const requiresManualReview = report.repair_eligible === false && report.visual_issues.length > 0;
@@ -189,10 +217,116 @@ export function visualRepairReportToValidationResult(report: VisualRepairReport)
     level: "SEMANTIC",
     passed: status !== "FAIL",
     status,
-    is_critical: status === "FAIL",
+    // An advisory review may inform the next repair attempt, but it cannot
+    // block delivery by itself. Only deterministic geometry rules gate.
+    is_critical: options.advisory ? false : status === "FAIL",
     message: `${report.repair_summary} Visual match: ${Math.round(report.overall_visual_match * 100)}%.${reviewScope}`
-      + (requiresManualReview ? " Independent views did not localize the finding; manual review is required." : ""),
+      + (requiresManualReview ? " Independent views did not localize the finding; manual review is required." : "")
+      + (options.advisory ? " Advisory only: this finding informs repair but does not block delivery by itself." : ""),
   };
+}
+
+/**
+ * Build one bounded feedback turn for the repair model. The contact sheet is
+ * the same image the reviewer saw, so the repair prompt can refer to the
+ * actual pixels instead of a prose description of them.
+ */
+export function buildVisualFeedbackMessage(
+  report: VisualRepairReport,
+  packet?: VisualReviewPacket,
+  previewImage?: Buffer,
+): MimoMessage {
+  const image = packet?.png ?? previewImage;
+  const imageKind = packet ? "contact sheet" : previewImage ? "single preview" : null;
+  const issueLines = report.visual_issues.length > 0
+    ? report.visual_issues.map((issue, index) =>
+        `${index + 1}. [${issue.severity}] ${issue.requirement}: ${issue.observed}`
+        + ` (view: ${issue.view}; location: ${issue.location ?? "unavailable"}; hint: ${issue.repair_hint})`)
+    : ["No visual issues were reported."];
+  const text = [
+    "## Visual Review of the Current Render",
+    `Overall visual match: ${Math.round(report.overall_visual_match * 100)}%.`,
+    `Repair eligible: ${report.repair_eligible ? "yes" : "no"}.`,
+    ...(packet
+      ? [
+          `Contact sheet SHA-256: ${packet.evidence.sheetSha256}.`,
+          `Quadrants: ${packet.evidence.quadrants.join(", ")}.`,
+        ]
+      : previewImage
+        ? ["The attached image is the exact rendered preview; a four-view contact sheet was not available for this mesh."]
+        : []),
+    "",
+    "### Issues",
+    ...issueLines,
+    "",
+    imageKind
+      ? `Use the attached ${imageKind} and these findings to correct the visible geometry.`
+      : "Use these findings to correct the visible geometry; no image was available.",
+    "Make the smallest change that addresses these findings, and change only the modules responsible for them.",
+    "Do not delete or simplify features that are already correct, such as gear teeth, tooth counts, bores, or component colors.",
+    "Do not claim a visual fix without a new render; a later deterministic and visual check will verify it.",
+  ].join("\n");
+  const content: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> = [
+    { type: "text", text },
+  ];
+  if (image) {
+    content.push({
+      type: "image_url",
+      image_url: { url: `data:image/png;base64,${image.toString("base64")}` },
+    });
+  }
+  return { role: "user", content };
+}
+
+/**
+ * Build a deterministic contact sheet from the exact STL and ask the VLM for
+ * one bounded review. This is the automatic counterpart of the user-triggered
+ * visual route; it makes one VLM call and no repair decision by itself.
+ */
+export async function runVisualProbe(input: {
+  originalRequest: string;
+  partFamily: string | null;
+  scadSource: string;
+  stl: Buffer;
+  /** Fallback image when the four-view contact sheet is not available. */
+  previewImagePath?: string;
+  requestedModel?: string | null;
+  signal?: AbortSignal;
+}): Promise<{
+  visualReport: VisualRepairReport;
+  packet?: VisualReviewPacket;
+  previewImage?: Buffer;
+}> {
+  let packet: VisualReviewPacket | undefined;
+  try {
+    packet = await buildVisualReviewPacket({
+      scadSource: input.scadSource,
+      stl: input.stl,
+    });
+  } catch (error) {
+    // Large meshes exceed the deterministic contact-sheet triangle budget.
+    // Do not silently skip visual feedback: fall back to the exact preview that
+    // the user already sees, and label the weaker evidence in the report.
+    if (!input.previewImagePath) throw error;
+    const previewImage = await readFile(input.previewImagePath);
+    const { visualReport } = await runVisualAnalysis({
+      originalRequest: input.originalRequest,
+      partFamily: input.partFamily,
+      previewImagePath: input.previewImagePath,
+      requestedModel: input.requestedModel,
+      signal: input.signal,
+    });
+    return { visualReport, previewImage };
+  }
+  const { visualReport } = await runVisualAnalysis({
+    originalRequest: input.originalRequest,
+    partFamily: input.partFamily,
+    reviewPacket: packet,
+    reviewTransport: "contact_sheet",
+    requestedModel: input.requestedModel,
+    signal: input.signal,
+  });
+  return { visualReport, packet };
 }
 
 export function resolvePostRepairOutcome(
@@ -300,23 +434,52 @@ export async function runVisualAnalysis(input: {
     imageContent.push({ type: "image_url", image_url: { url: imageBase64 } });
   }
 
-  const rawContent = await createChatCompletionWithFallback({
-    messages: [
-      { role: "system", content: systemPrompt },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: userPrompt },
-          ...imageContent,
-        ],
-      } as unknown as { role: string; content: string },
-    ],
-    model: input.requestedModel?.trim() || undefined,
-    stream: false,
-    signal: input.signal,
-  });
+  const baseMessages = [
+    { role: "system", content: systemPrompt },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: userPrompt },
+        ...imageContent,
+      ],
+    } as unknown as { role: string; content: string },
+  ];
+  const correction = [
+    "Your previous response did not satisfy the visual validation JSON contract.",
+    "Return ONLY one JSON object, with no markdown fence and no prose, using this shape:",
+    '{"passed":true|false,"confidence":0.0,"summary":"short summary","issues":[{"severity":"critical|warning","feature":"short feature name","message":"what is visibly wrong","view":"isometric|front|right|top|unavailable","location":null,"confidence":0.0,"ambiguous_location":false}],"missing_features":["feature name"]}',
+    'If there are no issues, use "issues": []. Do not return prose.',
+  ].join("\n");
 
-  const normalizedReport = normalizeVisualRepairReport(rawContent);
+  let rawContent = "";
+  let normalizedReport: VisualRepairReport | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const messages = attempt === 0
+      ? baseMessages
+      : [
+          ...baseMessages,
+          { role: "assistant", content: rawContent },
+          { role: "user", content: correction },
+        ];
+    rawContent = await createChatCompletionWithFallback({
+      messages: messages as never,
+      model: input.requestedModel?.trim() || undefined,
+      stream: false,
+      signal: input.signal,
+    });
+    try {
+      normalizedReport = normalizeVisualRepairReport(rawContent);
+      break;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!normalizedReport) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Vision response was not valid after one correction retry");
+  }
   const visualReport: VisualRepairReport = {
     ...normalizedReport,
     review_transport: reviewTransport,
