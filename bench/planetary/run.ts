@@ -2,6 +2,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { digestPublicTasks } from "../public-task-digests";
+import { mapCasesWithConcurrency } from "../concurrency";
 import { loadPlanetarySubmissions, loadPlanetaryTasks, planetarySubmissionsDirectory, planetaryTasksDirectory, scorePlanetarySubmission, type PlanetaryBenchTask, type PlanetaryCaseReport } from "./bench";
 function argument(name: string): string | null { const i = process.argv.indexOf(name); if (i < 0) return null; const v = process.argv[i+1]; if (!v || v.startsWith("--")) throw new Error(`${name} requires a value`); return v; }
 const pad = (v: string, w: number) => v.padEnd(w).slice(0, w);
@@ -16,7 +17,7 @@ async function main() {
   const work:Array<{task:PlanetaryBenchTask;submission:Awaited<ReturnType<typeof loadPlanetarySubmissions>>[number]}>=[];
   for(const task of selected){const subs=await loadPlanetarySubmissions(task.id); if(!subs.length)throw new Error(`Task ${task.id} has no submissions under ${planetarySubmissionsDirectory()}/`); for(const submission of subs){if(subFilter&&submission.id!==subFilter)continue; work.push({task,submission});}}
   if(!work.length)throw new Error(`No submission matches "${subFilter}"`);
-  const reports:PlanetaryCaseReport[]=[]; for(const item of work)reports.push(await scorePlanetarySubmission(item.task,item.submission));
+  const reports=await mapCasesWithConcurrency(work,(item)=>scorePlanetarySubmission(item.task,item.submission));
   printMatrix(reports);
   await mkdir(path.dirname(jsonPath),{recursive:true});
   await writeFile(jsonPath,`${JSON.stringify({schemaVersion:"planetary-bench.report.v1",createdAt:new Date().toISOString(),taskDigests:digestPublicTasks(selected),tasksDirectory:path.relative(process.cwd(),planetaryTasksDirectory()),summary:{cases:reports.length,passed:reports.filter(r=>r.status==="PASS").length,failed:reports.filter(r=>r.status==="FAIL"||r.status==="ERROR").length,notRun:reports.filter(r=>r.status==="NOT_RUN").length},reports},null,2)}\n`);

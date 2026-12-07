@@ -22,6 +22,7 @@
     "license:audit": "node scripts/audit-licenses.mjs",
     "audit:reachability": "bun scripts/ci/import-reachability.ts",
     "audit:render-trace": "bun scripts/ci/trace-render-calls.ts",
+    "audit:bench-reports": "bun scripts/ci/compare-bench-reports.ts",
     "scad:libs:check": "python3 skills/scad-library-policy/scripts/check_scad_libraries.py",
     "scad:libs:install": "python3 skills/scad-library-policy/scripts/install_scad_libraries.py",
     "scad:libs:install:gpl": "python3 skills/scad-library-policy/scripts/install_scad_libraries.py --include-gpl",

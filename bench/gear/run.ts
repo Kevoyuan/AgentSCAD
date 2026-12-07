@@ -7,6 +7,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { digestPublicTasks } from "../public-task-digests";
+import { mapCasesWithConcurrency } from "../concurrency";
 import {
   gearSubmissionsDirectory,
   gearTasksDirectory,
@@ -85,12 +86,11 @@ async function main(): Promise<void> {
   }
   if (work.length === 0) throw new Error(`No submission matches "${submissionFilter}"`);
 
-  const reports: GearCaseReport[] = [];
-  for (const item of work) {
+  const reports = await mapCasesWithConcurrency(work, async (item) => {
     const report = await scoreGearSubmission(item.task, item.submission);
-    reports.push(report);
     if (verbose) console.log(`ran ${item.task.id} / ${item.submission.id} → ${report.status}`);
-  }
+    return report;
+  });
 
   printMatrix(reports);
   if (verbose || selfCheck) printReasons(reports);
