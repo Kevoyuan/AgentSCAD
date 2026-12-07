@@ -4,6 +4,7 @@
  * Each child writes to a new run directory. The checkpoint survives an
  * interrupted run and identifies the families that still lack evidence.
  */
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson, sha256Hex } from "../src/lib/canonical-json";
@@ -11,8 +12,15 @@ import { canonicalJson, sha256Hex } from "../src/lib/canonical-json";
 import { FAMILIES } from "./families";
 import { verifyPublicFreeze } from "./public-freeze";
 import type { PublicTaskDigest } from "./public-task-digests";
+import { evaluateSelfCheck, formatSelfCheckLine, unmatchedUnsupportedCases, type SelfCheckRow } from "./self-check";
 
 export { FAMILIES };
+
+const unsupportedAdversarial = new Set<string>(
+  (JSON.parse(readFileSync(path.join(import.meta.dir, "unsupported-adversarial.json"), "utf8")) as {
+    cases: Array<{ taskId: string; submission: string }>;
+  }).cases.map(({ taskId, submission }) => `${taskId}/${submission}`),
+);
 
 export interface FamilyRow {
   family: string;
@@ -22,6 +30,11 @@ export interface FamilyRow {
   references: number;
   adversarial: number;
   unscored: number;
+  rejected?: number;
+  refused?: number;
+  maskedFail?: number;
+  unresolved?: number;
+  unsupported?: number;
   passed: number;
   failed: number;
   notRun: number;
@@ -35,9 +48,16 @@ export interface FamilyRow {
 
 interface ReportRow {
   taskId?: string;
+  submission?: string;
   expected?: string;
   status?: string;
   layers?: { coverage?: { passed?: number; observed?: number } };
+  results?: Array<{
+    required?: boolean;
+    status?: string;
+    reason?: string;
+    observation?: { reason?: string };
+  }>;
 }
 interface ReportFile { cases?: ReportRow[]; reports?: ReportRow[]; taskDigests?: PublicTaskDigest[] }
 
@@ -72,19 +92,26 @@ async function archivedReportMatches(row: FamilyRow, runRoot: string): Promise<b
 
 export function summarizeReport(family: string, reportPath: string, exitCode: number, stdout: string, report: ReportFile): FamilyRow {
   const rows = report.cases ?? report.reports ?? [];
-  const references = rows.filter((row) => row.expected === "pass").length;
-  const adversarial = rows.filter((row) => row.expected === "fail").length;
-  const unscored = rows.length - references - adversarial;
+  const check = evaluateSelfCheck(rows, { unsupported: unsupportedAdversarial });
+  // Unsupported adversarial cases are still `expected: "fail"`, so they are
+  // already included in `adversarial`. Subtracting them again produced
+  // negative `unscored` counts in the published matrix.
+  const unscored = rows.length - check.references - check.adversarial;
   const layers = rows.reduce((sum, row) => ({ passed: sum.passed + (row.layers?.coverage?.passed ?? 0), observed: sum.observed + (row.layers?.coverage?.observed ?? 0) }), { passed: 0, observed: 0 });
   const selfCheckLine = stdout.split("\n").find((line) => line.includes("SELF-CHECK OK")) ?? stdout.trim().split("\n").at(-1) ?? "";
+  const selfCheck = exitCode === 0 && selfCheckLine.includes("SELF-CHECK OK") && check.ok;
+  // The child's historical line can say "18 adversarial rejected" while the
+  // aggregate treats some of them as unsupported. Report the aggregate counts.
+  const lastLine = selfCheck ? formatSelfCheckLine(check) : check.failures[0] ?? selfCheckLine.trim();
   return {
-    family, exitCode, selfCheck: exitCode === 0 && selfCheckLine.includes("SELF-CHECK OK")
-      && rows.every((row) => (row.expected !== "pass" || row.status === "PASS") && (row.expected !== "fail" || row.status !== "PASS")),
-    cases: rows.length, references, adversarial, unscored,
+    family, exitCode, selfCheck,
+    cases: rows.length, references: check.references, adversarial: check.adversarial, unscored,
+    rejected: check.rejected, refused: check.refused, maskedFail: check.maskedFail,
+    unresolved: check.unresolved, unsupported: check.unsupported,
     passed: rows.filter((row) => row.status === "PASS").length,
     failed: rows.filter((row) => row.status === "FAIL" || row.status === "ERROR").length,
     notRun: rows.filter((row) => row.status === "NOT_RUN").length,
-    layers, report: path.relative(process.cwd(), reportPath), lastLine: selfCheckLine.trim(),
+    layers, report: path.relative(process.cwd(), reportPath), lastLine,
   };
 }
 
@@ -112,11 +139,11 @@ export function mergeFamilyRows(allFamilies: readonly string[], base: FamilyRow[
 
 export function formatMatrix(rows: FamilyRow[], unverified: string[] = []): string {
   const pad = (value: string, width: number) => value.padEnd(width).slice(0, width);
-  const header = [pad("family", 12), pad("self-check", 10), pad("cases", 6), pad("refs", 5), pad("adv", 5), pad("unscored", 9), pad("pass", 5), pad("fail", 5), pad("not-run", 8), pad("layers", 9)].join(" ");
+  const header = [pad("family", 12), pad("self-check", 10), pad("cases", 6), pad("refs", 5), pad("adv", 5), pad("rej", 5), pad("unres", 6), pad("unsup", 6), pad("unscored", 9), pad("pass", 5), pad("fail", 5), pad("not-run", 8), pad("layers", 9)].join(" ");
   const lines = [header, "-".repeat(header.length)];
   for (const row of rows) {
     const status = unverified.includes(row.family) ? "UNVERIFIED" : row.selfCheck ? "OK" : "FAIL";
-    lines.push([pad(row.family, 12), pad(status, 10), pad(String(row.cases), 6), pad(String(row.references), 5), pad(String(row.adversarial), 5), pad(String(row.unscored), 9), pad(String(row.passed), 5), pad(String(row.failed), 5), pad(String(row.notRun), 8), pad(`${row.layers.passed}/${row.layers.observed}`, 9)].join(" "));
+    lines.push([pad(row.family, 12), pad(status, 10), pad(String(row.cases), 6), pad(String(row.references), 5), pad(String(row.adversarial), 5), pad(String(row.rejected ?? 0), 5), pad(String(row.unresolved ?? 0), 6), pad(String(row.unsupported ?? 0), 6), pad(String(row.unscored), 9), pad(String(row.passed), 5), pad(String(row.failed), 5), pad(String(row.notRun), 8), pad(`${row.layers.passed}/${row.layers.observed}`, 9)].join(" "));
   }
   return lines.join("\n");
 }
@@ -164,6 +191,8 @@ async function main(): Promise<void> {
   const planned = FAMILIES.filter(({ family }) => selected.size === 0 || selected.has(family));
   const progress = planned.map(({ family }) => ({ family, state: "NOT_RUN" as "NOT_RUN" | "STARTED" | "FINISHED" }));
   const rows: FamilyRow[] = [];
+  const seenAdversarialCases: SelfCheckRow[] = [];
+  const plannedTaskIds = new Set<string>();
   const startedAt = new Date().toISOString();
   const writeCheckpoint = async () => {
     await writeAtomic(checkpoint, `${JSON.stringify({
@@ -196,6 +225,12 @@ async function main(): Promise<void> {
       row.reportProblem = problem;
     } else {
       row.taskSetSha256 = publicFreeze.taskSetSha256;
+      for (const reportRow of report?.cases ?? report?.reports ?? []) {
+        if (reportRow.taskId) plannedTaskIds.add(reportRow.taskId);
+        if (reportRow.expected === "fail" && reportRow.taskId && reportRow.submission) {
+          seenAdversarialCases.push(reportRow);
+        }
+      }
     }
     rows.push(row);
     progress[index].state = "FINISHED";
@@ -207,6 +242,15 @@ async function main(): Promise<void> {
       const tail = (stderr || stdout).trim().split("\n").slice(-8).join("\n");
       if (tail) console.error(tail);
     }
+  }
+  // A family refresh only sees its own task IDs. Do not report another family's
+  // registry entries as stale just because that family was not re-run.
+  const relevantUnsupported = new Set(
+    [...unsupportedAdversarial].filter((key) => plannedTaskIds.has(key.split("/")[0])),
+  );
+  const staleUnsupported = unmatchedUnsupportedCases(relevantUnsupported, seenAdversarialCases);
+  if (staleUnsupported.length > 0) {
+    console.warn(`Unsupported registry entries not present in this run: ${staleUnsupported.join(", ")}`);
   }
   const merged = baseMatrix ? mergeFamilyRows(FAMILIES.map((item) => item.family), baseMatrix.families!, rows) : rows;
   const unverified = unboundFamilies(merged, publicFreeze.taskSetSha256);
@@ -225,6 +269,7 @@ async function main(): Promise<void> {
   const finalReport = `${JSON.stringify({
     schemaVersion: "bench-matrix.v1", generatedAt: new Date().toISOString(), overall, families: merged,
     failures: failures.map((row) => row.family), provenance, runId, publicFreeze, unverifiedFamilies: unverified,
+    unsupportedRegistryUnmatched: staleUnsupported,
   }, null, 2)}\n`;
   await writeAtomic(path.join(directory, "result.json"), finalReport, runId);
   await writeAtomic(matrixPath, finalReport, runId);

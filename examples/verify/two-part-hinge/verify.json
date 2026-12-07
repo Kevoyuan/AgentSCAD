@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "agentscad.verify.v1",
+  "spec": {
+    "schemaVersion": 1,
+    "units": "mm",
+    "coordinateSystem": "right-handed",
+    "parts": [
+      {
+        "id": "base",
+        "name": "Bored plate",
+        "selector": "base",
+        "source": "generated",
+        "material": null
+      },
+      {
+        "id": "pin",
+        "name": "Pin",
+        "selector": "pin",
+        "source": "generated",
+        "material": null
+      }
+    ],
+    "instances": [
+      {
+        "id": "base1",
+        "partId": "base",
+        "subassemblyId": null,
+        "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+      },
+      {
+        "id": "pin1",
+        "partId": "pin",
+        "subassemblyId": null,
+        "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+      }
+    ],
+    "subassemblies": [],
+    "connections": [
+      {
+        "id": "hinge",
+        "type": "revolute",
+        "a": "base1",
+        "b": "pin1",
+        "frameA": { "origin": [0, 0, 0], "direction": [0, 0, 1] },
+        "frameB": { "origin": [0, 0, 0], "direction": [0, 0, 1] },
+        "range": { "min": -45, "max": 45, "unit": "deg" },
+        "pitchMm": null,
+        "ratio": null,
+        "boreInstanceId": "base1",
+        "boreIdentityToleranceMm": 0.5,
+        "fitStationsMm": [-3, 0, 3],
+        "allowedContact": []
+      }
+    ],
+    "groundedInstanceId": "base1",
+    "motions": [
+      {
+        "id": "hinge-motion",
+        "inputConnectionId": "hinge",
+        "range": { "min": -45, "max": 45, "unit": "deg" }
+      }
+    ],
+    "operations": [
+      {
+        "id": "remove-pin",
+        "action": "disassemble",
+        "instanceId": "pin1",
+        "waypoints": [],
+        "tools": [],
+        "rigidTrajectory": {
+          "traversal": "forward",
+          "stages": [
+            { "type": "translate", "deltaMm": [0, 0, 20] }
+          ]
+        }
+      }
+    ],
+    "manufacturing": null,
+    "assumptions": [],
+    "unknowns": []
+  },
+  "parts": {
+    "base": "base.stl",
+    "pin": "pin.stl"
+  },
+  "fitRequirements": [
+    {
+      "connectionId": "hinge",
+      "boreInstanceId": "base1",
+      "diametralClearanceMm": { "min": 0.2, "max": 0.6 },
+      "stationsMm": [-3, 0, 3]
+    }
+  ],
+  "assemblyMesh": "assembly.stl",
+  "kinematics": {
+    "connectionId": "hinge",
+    "pathSteps": 9,
+    "motionSteps": 9
+  }
+}
