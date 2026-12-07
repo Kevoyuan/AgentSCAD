@@ -37,6 +37,24 @@ Neither tool is a gate. They produce scope-carrying measurements; the decision s
 
 The assembly family scores cases serially so a gate run keeps the scheduling it was baselined under. For local iteration, `AGENTSCAD_BENCH_CONCURRENCY=<n>` runs n cases at once; pair it with `AGENTSCAD_RENDER_CONCURRENCY=1` so total render concurrency tracks the core count instead of n times the per-case default of 4. Scheduling is the only thing that changes: the report is expected to be status-identical to a serial run, and `bun run bench:assembly:check` remains the reference invocation.
 
+### CSG backend
+
+`AGENTSCAD_OPENSCAD_CSG_BACKEND=auto|cgal|manifold` selects the OpenSCAD CSG backend; unset keeps the historical invocation. The 2021.01 native binary on this machine has only CGAL. A 2026.01.01 native binary and the pinned 2026 WASM runtime also have Manifold.
+
+Single cold-process render of `bench/gear/submissions/gear-12-24/reference.scad` (same host, measured while other work was running; treat as a scale check, not a gate):
+
+| Renderer | Backend | Wall | Binary STL bytes |
+|---|---|---|---|
+| OpenSCAD 2021.01 native | CGAL | 3.84 s | 34,684 |
+| OpenSCAD 2026.01.01 native | CGAL | 1.01 s | 34,684 |
+| OpenSCAD 2026.01.01 native | Manifold | 0.13 s | 36,484 |
+| Pinned WASM 2026.01.12 | CGAL | 2.40 s | 34,684 |
+| Pinned WASM 2026.01.12 | Manifold | 0.48 s | 38,584 |
+
+Manifold is roughly 8× faster than 2026 CGAL on this gear and ~29× faster than the installed 2021.01 binary, but it emits a different tessellation. That is why the assembly evidence checker moved to `assembly-evidence/v19-*`; v18 snapshots are historical and not backend-comparable.
+
+The fast backend is **experimental, not gate-equivalent**: the full native OpenSCAD suite under 2026.01.01 Manifold is not green. Source-motion surface-difference witnesses become `NOT_RUN` when the Manifold tessellation no longer matches the expected CGAL triangles, and some retention checks become `ERROR`. Use it for local speed exploration, not to claim the same evidence; the default (unset) stays on the historical backend.
+
 ## Planetary-Engine Frozen Case
 
 ```bash

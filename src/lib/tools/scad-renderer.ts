@@ -12,7 +12,11 @@ import {
   writeJobScadSource,
 } from "@/lib/tools/artifact-store";
 import { isEphemeralRuntime } from "@/lib/runtime-environment";
-import { usesOpenScadWasm } from "@/lib/tools/openscad-backend";
+import {
+  csgBackendArgs,
+  resolveCsgBackend,
+  usesOpenScadWasm,
+} from "@/lib/tools/openscad-backend";
 import { db } from "@/lib/db";
 import { buildOpenScadExecEnv } from "@/lib/tools/scad-library-resolver";
 import {
@@ -58,7 +62,12 @@ const validatedStlCache = new Map<string, { stl: Buffer; output: string }>();
 let validatedStlCacheBytes = 0;
 
 function validatedStlCacheKey(scadSource: string): string {
-  return createHash("sha256").update(`${usesOpenScadWasm() ? "wasm" : "native"}:`).update(scadSource).digest("hex");
+  return createHash("sha256")
+    .update(
+      `${usesOpenScadWasm() ? "wasm" : "native"}:${resolveCsgBackend()}:`,
+    )
+    .update(scadSource)
+    .digest("hex");
 }
 
 function dropValidatedStl(key: string): void {
@@ -180,6 +189,34 @@ async function execNativeOpenScad(
   }
 }
 
+let nativeCsgSupport: Promise<boolean> | null = null;
+
+/** Probe once per process: OpenSCAD 2021.01 has no --backend option. */
+function nativeSupportsCsgBackend(): Promise<boolean> {
+  nativeCsgSupport ??= (async () => {
+    try {
+      const env = await buildOpenScadExecEnv();
+      const { stdout, stderr } = await execFileAsync(OPENSCAD_BIN, ["--help"], {
+        timeout: 5000,
+        env,
+      });
+      return `${stdout}\n${stderr}`.includes("--backend");
+    } catch (error) {
+      const value = error as { stdout?: string; stderr?: string };
+      return `${value.stdout ?? ""}\n${value.stderr ?? ""}`.includes("--backend");
+    }
+  })();
+  return nativeCsgSupport;
+}
+
+async function nativeCsgBackendArgs(): Promise<string[]> {
+  const backend = resolveCsgBackend();
+  if (backend !== "auto") return csgBackendArgs(backend);
+  return (await nativeSupportsCsgBackend())
+    ? csgBackendArgs("manifold")
+    : [];
+}
+
 /** The WASM child process reports its fixed timeout as a plain error message. */
 function wrapWasmRenderTimeout(
   error: unknown,
@@ -214,7 +251,14 @@ export async function validateGeneratedScadSource(scadSource: string, options: S
   try {
     await fs.writeFile(tempScadPath, scadSource, "utf8");
     const { stdout, stderr } = await execNativeOpenScad(
-      ["--export-format", "binstl", "-o", tempStlPath, tempScadPath],
+      [
+        ...(await nativeCsgBackendArgs()),
+        "--export-format",
+        "binstl",
+        "-o",
+        tempStlPath,
+        tempScadPath,
+      ],
       "validation",
       "Generated SCAD failed OpenSCAD validation",
       options,
@@ -271,7 +315,15 @@ export async function renderNativeStl(
   options.signal?.throwIfAborted();
   const defineArgs = getOpenScadDefinitionEntries(definitions).flatMap(([key, value]) => ["-D", `${key}=${value}`]);
   const { stdout, stderr } = await execNativeOpenScad(
-    [...defineArgs, "--export-format", "binstl", "-o", stlFilePath, scadFilePath],
+    [
+      ...defineArgs,
+      ...(await nativeCsgBackendArgs()),
+      "--export-format",
+      "binstl",
+      "-o",
+      stlFilePath,
+      scadFilePath,
+    ],
     "render",
     "OpenSCAD STL render failed",
     options,
