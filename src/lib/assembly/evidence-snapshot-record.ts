@@ -14,8 +14,8 @@ import { ASSEMBLY_EVIDENCE_MODES, type AssemblyEvidenceMode } from "./evidence-m
  * Existing records then become historical even if SCAD and requirements match.
  */
 export const ASSEMBLY_EVIDENCE_FIELD = "__assembly_evidence_snapshot";
-export const ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION = "assembly-evidence/v18-sampled";
-export const ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION = "assembly-evidence/v18-continuous-translation";
+export const ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION = "assembly-evidence/v19-sampled";
+export const ASSEMBLY_EVIDENCE_CONTINUOUS_TRANSLATION_CHECKER_VERSION = "assembly-evidence/v19-continuous-translation";
 export const ASSEMBLY_EVIDENCE_CHECKER_VERSION = ASSEMBLY_EVIDENCE_SAMPLED_CHECKER_VERSION;
 export const ASSEMBLY_EVIDENCE_REPLAY_ARCHIVE_FIELD = "__assembly_evidence_replay_archive";
 export const MAX_EVIDENCE_REPLAY_ARCHIVE_BYTES = 4 * 1024 * 1024;

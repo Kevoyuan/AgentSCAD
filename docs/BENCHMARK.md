@@ -49,6 +49,24 @@ Measured on 2026-12-07 while the host was shared (load average 20-200, so wall-c
 
 An earlier back-to-back assembly pair on the same branch at load 17-19 was 119.0 s serial → 55.7 s at 8-way. Concurrency is opt-in because a saturated host has no spare cores; it is not a promise of a fixed multiplier.
 
+### CSG backend
+
+`AGENTSCAD_OPENSCAD_CSG_BACKEND=auto|cgal|manifold` selects the OpenSCAD CSG backend; unset keeps the historical invocation. The 2021.01 native binary on this machine has only CGAL. A 2026.01.01 native binary and the pinned 2026 WASM runtime also have Manifold.
+
+Single cold-process render of `bench/gear/submissions/gear-12-24/reference.scad` (same host, measured while other work was running; treat as a scale check, not a gate):
+
+| Renderer | Backend | Wall | Binary STL bytes |
+|---|---|---|---|
+| OpenSCAD 2021.01 native | CGAL | 3.84 s | 34,684 |
+| OpenSCAD 2026.01.01 native | CGAL | 1.01 s | 34,684 |
+| OpenSCAD 2026.01.01 native | Manifold | 0.13 s | 36,484 |
+| Pinned WASM 2026.01.12 | CGAL | 2.40 s | 34,684 |
+| Pinned WASM 2026.01.12 | Manifold | 0.48 s | 38,584 |
+
+Manifold is roughly 8× faster than 2026 CGAL on this gear and ~29× faster than the installed 2021.01 binary, but it emits a different tessellation. That is why the assembly evidence checker moved to `assembly-evidence/v19-*`; v18 snapshots are historical and not backend-comparable.
+
+The fast backend is **experimental, not gate-equivalent**: the full native OpenSCAD suite under 2026.01.01 Manifold is not green. Source-motion surface-difference witnesses become `NOT_RUN` when the Manifold tessellation no longer matches the expected CGAL triangles, and some retention checks become `ERROR`. Use it for local speed exploration, not to claim the same evidence; the default (unset) stays on the historical backend.
+
 ## Planetary-Engine Frozen Case
 
 ```bash
