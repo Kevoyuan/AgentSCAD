@@ -22,6 +22,21 @@ A fact can be `PASS` only when the named tool actually ran and attached its obse
 
 `--model` is rejected by the offline runner because it would imply a model comparison while making no model call. An explicit online evaluator will be added separately.
 
+## Measurement Tools
+
+Two audits answer "where did the time go" and "what is actually dead" with measurements instead of estimates:
+
+| Command | What it reports |
+|---|---|
+| `bun run audit:render-trace -- bun run bench:assembly:check` | Every OpenSCAD subprocess the nested command started: count, total time, mean/p50/p90/max and a duration histogram. The traced command is unchanged; each render pays one extra Bun process boot, roughly 10 ms. |
+| `bun run audit:reachability` | Every module classified as product-reachable, script-only, test-only or unwired. Unwired modules are split by the channel that still points at them: `package.json`/CI config (do not delete), documentation only (update the docs with the deletion), or no reference at all. |
+
+Neither tool is a gate. They produce scope-carrying measurements; the decision still belongs to the reviewer.
+
+### Local benchmark concurrency
+
+The assembly family scores cases serially so a gate run keeps the scheduling it was baselined under. For local iteration, `AGENTSCAD_BENCH_CONCURRENCY=<n>` runs n cases at once; pair it with `AGENTSCAD_RENDER_CONCURRENCY=1` so total render concurrency tracks the core count instead of n times the per-case default of 4. Scheduling is the only thing that changes: the report is expected to be status-identical to a serial run, and `bun run bench:assembly:check` remains the reference invocation.
+
 ## Planetary-Engine Frozen Case
 
 ```bash
