@@ -34,6 +34,30 @@ describe("DeepSeek cache usage parsing properties", () => {
     });
   });
 
+  test("inconsistent provider cache accounting is preserved, not clamped", () => {
+    runProperty("cache inconsistency", 200, (rng) => {
+      const prompt = integer(rng, 0, 100);
+      const hit = integer(rng, prompt + 1, prompt + 100);
+      const miss = integer(rng, 0, 100);
+      return { prompt, hit, miss };
+    }, ({ prompt, hit, miss }) => {
+      const parsed = unpackProviderChatCompletionDetailed({
+        model: "deepseek-flash",
+        choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: prompt,
+          completion_tokens: 1,
+          total_tokens: prompt + 1,
+          prompt_cache_hit_tokens: hit,
+          prompt_cache_miss_tokens: miss,
+        },
+      }, "DeepSeek", "deepseek-flash");
+      expectProperty(parsed.usage?.promptCacheHitTokens === hit, "provider hit value must be preserved");
+      expectProperty(parsed.usage?.promptCacheMissTokens === miss, "provider miss value must be preserved");
+      expectProperty((hit + miss) > prompt, "the parser must not invent a clamp the provider did not send");
+    });
+  });
+
   test("missing cache fields remain absent rather than becoming fabricated numbers", () => {
     runProperty("cache absence", 200, (rng) => {
       const prompt = integer(rng, 0, 10_000);
