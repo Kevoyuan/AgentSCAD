@@ -6,6 +6,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { digestPublicTasks } from "../public-task-digests";
+import { mapCasesWithConcurrency } from "../concurrency";
 import { l4SubmissionsDirectory, l4TasksDirectory, loadL4Submissions, loadL4Tasks, scoreL4Submission, type L4BenchTask, type L4CaseReport } from "./bench";
 
 function argument(name: string): string | null {
@@ -64,12 +65,11 @@ async function main(): Promise<void> {
     }
   }
   if (work.length === 0) throw new Error(`No submission matches "${submissionFilter}"`);
-  const reports: L4CaseReport[] = [];
-  for (const item of work) {
+  const reports = await mapCasesWithConcurrency(work, async (item) => {
     const report = await scoreL4Submission(item.task, item.submission);
-    reports.push(report);
     if (verbose) console.log(`ran ${item.task.id} / ${item.submission.id} → ${report.status}`);
-  }
+    return report;
+  });
   printMatrix(reports);
   if (verbose || selfCheck) printReasons(reports);
   await mkdir(path.dirname(jsonPath), { recursive: true });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mapWithConcurrency, resolveCaseConcurrency } from "./concurrency";
+import { mapCasesWithConcurrency, mapWithConcurrency, resolveCaseConcurrency } from "./concurrency";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -35,6 +35,67 @@ describe("mapWithConcurrency", () => {
     await expect(mapWithConcurrency([1], 0, async () => 1)).rejects.toThrow(
       "concurrency must be a positive number"
     );
+  });
+});
+
+describe("mapCasesWithConcurrency", () => {
+  test("defaults to one in-flight case and preserves the report order", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const results = await mapCasesWithConcurrency([3, 1, 2], async (ms, index) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await sleep(ms);
+      inFlight -= 1;
+      return `${index}:${ms}`;
+    }, {});
+    expect(peak).toBe(1);
+    expect(results).toEqual(["0:3", "1:1", "2:2"]);
+  });
+
+  test("runs cases concurrently when the env override is set", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    await mapCasesWithConcurrency(
+      Array.from({ length: 6 }, (_, index) => index),
+      async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await sleep(5);
+        inFlight -= 1;
+        return null;
+      },
+      { AGENTSCAD_BENCH_CONCURRENCY: "3", AGENTSCAD_RENDER_CONCURRENCY: "1" },
+    );
+    expect(peak).toBe(3);
+  });
+
+  test("warns when case concurrency is not paired with a render bound", async () => {
+    const warnings: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    try {
+      await mapCasesWithConcurrency([1, 2], async (value) => value, { AGENTSCAD_BENCH_CONCURRENCY: "2" });
+    } finally {
+      console.warn = original;
+    }
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("without AGENTSCAD_RENDER_CONCURRENCY");
+  });
+
+  test("does not warn when the render bound is set", async () => {
+    const warnings: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    try {
+      await mapCasesWithConcurrency([1], async (value) => value, {
+        AGENTSCAD_BENCH_CONCURRENCY: "2",
+        AGENTSCAD_RENDER_CONCURRENCY: "1",
+      });
+    } finally {
+      console.warn = original;
+    }
+    expect(warnings).toEqual([]);
   });
 });
 

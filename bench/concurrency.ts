@@ -41,3 +41,24 @@ export function resolveCaseConcurrency(env: Record<string, string | undefined> =
   }
   return Math.floor(parsed);
 }
+
+/**
+ * Run the independent cases of a benchmark family with the configured bounded
+ * concurrency. Off by default, same contract as `resolveCaseConcurrency`; the
+ * warning exists because case concurrency multiplies the per-case render limit
+ * unless the caller also sets `AGENTSCAD_RENDER_CONCURRENCY`.
+ */
+export async function mapCasesWithConcurrency<T, R>(
+  items: readonly T[],
+  mapper: (item: T, index: number) => Promise<R>,
+  env: Record<string, string | undefined> = process.env,
+): Promise<R[]> {
+  const concurrency = resolveCaseConcurrency(env);
+  if (concurrency > 1 && !env.AGENTSCAD_RENDER_CONCURRENCY) {
+    console.warn(
+      `AGENTSCAD_BENCH_CONCURRENCY=${concurrency} without AGENTSCAD_RENDER_CONCURRENCY: ` +
+        "each case can still start several renders, so total render concurrency is not bounded by core count."
+    );
+  }
+  return mapWithConcurrency(items, concurrency, mapper);
+}
