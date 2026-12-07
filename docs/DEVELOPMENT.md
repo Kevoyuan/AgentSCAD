@@ -295,8 +295,10 @@ certificate** mode. Both the one-shot evidence GET and the immutable snapshot PO
 `evidenceMode=continuous-translation`; omission keeps the sampled-only behavior. Reports
 record the selected mode on every operation with certified/tested interval counts, bounded
 unresolved intervals and minimum certified clearance. Snapshot checker versions are
-`assembly-evidence/v18-sampled` and `assembly-evidence/v18-continuous-translation`, so every
-pre-v18 record remains inspectable but historical.
+`assembly-evidence/v19-sampled` and `assembly-evidence/v19-continuous-translation`, so every
+pre-v19 record remains inspectable but historical. v19 exists because the renderer can now
+select a CSG backend (see the renderer section below); old snapshots were measured under the
+previous implicit backend.
 
 The reconstruction checker can match a placed mesh to the delivered mesh when
 serialization moves vertices by at most 0.00001 mm. It requires a unique
@@ -318,8 +320,38 @@ conservative broad-phase certificate for translation only. It does not resolve a
 whose AABB crosses the obstacle envelope, and it proves nothing about force, friction,
 deformation, tools, tolerances or physical function. Keep every unresolved status visible.
 
+## CSG backend selection (v19 evidence)
 
+OpenSCAD 2021.01 only has CGAL. Snapshots from 2024 onward expose
+`--backend=CGAL|Manifold`; Manifold is substantially faster but tessellates
+differently. `AGENTSCAD_OPENSCAD_CSG_BACKEND` chooses the backend:
 
+| Value | Native | Pinned WASM |
+|---|---|---|
+| unset | historical invocation, no flag | runtime default |
+| `auto` | probe `--help` once; Manifold when supported | `--backend=Manifold` |
+| `manifold` | `--backend=Manifold` | `--backend=Manifold` |
+| `cgal` | `--backend=CGAL` | `--backend=CGAL` |
+
+The validated-STL cache and the assembly render cache include the selected
+backend in their keys, so an STL produced by one backend is never replayed for
+another. Explicit `manifold` on a binary that does not support it fails the
+render; it does not silently fall back.
+
+Because Manifold changes the measured mesh, the assembly evidence checker is
+now `assembly-evidence/v19-*`. v18 snapshots remain inspectable but historical;
+do not compare a v19 measurement to a v18 snapshot as if the backend were the
+same. The pinned 2026 WASM runtime already defaulted to Manifold; v19 makes the
+request explicit and lets a modern native binary use it too.
+
+**The fast backend is experimental, not gate-equivalent.** A full native
+`test:openscad` run with OpenSCAD 2026.01.01 Manifold is not green: the
+source-motion surface-difference witness reports `NOT_RUN` for poses whose
+Manifold tessellation no longer matches the expected CGAL triangles, and some
+retention checks report `ERROR`. Do not use `manifold` to claim the same
+evidence as a CGAL run; re-freeze the specific measurement and keep the
+unobserved statuses visible. The default (unset) stays on the historical
+backend, so a normal gate is unaffected.
 
 
 ## A07.2 — full proposal replay and preserved failed outcomes

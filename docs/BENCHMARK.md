@@ -22,6 +22,51 @@ A fact can be `PASS` only when the named tool actually ran and attached its obse
 
 `--model` is rejected by the offline runner because it would imply a model comparison while making no model call. An explicit online evaluator will be added separately.
 
+## Measurement Tools
+
+Two audits answer "where did the time go" and "what is actually dead" with measurements instead of estimates:
+
+| Command | What it reports |
+|---|---|
+| `bun run audit:render-trace -- bun run bench:assembly:check` | Every OpenSCAD subprocess the nested command started: count, total time, mean/p50/p90/max and a duration histogram. The traced command is unchanged; each render pays one extra Bun process boot, roughly 10 ms. |
+| `bun run audit:reachability` | Every module classified as product-reachable, script-only, test-only or unwired. Unwired modules are split by the channel that still points at them: `package.json`/CI config (do not delete), documentation only (update the docs with the deletion), or no reference at all. |
+| `bun run audit:bench-reports -- serial.json parallel.json` | Compares two family reports after removing timestamps, timings and raw STL content hashes. Those hashes vary even between two serial runs because OpenSCAD's CGAL facet order is not stable; statuses, requirement rows, bounds, triangle counts and volumes must match. |
+
+Neither tool is a gate. They produce scope-carrying measurements; the decision still belongs to the reviewer.
+
+### Local benchmark concurrency
+
+Every family scores cases serially so a gate run keeps the scheduling it was baselined under. For local iteration, `AGENTSCAD_BENCH_CONCURRENCY=<n>` runs n cases at once through the shared `bench/concurrency.ts` runner; pair it with `AGENTSCAD_RENDER_CONCURRENCY=1` so total render concurrency tracks the core count instead of n times the per-case default of 4. Scheduling is the only thing that changes: each case keeps its own workspace, source and measurements, and the report is expected to be identical to a serial run apart from timestamps. `bun run bench:all` and the per-family `--self-check` invocations remain the reference checks.
+
+The comparison is `bun run audit:bench-reports -- serial.json parallel.json`, not a byte diff: timings, timestamps and raw STL hashes are volatile. The raw STL hash can differ between two *serial* runs because OpenSCAD's CGAL facet order is not stable; the comparison therefore checks case status, every requirement row, bounds, triangle counts and volumes.
+
+Measured on 2026-12-07 while the host was shared (load average 20-200, so wall-clock is a lower bound, not a gate):
+
+| Family | Serial | 4-way | Scheduling-stable report |
+|---|---|---|---|
+| assembly (20 cases) | 256.4 s | 240.1 s | identical |
+| cam (5 cases) | 16.7 s | 15.1 s | identical |
+
+An earlier back-to-back assembly pair on the same branch at load 17-19 was 119.0 s serial → 55.7 s at 8-way. Concurrency is opt-in because a saturated host has no spare cores; it is not a promise of a fixed multiplier.
+
+### CSG backend
+
+`AGENTSCAD_OPENSCAD_CSG_BACKEND=auto|cgal|manifold` selects the OpenSCAD CSG backend; unset keeps the historical invocation. The 2021.01 native binary on this machine has only CGAL. A 2026.01.01 native binary and the pinned 2026 WASM runtime also have Manifold.
+
+Single cold-process render of `bench/gear/submissions/gear-12-24/reference.scad` (same host, measured while other work was running; treat as a scale check, not a gate):
+
+| Renderer | Backend | Wall | Binary STL bytes |
+|---|---|---|---|
+| OpenSCAD 2021.01 native | CGAL | 3.84 s | 34,684 |
+| OpenSCAD 2026.01.01 native | CGAL | 1.01 s | 34,684 |
+| OpenSCAD 2026.01.01 native | Manifold | 0.13 s | 36,484 |
+| Pinned WASM 2026.01.12 | CGAL | 2.40 s | 34,684 |
+| Pinned WASM 2026.01.12 | Manifold | 0.48 s | 38,584 |
+
+Manifold is roughly 8× faster than 2026 CGAL on this gear and ~29× faster than the installed 2021.01 binary, but it emits a different tessellation. That is why the assembly evidence checker moved to `assembly-evidence/v19-*`; v18 snapshots are historical and not backend-comparable.
+
+The fast backend is **experimental, not gate-equivalent**: the full native OpenSCAD suite under 2026.01.01 Manifold is not green. Source-motion surface-difference witnesses become `NOT_RUN` when the Manifold tessellation no longer matches the expected CGAL triangles, and some retention checks become `ERROR`. Use it for local speed exploration, not to claim the same evidence; the default (unset) stays on the historical backend.
+
 ## Planetary-Engine Frozen Case
 
 ```bash

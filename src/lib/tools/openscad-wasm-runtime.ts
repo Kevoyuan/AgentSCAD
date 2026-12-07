@@ -6,6 +6,7 @@ import { spawn } from "child_process";
 import openScadPolicy from "../../../config/openscad-wasm-runtime.json";
 import { getOpenScadDefinitionEntries } from "@/lib/tools/scad-definitions";
 import { enforceServerlessRenderCapacity } from "@/lib/tools/render-capacity";
+import { csgBackendArgs, resolveCsgBackend } from "@/lib/tools/openscad-backend";
 const MAX_SCAD_BYTES = 2 * 1024 * 1024;
 const MAX_STL_BYTES = 6 * 1024 * 1024;
 const MAX_STDERR_BYTES = 1024 * 1024;
@@ -270,6 +271,7 @@ async function executeWasm(
             SANDBOX_PRELOAD_PATH,
             executable,
             ...definitionArgs(definitions),
+            ...csgBackendArgs(resolveCsgBackend()),
             "--export-format",
             "binstl",
             "-o",

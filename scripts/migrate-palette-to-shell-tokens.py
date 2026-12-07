@@ -31,7 +31,6 @@ FILES = [
     "src/components/cad/job-version-history.tsx",
     "src/components/cad/notes-panel.tsx",
     "src/components/cad/job-dependencies.tsx",
-    "src/components/ui/toast.tsx",
     "src/components/ui/slider.tsx",
 ]
 

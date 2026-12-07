@@ -166,3 +166,42 @@ console.log(JSON.stringify({triangles:artifacts.renderLog.stl_triangles,pngBytes
     await rm(dir, { recursive: true, force: true });
   }
 }, 15000);
+
+test("validation results for a multi-part job survive until every part renders", async () => {
+  // A job validates all parts, then renders them. With a two-entry cache the
+  // third validation evicted the first part, so the render paid a second CGAL
+  // compile. Three parts is the smallest count that exposes the thrash.
+  const dir = await mkdtemp(path.join(os.tmpdir(), "agentscad-cache-multipart-"));
+  try {
+    const bin = path.join(dir, "fake-openscad");
+    const count = path.join(dir, "calls");
+    await writeFile(bin, `#!${process.execPath}\n
+import {writeFileSync,appendFileSync} from 'node:fs';
+appendFileSync(${JSON.stringify(count)}, 'compile\\n');
+const args=process.argv.slice(2);
+if (!args.includes('binstl')) process.exit(2);
+const stl=Buffer.alloc(134); stl.writeUInt32LE(1,80);
+stl.writeFloatLE(1,108); stl.writeFloatLE(1,124);
+writeFileSync(args[args.indexOf('-o')+1],stl);
+`);
+    await chmod(bin, 0o755);
+    const renderer = path.resolve("src/lib/tools/scad-renderer.ts");
+    const result = spawnSync(process.execPath, ["-e", `
+import {writeFile} from 'node:fs/promises';
+import {validateGeneratedScadSource,renderStl} from ${JSON.stringify(renderer)};
+const dir=${JSON.stringify(dir)};
+const sources=['cube(10);','cube(20);','cylinder(r=5,h=10);'];
+for (let index=0; index<sources.length; index+=1) {
+  await writeFile(dir+'/part'+index+'.scad', sources[index]);
+  await validateGeneratedScadSource(sources[index]);
+}
+for (let index=0; index<sources.length; index+=1) {
+  await renderStl(dir+'/part'+index+'.scad', dir+'/part'+index+'.stl');
+}
+`], { encoding: "utf8", timeout: 20000, env: { ...process.env, OPENSCAD_BIN: bin, AGENTSCAD_OPENSCAD_BACKEND: "native" } });
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(count, "utf8")).toBe("compile\ncompile\ncompile\n");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);

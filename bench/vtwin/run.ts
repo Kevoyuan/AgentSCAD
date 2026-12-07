@@ -3,6 +3,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { digestPublicTasks } from "../public-task-digests";
+import { mapCasesWithConcurrency } from "../concurrency";
 import { loadVTwinSubmissions, loadVTwinTasks, scoreVTwinSubmission, vtwinSubmissionsDirectory, vtwinTasksDirectory, type VTwinBenchTask, type VTwinCaseReport } from "./bench";
 
 function argument(name: string): string | null {
@@ -48,8 +49,11 @@ async function main(): Promise<void> {
     for (const submission of submissions) { if (submissionFilter && submission.id !== submissionFilter) continue; work.push({ task, submission }); }
   }
   if (work.length === 0) throw new Error(`No submission matches "${submissionFilter}"`);
-  const reports: VTwinCaseReport[] = [];
-  for (const item of work) { const report = await scoreVTwinSubmission(item.task, item.submission); reports.push(report); if (verbose) console.log(`ran ${item.task.id} / ${item.submission.id} → ${report.status}`); }
+  const reports = await mapCasesWithConcurrency(work, async (item) => {
+    const report = await scoreVTwinSubmission(item.task, item.submission);
+    if (verbose) console.log(`ran ${item.task.id} / ${item.submission.id} → ${report.status}`);
+    return report;
+  });
   printMatrix(reports); if (verbose || selfCheck) printReasons(reports);
   await mkdir(path.dirname(jsonPath), { recursive: true });
   await writeFile(jsonPath, `${JSON.stringify({ schemaVersion: "vtwin-bench.report.v1", createdAt: new Date().toISOString(), taskDigests: digestPublicTasks(selected), tasksDirectory: path.relative(process.cwd(), vtwinTasksDirectory()), summary: { cases: reports.length, passed: reports.filter((report) => report.status === "PASS").length, failed: reports.filter((report) => report.status === "FAIL" || report.status === "ERROR").length, notRun: reports.filter((report) => report.status === "NOT_RUN").length }, reports }, null, 2)}\n`);
