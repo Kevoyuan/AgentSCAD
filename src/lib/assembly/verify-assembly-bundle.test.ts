@@ -246,6 +246,20 @@ describe("independent assembly export verification", () => {
     expect(result.limitations.join(" ")).toContain("Legacy schema v1 has no model.scad");
   });
 
+  test("checks UTF-8 independently of the source digest", async () => {
+    const original = await bundle();
+    const withSource = (bytes: Uint8Array) => edit(original.zip, files => {
+      files["model.scad"] = bytes;
+      mutateManifest(files, manifest => {
+        manifest.sourceSha256 = createHash("sha256").update(bytes).digest("hex");
+      });
+    });
+    for (const invalid of [[0xff], [0xe2, 0x82], [0xed, 0xa0, 0x80]]) {
+      expectFailure(withSource(Uint8Array.from(invalid)), "INVALID_SOURCE_ENCODING");
+    }
+    expect(verifyAssemblyBundle(withSource(strToU8("// 齿轮 ⚙️"))).sourceVerified).toBe(true);
+  });
+
   test("supports purchased parts without inventing a purchased STL", async () => {
     const original = await bundle(true);
     const result = verifyAssemblyBundle(original.zip);
