@@ -6,35 +6,6 @@ For setup failures and common runtime issues, see [Troubleshooting](./TROUBLESHO
 
 For the normative workflow rules (merge gate, evidence semantics, branch cleanup, and planned agent runs), see [Development Rules](./DEVELOPMENT_RULES.md).
 
-## Local Commands
-
-| Task | Command |
-|---|---|
-| Dev app | `bun run dev` |
-| Compatibility aliases | `bun run dev:all` or `bun run dev:app` (currently start the same Next.js process) |
-| Author preflight | `bun run doctor` |
-| Build | `bun run build` |
-| Start production server | `bun run start` |
-| Core unit tests | `bun run test` or `bun run test:unit` |
-| OpenSCAD WASM integration tests | `bun run test:wasm` |
-| OpenSCAD integration tests | `OPENSCAD_BIN=openscad bun run test:openscad` |
-| Typecheck | `bun run typecheck` |
-| Lint | `bun run lint` |
-| Audit dependency licenses | `bun run license:audit` |
-| Check OpenSCAD libraries | `bun run scad:libs:check` |
-| Install default OpenSCAD libraries | `bun run scad:libs:install` |
-| Install GPL OpenSCAD libraries explicitly | `bun run scad:libs:install:gpl` |
-| Sync DB schema to SQLite | `bun run db:push` |
-| Generate Prisma client | `bun run db:generate` |
-| Run DB migrations | `bun run db:migrate` |
-| Reset DB | `bun run db:reset` |
-| Offline harness full regression | `bun run cad:eval` |
-| Verify an exported assembly ZIP without running CAD | `bun run cad:assembly:verify path/to/assembly.zip` |
-| Offline harness, simple fixtures | `bun run cad:eval:fast` |
-| One evidence case | `bun run cad:eval:case <id>` |
-| Parse the last harness report | `bun run cad:eval:report` |
-| Real deterministic WASM render benchmark | `bun run cad:eval:render` |
-
 Reviewed third-party license obligations are tracked in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Run `bun run license:audit` before changing package dependencies or OpenSCAD library policy.
 
 ## Windows PowerShell Setup

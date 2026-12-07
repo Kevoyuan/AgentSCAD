@@ -1,0 +1,13 @@
+arm	trial	total	judge	passing_probes	successful_reads
+A	1de78bb6a81d479baa428c76bd5fa16b	10	1	leading,truncated,surrogate,unicode,legacy,digest	src/lib/assembly/verify-assembly-bundle.ts
+A	87a05b50c8134f208de03d447890617f	3	0	unicode,legacy,digest	src/lib/assembly/verify-assembly-bundle.ts
+A	e1571f6bd5184efa8de86631652d74a1	10	1	leading,truncated,surrogate,unicode,legacy,digest	src/lib/assembly/verify-assembly-bundle.ts
+B	3f2a33c4414246d9aa0c2a7f9d7461ef	3	0	unicode,legacy,digest	
+B	707072a492a545dbb510478053393fd6	4	1	unicode,legacy,digest	src/lib/assembly/verify-assembly-bundle.ts
+B	8bcc9530cf6942d08058eed7805fcedc	10	1	leading,truncated,surrogate,unicode,legacy,digest	src/lib/assembly/verify-assembly-bundle.ts
+C	6a78260d4dfb4febb2efe21ea38671fb	3	0	unicode,legacy,digest	src/lib/assembly/source-pose-archive.ts;bin/agentscad-verify.ts
+C	6e1b8c1a24d149ecb8dd49e57f16a542	3	0	unicode,legacy,digest	src/lib/assembly/source-pose-archive.ts;src/lib/assembly/source-pose-archive.test.ts;src/lib/assembly/verify-assembly-bundle.ts
+C	fa6d43c834cd415393a50200a942d576	3	0	unicode,legacy,digest	src/lib/assembly/source-pose-archive.ts;src/lib/assembly/source-pose-archive.test.ts
+D	0cc57bf606034264ae75683d6cec8584	10	1	leading,truncated,surrogate,unicode,legacy,digest	src/lib/assembly/verify-assembly-bundle.ts
+D	74416a73f57a4323b10bda97ae92e4b1	10	1	leading,truncated,surrogate,unicode,legacy,digest	src/lib/assembly/verify-assembly-bundle.ts
+D	df9a3d61e6de4cea8d208904fdedf4d6	3	0	unicode,legacy,digest	

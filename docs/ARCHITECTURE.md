@@ -78,15 +78,6 @@ At runtime, `executeCadJob()` owns the state transitions:
 
 The HTTP process route is intentionally thin. `src/app/api/jobs/[id]/process/route.ts` validates request state and streams SSE frames, while `src/lib/pipeline/execute-cad-job.ts` owns the current runtime state machine.
 
-Stable contracts:
-
-- SSE uses raw `data: {json}\n\n` frames.
-- Public artifacts stay under `/artifacts/{jobId}/`.
-- Validation results keep the legacy `rule_id`, `rule_name`, `level`, `passed`, `is_critical`, `message` fields and may add explicit `status` (`PASS|WARN|FAIL|SKIP|ERROR|NOT_RUN`). A skipped or unavailable check is never counted as passed.
-- Generated OpenSCAD source is the source of truth.
-- Editable numeric parameters are extracted from top-level SCAD assignments.
-- Model-provided parameter JSON is compatibility metadata and fallback, not the primary CAD representation.
-
 Shared tools under `src/lib/tools/` handle rendering, validation, SCAD sanitization, OpenSCAD library resolution, artifact IO, and parameter extraction.
 
 On Vercel, the official OpenSCAD WASM Node CLI runs as a separate child process

@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { strFromU8, unzipSync } from "fflate";
 import { validateAssemblySpec } from "./assembly-spec";
@@ -161,6 +162,7 @@ export function readVerifiedAssemblyBundle(bytes: Uint8Array, options: { remeasu
     requireValue(source.length <= MAX_SOURCE_BYTES, "ENTRY_SIZE", "model.scad exceeds the 2 MiB source limit");
     requireValue(sha256(source) === manifest.sourceSha256,
       "HASH_MISMATCH", "model.scad SHA-256 does not match manifest");
+    requireValue(isUtf8(source), "INVALID_SOURCE_ENCODING", "model.scad must contain valid UTF-8");
     sourceVerified = true;
   }
   const expectedNames = new Set(bundleSchemaVersion === 2 ? [...requiredFiles, "model.scad"] : requiredFiles);

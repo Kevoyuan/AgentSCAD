@@ -37,7 +37,8 @@ describe("skill registry", () => {
       expect(skill.path).toBe(`${skill.name}/SKILL.md`);
       const source = await readFile(path.join(skillsRoot, skill.path), "utf8");
       expect(source).toMatch(new RegExp(`^---\\r?\\nname: ${skill.name}\\r?\\n`));
-      expect(source).toMatch(/^description: .+/m);
+      const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
+      expect(header?.[1]).toMatch(/^description: [^\s].*$/m);
     }
   });
 

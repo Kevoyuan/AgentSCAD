@@ -1,0 +1,146 @@
+path	bytes	ABC_trials_opened	ABC_trials_injected	kind
+AGENTS.md	55487	0	9	classified Markdown
+CHANGELOG.md	26857	0	0	classified Markdown
+CLAUDE.md	15603	0	0	classified Markdown
+CONTRIBUTING.md	4839	0	0	classified Markdown
+DESIGN.md	107646	0	0	classified Markdown
+README.md	10738	0	0	classified Markdown
+README_CN.md	10217	0	0	classified Markdown
+THIRD_PARTY_NOTICES.md	2942	0	0	classified Markdown
+bench/README.md	30641	0	0	classified Markdown
+bench/assembly/README.md	16370	0	0	classified Markdown
+bench/cam/README.md	2570	0	0	classified Markdown
+bench/declaration/README.md	3306	0	0	classified Markdown
+bench/gear/README.md	4449	0	0	classified Markdown
+bench/l4/README.md	3579	0	0	classified Markdown
+bench/planetary/README.md	2480	0	0	classified Markdown
+bench/planetary3/README.md	2352	0	0	classified Markdown
+bench/product/README.md	10239	0	0	classified Markdown
+bench/slider/README.md	7538	0	0	classified Markdown
+bench/thread/README.md	4321	0	0	classified Markdown
+bench/twin/README.md	2807	0	0	classified Markdown
+bench/v8/README.md	13723	0	0	classified Markdown
+bench/vtwin/README.md	2806	0	0	classified Markdown
+benchmarks/assembly/bayonet_retention.md	3326	0	0	classified Markdown
+benchmarks/assembly/quarter_turn_capture.md	2615	0	0	classified Markdown
+benchmarks/assembly/slider_crank_guided.md	2869	0	0	classified Markdown
+benchmarks/assembly/slider_crank_keyed.md	3719	0	0	classified Markdown
+benchmarks/assembly/slider_crank_shaft_keyed.md	7353	0	0	classified Markdown
+benchmarks/assembly/threaded_fastener.md	10359	0	0	classified Markdown
+cad_knowledge/failures/floating_parts.md	1464	0	0	classified Markdown
+cad_knowledge/failures/missing_holes.md	1787	0	0	classified Markdown
+cad_knowledge/failures/non_manifold_boolean.md	2208	0	0	classified Markdown
+cad_knowledge/patterns/bracket_patterns.md	1534	0	0	classified Markdown
+cad_knowledge/patterns/enclosure_patterns.md	1155	0	0	classified Markdown
+cad_knowledge/patterns/hole_patterns.md	1676	0	0	classified Markdown
+cad_knowledge/patterns/printable_rules.md	2861	0	0	classified Markdown
+direction-approved.md	2610	0	0	classified Markdown
+docs/ARCHITECTURE.md	12228	0	0	classified Markdown
+docs/ASSEMBLY_EVIDENCE_LOG.md	581013	0	0	classified Markdown
+docs/ASSEMBLY_EXECUTION_BACKLOG.md	29868	0	0	classified Markdown
+docs/BENCHMARK.md	8835	0	0	classified Markdown
+docs/BENCHMARK_REPORT.md	13052	0	0	classified Markdown
+docs/CAD_AS_CODE_MIGRATION_GOAL.md	35567	0	0	classified Markdown
+docs/CASE_STUDY.md	4902	0	0	classified Markdown
+docs/DEEPSEEK_ASSEMBLY_TRIAL_2026-11-05.md	18240	0	0	classified Markdown
+docs/DEVELOPMENT.md	53915	0	0	classified Markdown
+docs/DEVELOPMENT_RULES.md	9884	0	0	classified Markdown
+docs/EVIDENCE_MODEL.md	7689	0	0	classified Markdown
+docs/FAILURE_ATLAS.md	5900	0	0	classified Markdown
+docs/FUNCTIONAL_ASSEMBLY_PLAN.md	47927	0	0	classified Markdown
+docs/MEMORY.md	4484	0	0	classified Markdown
+docs/OPENSCAD_LIBRARIES.md	2200	0	0	classified Markdown
+docs/OPENSCAD_WEBSITE_LISTING.md	4342	0	0	classified Markdown
+docs/PHASE_MERGE_CHECKLIST.md	7508	0	0	classified Markdown
+docs/PORTFOLIO.md	5505	0	0	classified Markdown
+docs/PROPERTY_TESTS_AND_INVARIANTS.md	13057	0	0	classified Markdown
+docs/SKILLS.md	5594	0	0	classified Markdown
+docs/TROUBLESHOOTING.md	4858	0	0	classified Markdown
+docs/V8_L5C3_DESIGN.md	8960	0	0	classified Markdown
+docs/VERIFY_CLI.md	5313	0	0	classified Markdown
+docs/architecture/ADR-001-staged-cad-generation.md	1957	0	0	classified Markdown
+docs/images/Example.png	390812	0	0	asset
+docs/images/agentscad-slider-crank-detail.png	243078	0	0	asset
+docs/images/agentscad-slider-crank-workspace.png	555295	0	0	asset
+docs/images/agentscad_overview.png	390822	0	0	asset
+docs/images/benchmark-report-hero.png	236809	0	0	asset
+docs/images/create_design.png	864223	0	0	asset
+docs/images/focus_model.png	187858	0	0	asset
+docs/images/human_review.png	1286422	0	0	asset
+docs/images/providers.png	714916	0	0	asset
+docs/images/repair.png	1286422	0	0	asset
+docs/images/spec.png	864223	0	0	asset
+docs/images/tune_parameters.png	264363	0	0	asset
+docs/ui-review/2026-10-27-ui-review-round2.html	33408	0	0	historical UI review
+docs/ui-review/2026-10-27-ui-review.html	54748	0	0	historical UI review
+docs/ui-review/assets/01-dark-1440.jpg	141651	0	0	asset
+docs/ui-review/assets/07-palette.jpg	110020	0	0	asset
+docs/ui-review/assets/09-shortcuts.jpg	121428	0	0	asset
+docs/ui-review/assets/21-populated-light.jpg	155446	0	0	asset
+docs/ui-review/assets/25-model-density.jpg	107263	0	0	asset
+docs/ui-review/assets/28-select-failed.jpg	167471	0	0	asset
+docs/ui-review/assets/29-select-review.jpg	182775	0	0	asset
+docs/ui-review/assets/30-rail-zoom.jpg	216238	0	0	asset
+docs/ui-review/assets/34-controls-zoom.jpg	19919	0	0	asset
+docs/ui-review/assets/41-params-zoom.jpg	151518	0	0	asset
+docs/ui-review/assets/42-checks-zoom.jpg	187165	0	0	asset
+docs/ui-review/assets/43-viewportctl-zoom.jpg	36900	0	0	asset
+docs/ui-review/assets/50-readout.jpg	85430	0	0	asset
+docs/ui-review/assets/54-settings.jpg	140012	0	0	asset
+docs/ui-review/assets/55-notifications.jpg	100560	0	0	asset
+docs/ui-review/assets/58-900-parts.jpg	148569	0	0	asset
+docs/ui-review/assets/61-code-4x.jpg	31446	0	0	asset
+docs/ui-review/assets/71-390-parts.jpg	99507	0	0	asset
+docs/ui-review/assets/72-390-selected.jpg	91081	0	0	asset
+docs/ui-review/assets/80-right-scrolled.jpg	124635	0	0	asset
+docs/ui-review/assets/after/1024x768-dark.png	210812	0	0	asset
+docs/ui-review/assets/after/1440x900-dark.png	275679	0	0	asset
+docs/ui-review/assets/after/1440x900-light.png	290388	0	0	asset
+docs/ui-review/assets/after/390x844-dark.png	133981	0	0	asset
+docs/ui-review/assets/after/390x844-parts-open.png	114933	0	0	asset
+docs/ui-review/assets/round2/01-1440-delivered-2.5s.png	162537	0	0	asset
+docs/ui-review/assets/round2/02-1440-review-settled.png	228404	0	0	asset
+docs/ui-review/assets/round2/03-1024-failed.png	287145	0	0	asset
+docs/ui-review/assets/round2/04-390-delivered.png	60403	0	0	asset
+docs/ui-review/assets/round2/05-1440-delivered-9s.png	278976	0	0	asset
+docs/ui-review/assets/round2/06-390-settled.png	133981	0	0	asset
+examples/verify/two-part-hinge/README.md	2406	0	0	classified Markdown
+openscad_lib/README.md	6382	0	0	classified Markdown
+scripts/eval/assembly-fixtures/candidates/guided-pose-hinge-2026-11-08.md	2079	0	0	classified Markdown
+scripts/eval/assembly-fixtures/candidates/guided-repaired-hinge-2026-11-08.md	2232	0	0	classified Markdown
+scripts/eval/assembly-fixtures/candidates/guided-source-control-repair-2026-11-10.md	1497	0	0	classified Markdown
+scripts/eval/assembly-fixtures/candidates/thick-hinge-control-2026-11-11.md	4842	0	0	classified Markdown
+scripts/eval/assembly-fixtures/failures/controlled-release-hinge-2026-11-07.md	1407	0	0	classified Markdown
+scripts/eval/assembly-fixtures/failures/guided-gated-hinge-2026-11-08.md	2004	0	0	classified Markdown
+scripts/eval/assembly-fixtures/failures/wall-repair-hinge-2026-11-11.md	1872	0	0	classified Markdown
+scripts/eval/assembly-fixtures/failures/wall-repair-skill-hinge-2026-11-11.md	1843	0	0	classified Markdown
+scripts/eval/assembly-fixtures/thread-axis-experiments.md	5396	0	0	classified Markdown
+scripts/eval/visual-fixtures/README.md	7766	0	0	classified Markdown
+skills/RESOLVER.md	6677	0	0	classified Markdown
+skills/developer-workflow/SKILL.md	2805	0	0	classified Markdown
+skills/manifest.json	1473	0	0	runtime structured data
+skills/scad-chat/SKILL.md	2628	0	0	classified Markdown
+skills/scad-coding/SKILL.md	19471	0	0	classified Markdown
+skills/scad-generation/SKILL.md	21897	0	0	classified Markdown
+skills/scad-generation/families/device_stand.json	2608	0	0	runtime structured data
+skills/scad-generation/families/electronics_enclosure.json	1972	0	0	runtime structured data
+skills/scad-generation/families/phone_case.json	1628	0	0	runtime structured data
+skills/scad-generation/families/spur_gear.json	1659	0	0	runtime structured data
+skills/scad-generation/families/unknown.json	1230	0	0	runtime structured data
+skills/scad-generation/learned-observations.jsonl	262	0	0	observations
+skills/scad-improvement/SKILL.md	8032	0	0	classified Markdown
+skills/scad-intake/SKILL.md	3088	0	0	classified Markdown
+skills/scad-library-bosl2/SKILL.md	2635	0	0	classified Markdown
+skills/scad-library-mcad/SKILL.md	2384	0	0	classified Markdown
+skills/scad-library-nopscadlib/SKILL.md	2902	0	0	classified Markdown
+skills/scad-library-policy/SKILL.md	4065	0	0	classified Markdown
+skills/scad-library-policy/manifest.json	3554	0	0	runtime structured data
+skills/scad-library-policy/scripts/check_scad_libraries.py	2965	0	0	executable skill tool
+skills/scad-library-policy/scripts/install_scad_libraries.py	5325	0	0	executable skill tool
+skills/scad-library-policy/scripts/validate_scad_includes.py	2468	0	0	executable skill tool
+skills/scad-library-round-anything/SKILL.md	2460	0	0	classified Markdown
+skills/scad-library-threads/SKILL.md	2666	0	0	classified Markdown
+skills/scad-planning/SKILL.md	3657	0	0	classified Markdown
+skills/scad-repair/SKILL.md	12589	0	0	classified Markdown
+skills/scad-validation-review/SKILL.md	3229	0	0	classified Markdown
+skills/scad-visual-validate/SKILL.md	3147	0	0	classified Markdown
