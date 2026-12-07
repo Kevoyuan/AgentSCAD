@@ -41,7 +41,7 @@ The benchmark reports two numbers:
 
 A candidate at 14/15 and a candidate at 0/15 both fail the gate. A single binary number hides the difference. Coverage keeps it visible, and the report lists the missing layer separately.
 
-The 13-family matrix currently records 422 passed layers out of 618 observed. That is not a 68% success rate. It is a statement about how many layers the recorded tasks declared and exercised.
+The 13-family matrix currently records 426 passed layers out of 624 observed. That is not a 68% success rate. It is a statement about how many layers the recorded tasks declared and exercised.
 
 ### Benchmark self-check
 
@@ -158,4 +158,3 @@ These are separate evidence layers, and they are not implied by a green geometry
 - [Failure atlas](./FAILURE_ATLAS.md)
 - [Case study](./CASE_STUDY.md)
 - [Evaluation commands](./BENCHMARK.md)
-- [Visual benchmark page](../bench/index.html)

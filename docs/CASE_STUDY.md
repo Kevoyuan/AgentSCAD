@@ -62,22 +62,22 @@ For the guided slider-crank reference fixture:
 | Rod length | 28.00 mm from the rendered source | `PASS` |
 | Diametral clearance | 0.395–0.405 mm on the measured sections | `PASS` for the declared band |
 | Sampled motion | Rigid poses measured; collision checked | `PASS` for the sampled poses |
-| Correct removal order | Guide before key; the declared path is clear | `PASS` for the declared path |
-| Wrong removal order | Blocked at `guide_lock_right` | `FAIL` as expected for the adversarial case |
+| Correct removal order | `guide_front → eccentric_key → slider → rod → crank` | `PASS` for the declared path |
+| Wrong removal order | Key/slider before `guide_front`; blocked by `guide_front` | `FAIL` as expected for the adversarial case |
 | Continuous motion | Not established by samples | `NOT_RUN` |
 | Physical fit / manufacture | Not measured | `NOT_RUN` |
-| Autonomous generation | Separate trial result | `0 / 35` |
+| Autonomous generation | Researcher-authored L3/A08 fixture; L3–L5 autonomous baseline not run | `NOT_RUN` |
 
 The table is deliberately mixed. A mature report has to show `PASS`, `FAIL` and `NOT_RUN` in the same view.
 
 ## The negative control
 
-The wrong-order case is the important one. It is not a bug in the reference part. It is a second submission with the removal steps swapped:
+The wrong-order case is the important one. It is not a bug in the reference part. It is a second submission with the removal steps altered on the 6-part guided slider-crank (`bench/slider`):
 
-1. remove the guide first;
-2. then try to remove the key.
+1. correct order: remove `guide_front` first, then `eccentric_key`, `slider`, `rod`, and `crank`;
+2. wrong order: attempt to remove `eccentric_key` and `slider` while `guide_front` is still in place (blocked by `guide_front`; the 7-part / 9-instance L4 variant in `bench/l4` extends this with quarter-turn locks where removing `guide_front` before releasing `guide_lock_right` is blocked at `guide_lock_right`).
 
-The checker executes the declared path and reports `blockedAt.obstacleId = guide_lock_right`. That result is the evidence that the guide is doing retention work, not just occupying space.
+The checker executes the declared removal path and reports `FAIL` on the blocked step. That result is the evidence that the guide is doing retention work, not just occupying space.
 
 Without this negative control, a `PASS` on the correct order could be produced by a checker that never exercises the blocker.
 
@@ -92,7 +92,7 @@ Without this negative control, a `PASS` on the correct order could be produced b
 
 - The part works in the physical world. No force, friction, tolerance stack, material or manufacture is measured.
 - The motion is continuous. Only sampled poses are measured.
-- A model can generate this fixture autonomously. The recorded autonomous measured-core is 0/35; this fixture is researcher-authored.
+- A model can generate this fixture autonomously. This fixture is researcher-authored; autonomous generation on L3–L5 mechanisms remains `NOT_RUN` (only the 6-task L1/L2 assembly baseline has a recorded 6/6 run).
 - The benchmark is an independent hidden evaluation. Development copies report `independentHiddenEvaluation = NOT_RUN`.
 
 ## Why this is the right vertical slice
@@ -106,4 +106,3 @@ The V8 is a better picture. The slider-crank is a better proof. It has a small p
 - [Failure atlas](./FAILURE_ATLAS.md)
 - [Evidence model](./EVIDENCE_MODEL.md)
 - [Assembly evidence log](./ASSEMBLY_EVIDENCE_LOG.md)
-- [Visual benchmark page](../bench/index.html)
