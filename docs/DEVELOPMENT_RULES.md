@@ -52,20 +52,8 @@ Relevant records:
 
 ### Required merge gate
 
-Run every command on the final candidate tree, in this order, unless the change is
-provably unable to affect that layer:
+Run `bun run merge:check` on the final candidate tree. Individual layers may be omitted only when the change provably cannot affect them.
 
-```bash
-bun run typecheck
-bun run test
-bun run test:openscad        # serial, --max-concurrency=1
-bun run build
-```
-
-Rules for the gate:
-
-- `test:openscad` MUST run serially. Native OpenSCAD tests share CPU and the A001
-  reconstruction budget; parallel runs produce load-flaky timeouts.
 - A timeout under load is not a product failure, but it is not a pass either. Rerun the
   isolated test, explain the flake, and rerun the full layer.
 - Do not raise timeouts merely to hide a performance regression. Raise them only when the
