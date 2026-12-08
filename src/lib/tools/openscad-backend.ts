@@ -9,9 +9,9 @@ export function usesOpenScadWasm(): boolean {
 }
 
 /**
- * CSG backend selection. Unset keeps the historical invocation (no flag).
- * `auto` prefers Manifold when the executable/runtime advertises `--backend`;
- * the native probe lives in the renderer so the backend module stays synchronous.
+ * CSG backend selection. Unset defaults to `auto` (probes native `--help` once
+ * and uses Manifold when supported; always passes `--backend=Manifold` on the
+ * pinned 2026 WASM runtime).
  */
 export type OpenScadCsgBackend = "default" | "auto" | "cgal" | "manifold";
 
@@ -19,7 +19,7 @@ export function resolveCsgBackend(
   env: Record<string, string | undefined> = process.env,
 ): OpenScadCsgBackend {
   const raw = env.AGENTSCAD_OPENSCAD_CSG_BACKEND?.trim().toLowerCase();
-  if (!raw) return "default";
+  if (!raw) return "auto";
   if (raw === "auto" || raw === "cgal" || raw === "manifold") return raw;
   throw new Error(
     'AGENTSCAD_OPENSCAD_CSG_BACKEND must be "auto", "cgal" or "manifold"',

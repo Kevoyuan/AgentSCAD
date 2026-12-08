@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { csgBackendArgs, resolveCsgBackend } from "../openscad-backend";
 
-test("an unset env keeps the historical invocation", () => {
-  expect(resolveCsgBackend({})).toBe("default");
-  expect(resolveCsgBackend({ AGENTSCAD_OPENSCAD_CSG_BACKEND: "  " })).toBe("default");
+test("an unset env defaults to auto", () => {
+  expect(resolveCsgBackend({})).toBe("auto");
+  expect(resolveCsgBackend({ AGENTSCAD_OPENSCAD_CSG_BACKEND: "  " })).toBe("auto");
   expect(csgBackendArgs("default")).toEqual([]);
 });
 
@@ -26,19 +26,20 @@ test("rejects an unknown selector instead of silently using a backend", () => {
   );
 });
 
-test("the native renderer passes the selected backend and never guesses one for auto unless the binary advertises it", async () => {
+test("the native renderer probes once for auto/unset and honors legacy vs Manifold binaries", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agentscad-csg-test-"));
   try {
-    const bin = path.join(dir, "fake-openscad");
-    const calls = path.join(dir, "calls.ndjson");
-    await writeFile(
-      bin,
-      `#!${process.execPath}
+    const createFakeOpenScad = async (name: string, advertisesBackend: boolean) => {
+      const bin = path.join(dir, name);
+      const calls = path.join(dir, `${name}.calls.ndjson`);
+      await writeFile(
+        bin,
+        `#!${process.execPath}
 import { appendFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
 if (args.includes("--help")) {
-  console.log("--backend arg 3D rendering backend to use: 'CGAL' or 'Manifold'");
+  console.log(${JSON.stringify(advertisesBackend ? "--backend arg 3D rendering backend to use: 'CGAL' or 'Manifold'" : "--export-format arg")});
   process.exit(0);
 }
 if (!args.includes("binstl")) process.exit(2);
@@ -49,8 +50,13 @@ stl.writeFloatLE(1, 108);
 stl.writeFloatLE(1, 124);
 writeFileSync(output, stl);
 `,
-    );
-    await chmod(bin, 0o755);
+      );
+      await chmod(bin, 0o755);
+      return { bin, calls };
+    };
+
+    const modern = await createFakeOpenScad("modern-openscad", true);
+    const legacy = await createFakeOpenScad("legacy-openscad", false);
 
     const renderer = path.resolve("src/lib/tools/scad-renderer.ts");
     const script = path.join(dir, "run.ts");
@@ -64,7 +70,7 @@ await renderNativeStl(dir + "/source.scad", dir + "/out.stl");
 `,
     );
 
-    const run = (backend?: string) => {
+    const run = (bin: string, calls: string, backend?: string) => {
       const env: NodeJS.ProcessEnv = {
         ...process.env,
         OPENSCAD_BIN: bin,
@@ -79,22 +85,28 @@ await renderNativeStl(dir + "/source.scad", dir + "/out.stl");
       );
     };
 
-    await writeFile(calls, "");
-    const defaultCalls = await run();
-    expect(defaultCalls).toHaveLength(1);
-    expect(defaultCalls[0]).not.toContain("--backend=CGAL");
-    expect(defaultCalls[0]).not.toContain("--backend=Manifold");
+    await writeFile(modern.calls, "");
+    const unsetModernCalls = await run(modern.bin, modern.calls);
+    expect(unsetModernCalls).toHaveLength(2);
+    expect(unsetModernCalls[0]).toContain("--help");
+    expect(unsetModernCalls[1]).toContain("--backend=Manifold");
 
-    await writeFile(calls, "");
-    const manifoldCalls = await run("manifold");
+    await writeFile(legacy.calls, "");
+    const unsetLegacyCalls = await run(legacy.bin, legacy.calls);
+    expect(unsetLegacyCalls).toHaveLength(2);
+    expect(unsetLegacyCalls[0]).toContain("--help");
+    expect(unsetLegacyCalls[1]).not.toContain("--backend=CGAL");
+    expect(unsetLegacyCalls[1]).not.toContain("--backend=Manifold");
+
+    await writeFile(modern.calls, "");
+    const cgalCalls = await run(modern.bin, modern.calls, "cgal");
+    expect(cgalCalls).toHaveLength(1);
+    expect(cgalCalls[0]).toContain("--backend=CGAL");
+
+    await writeFile(modern.calls, "");
+    const manifoldCalls = await run(modern.bin, modern.calls, "manifold");
     expect(manifoldCalls).toHaveLength(1);
     expect(manifoldCalls[0]).toContain("--backend=Manifold");
-
-    await writeFile(calls, "");
-    const autoCalls = await run("auto");
-    expect(autoCalls).toHaveLength(2);
-    expect(autoCalls[0]).toContain("--help");
-    expect(autoCalls[1]).toContain("--backend=Manifold");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

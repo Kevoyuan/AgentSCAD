@@ -132,7 +132,7 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     ],
   },
 }, {
-  files: ["scripts/openscad-wasm-sandbox.cjs"],
+  files: ["scripts/openscad-wasm-sandbox.cjs", "scripts/openscad-wasm-worker.cjs"],
   rules: {
     "@typescript-eslint/no-require-imports": "off",
   },

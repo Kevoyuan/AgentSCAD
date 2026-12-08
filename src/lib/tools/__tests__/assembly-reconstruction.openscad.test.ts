@@ -76,9 +76,16 @@ test("normal bundle exports bind measured reconstruction and preserve the contra
   declaration.instances[1].transform=translationMatrix([16,20,30]);
   const touching=await buildAssemblyBundle({scadSource:source,spec:declaration,contractGate:{evidenceCurrent:false}});
   // Adjacent pieces of a symmetric difference can leave a nonmanifold contact
-  // sheet. Keep the diagnostic; never reinterpret a tool limitation as PASS.
-  expect(touching.manifest.evidence.reconstruction.status).toBe("ERROR");
-  expect(touching.manifest.reconstruction.diagnostics).toContain("2-manifold");
+  // sheet on CGAL ("ERROR" with "2-manifold"), while Manifold resolves the
+  // touching boundary cleanly and witnesses the 2 mm³ mismatch ("FAIL").
+  // Never reinterpret either outcome as PASS.
+  expect(["ERROR", "FAIL"]).toContain(touching.manifest.evidence.reconstruction.status);
+  if (touching.manifest.evidence.reconstruction.status === "ERROR") {
+    expect(touching.manifest.reconstruction.diagnostics).toContain("2-manifold");
+  } else {
+    expect(touching.manifest.reconstruction.measuredStatus).toBe("FAIL");
+    expect(touching.manifest.reconstruction.residualVolumeMm3!).toBeCloseTo(4, 5);
+  }
   declaration.instances[1].transform=translationMatrix([17,20,30]);
   const failed=await buildAssemblyBundle({scadSource:source,spec:declaration,contractGate:{evidenceCurrent:false}});
   expect(failed.manifest.evidence.reconstruction.status).toBe("FAIL");

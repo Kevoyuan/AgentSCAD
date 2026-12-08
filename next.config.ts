@@ -12,6 +12,7 @@ const openScadRuntimeFiles = [
   "config/openscad-wasm-runtime.json",
   "openscad_lib/agentscad_std.scad",
   "scripts/openscad-wasm-sandbox.cjs",
+  "scripts/openscad-wasm-worker.cjs",
   "LICENSE",
   "THIRD_PARTY_NOTICES.md",
 ];

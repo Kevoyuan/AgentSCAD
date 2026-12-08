@@ -15,7 +15,10 @@ import {
   prepareScadForWasm,
   renderScadToStlWasm,
   resetOpenScadWasmRuntimeForTests,
+  resolveWasmConcurrency,
+  shouldUseWasmWorkerPool,
 } from "@/lib/tools/openscad-wasm-runtime";
+import { meshBounds, readBinaryStl } from "@/lib/geometry/stl-mesh";
 import { inspectBinaryStl } from "@/lib/tools/stl-preview";
 
 const previousBackend = process.env.AGENTSCAD_OPENSCAD_BACKEND;
@@ -209,6 +212,78 @@ describe("OpenSCAD WASM renderer", () => {
       else process.env.OPENROUTER_API_KEY = originalOpenRouter;
       if (originalBlob === undefined) delete process.env.BLOB_READ_WRITE_TOKEN;
       else process.env.BLOB_READ_WRITE_TOKEN = originalBlob;
+    }
+  });
+
+  test("resolveWasmConcurrency enforces env overrides, validation bounds, and serverless caps", () => {
+    const envWith = (vars: Record<string, string>): NodeJS.ProcessEnv => ({
+      NODE_ENV: "test",
+      ...vars,
+    });
+    expect(resolveWasmConcurrency(envWith({}))).toBeGreaterThanOrEqual(1);
+    expect(resolveWasmConcurrency(envWith({ AGENTSCAD_WASM_CONCURRENCY: "1" }))).toBe(1);
+    expect(resolveWasmConcurrency(envWith({ AGENTSCAD_WASM_CONCURRENCY: "8" }))).toBe(8);
+    expect(resolveWasmConcurrency(envWith({ AGENTSCAD_WASM_CONCURRENCY: " 3 " }))).toBe(3);
+    expect(resolveWasmConcurrency(envWith({ VERCEL: "1" }))).toBe(1);
+    expect(resolveWasmConcurrency(envWith({ AWS_LAMBDA_FUNCTION_NAME: "fn" }))).toBe(1);
+    expect(resolveWasmConcurrency(envWith({ AGENTSCAD_WASM_WORKER_POOL: "0" }))).toBe(1);
+    for (const invalid of ["0", "9", "1.5", "fast"]) {
+      expect(() =>
+        resolveWasmConcurrency(envWith({ AGENTSCAD_WASM_CONCURRENCY: invalid })),
+      ).toThrow(/AGENTSCAD_WASM_CONCURRENCY must be an integer between 1 and 8/);
+    }
+  });
+
+  test("shouldUseWasmWorkerPool defaults on locally and off on ephemeral serverless runtimes", () => {
+    const envWith = (vars: Record<string, string>): NodeJS.ProcessEnv => ({
+      NODE_ENV: "test",
+      ...vars,
+    });
+    expect(shouldUseWasmWorkerPool(envWith({}))).toBe(true);
+    expect(shouldUseWasmWorkerPool(envWith({ VERCEL: "1" }))).toBe(false);
+    expect(shouldUseWasmWorkerPool(envWith({ AWS_LAMBDA_FUNCTION_NAME: "fn" }))).toBe(false);
+    expect(shouldUseWasmWorkerPool(envWith({ AGENTSCAD_WASM_WORKER_POOL: "0" }))).toBe(false);
+    expect(
+      shouldUseWasmWorkerPool(envWith({ VERCEL: "1", AGENTSCAD_WASM_WORKER_POOL: "1" })),
+    ).toBe(true);
+  });
+
+  test("renders concurrent WASM jobs in parallel with isolated bounds", async () => {
+    const [stlSmall, stlLarge] = await Promise.all([
+      renderScadToStlWasm("cube(4);"),
+      renderScadToStlWasm("cube(6);"),
+    ]);
+    const smallBounds = meshBounds(readBinaryStl(stlSmall));
+    const largeBounds = meshBounds(readBinaryStl(stlLarge));
+
+    expect(smallBounds.min).toEqual([0, 0, 0]);
+    expect(smallBounds.max).toEqual([4, 4, 4]);
+    expect(largeBounds.min).toEqual([0, 0, 0]);
+    expect(largeBounds.max).toEqual([6, 6, 6]);
+  });
+
+  test("recycles workers cleanly across concurrent queues without losing output files", async () => {
+    const prevMaxJobs = process.env.AGENTSCAD_WASM_MAX_JOBS_PER_WORKER;
+    const prevConcurrency = process.env.AGENTSCAD_WASM_CONCURRENCY;
+    resetOpenScadWasmRuntimeForTests();
+    process.env.AGENTSCAD_WASM_MAX_JOBS_PER_WORKER = "2";
+    process.env.AGENTSCAD_WASM_CONCURRENCY = "2";
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () => renderScadToStlWasm("cube(5);")),
+      );
+      expect(results).toHaveLength(8);
+      for (const stl of results) {
+        const bounds = meshBounds(readBinaryStl(stl));
+        expect(bounds.min).toEqual([0, 0, 0]);
+        expect(bounds.max).toEqual([5, 5, 5]);
+      }
+    } finally {
+      resetOpenScadWasmRuntimeForTests();
+      if (prevMaxJobs === undefined) delete process.env.AGENTSCAD_WASM_MAX_JOBS_PER_WORKER;
+      else process.env.AGENTSCAD_WASM_MAX_JOBS_PER_WORKER = prevMaxJobs;
+      if (prevConcurrency === undefined) delete process.env.AGENTSCAD_WASM_CONCURRENCY;
+      else process.env.AGENTSCAD_WASM_CONCURRENCY = prevConcurrency;
     }
   });
 });

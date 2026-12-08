@@ -3,8 +3,10 @@ import { canonicalJson } from "../canonical-json";
 import { validateAssemblySpec, validateRigidTransform } from "../assembly/assembly-spec";
 import { checkReconstructedMesh } from "../assembly/reconstructed-mesh-check";
 import { checkStrictReconstructedMesh } from "../assembly/reconstructed-mesh-check-strict";
-import { renderAssemblyParts } from "./assembly-part-renderer";
+import { defaultNativeRenderConcurrency, renderAssemblyParts } from "./assembly-part-renderer";
 import { checkAssemblyReconstruction } from "./assembly-reconstruction";
+import { usesOpenScadWasm } from "./openscad-backend";
+import { resolveWasmConcurrency } from "./openscad-wasm-runtime";
 import { isRepairableScadCompileError } from "./scad-compile-error";
 import type { ScadExecutionOptions } from "./scad-renderer";
 import { compareSurfaceCover, findSurfaceDifference } from "../geometry/surface-cover";
@@ -120,22 +122,25 @@ export async function verifySourcePoses(input: {
         });
         await retain(local, "manufacturing", null, setup.manufacturingParameters);
         const references = new Map<string, { stl: Buffer; transform: number[] }>();
-        for (const item of setup.cases) {
-            input.options?.signal?.throwIfAborted();
-            if (signal.aborted)
-                break;
-            const posed = await render({
-                scadSource, parts: setup.spec.instances.map(instance => ({
-                    partId: instance.id, selector: setup.poseSelectors[instance.id]
-                })),
-                parameters: {
-                    ...setup.poseParameters, ...item.parameters
-                }, options: {
-                    ...input.options, signal
-                }
-            });
-            await retain(posed, "pose", item.id, { ...setup.poseParameters, ...item.parameters });
+        const totalRenderBudget = input.render !== undefined
+            ? 1
+            : usesOpenScadWasm()
+                ? resolveWasmConcurrency()
+                : (Number.isFinite(Number(process.env.AGENTSCAD_RENDER_CONCURRENCY)) && Number(process.env.AGENTSCAD_RENDER_CONCURRENCY) >= 1
+                    ? Math.floor(Number(process.env.AGENTSCAD_RENDER_CONCURRENCY))
+                    : defaultNativeRenderConcurrency());
+        const poseParts = setup.spec.instances.map(instance => ({
+            partId: instance.id, selector: setup.poseSelectors[instance.id]
+        }));
 
+        const evaluatePoseCase = async (item: (typeof setup.cases)[number], partConcurrency: number) => {
+            const posed = await render({
+                scadSource,
+                parts: poseParts,
+                parameters: { ...setup.poseParameters, ...item.parameters },
+                options: { ...input.options, signal },
+                ...(input.render === undefined ? { maxConcurrency: partConcurrency } : {}),
+            });
             const comparisons = setup.spec.instances.map(instance => {
                 const part = local.find(part => part.partId === instance.partId);
                 const actual = posed.find(part => part.partId === instance.id);
@@ -152,8 +157,7 @@ export async function verifySourcePoses(input: {
                 const matrix = item.transforms[instance.id];
                 const reference = references.get(instance.id);
                 let observability: PoseChange = { status: "REFERENCE", reason: "Reference or unchanged expected rigid transform" };
-                if (!reference) references.set(instance.id, { stl: Buffer.from(actual.stl), transform: [...matrix] });
-                else if (matrix.some((value, k) => Math.abs(value - reference.transform[k]) > 1e-8)) {
+                if (reference && matrix.some((value, k) => Math.abs(value - reference.transform[k]) > 1e-8)) {
                     const rotated = [0,1,2,4,5,6,8,9,10].some(k => Math.abs(matrix[k] - reference.transform[k]) > 1e-8);
                     // Remove expected origin translation when testing orientation visibility.
                     // Translation alone must not make an invariant rotation look observable.
@@ -175,14 +179,14 @@ export async function verifySourcePoses(input: {
                 }
                 return { instanceId: instance.id, result, observability };
             });
+            let whole: Awaited<ReturnType<typeof renderAssemblyParts>>[number] | undefined;
             let assembly: Awaited<ReturnType<typeof checkAssemblyReconstruction>> | undefined;
             if (!comparisons.some(item => item.result.status === "FAIL") && !signal.aborted) {
-                const [whole] = await render({
+                [whole] = await render({
                     scadSource, parts: [{ partId: "assembly", selector: "all" }],
                     parameters: { ...setup.poseParameters, ...item.parameters }, options: { ...input.options, signal }
                 });
                 if (!whole) throw new Error("Complete source assembly mesh is missing");
-                await retain([whole], "assembly", item.id, { ...setup.poseParameters, ...item.parameters });
                 const remainingMs = Math.floor(budgetMs - (Date.now() - started));
                 if (remainingMs > 0) assembly = await checkAssemblyReconstruction({
                     // Geometry-only identity placement: posed exports are already in world coordinates.
@@ -209,15 +213,65 @@ export async function verifySourcePoses(input: {
             const unresolvedViews = comparisons.filter(row => row.observability.status === "NOT_RUN")
                 .map(row => `${row.instanceId}: ${row.observability.reason}`);
             const assemblyReason = assembly ? `Complete assembly at the same input: ${assembly.reason}` : "";
-            results.push({
-                id: item.id, status,
-                reason: failedViews.length
-                    ? failedViews.join(" ")
-                    : assembly?.status === "FAIL" || assembly?.status === "ERROR"
-                        ? assemblyReason
-                        : unresolvedViews.join(" ") || assemblyReason || "Assembly reconstruction was not executed after a view failure or deadline",
-                comparisons, assembly
-            });
+            return {
+                item,
+                posed,
+                whole,
+                entry: {
+                    id: item.id, status,
+                    reason: failedViews.length
+                        ? failedViews.join(" ")
+                        : assembly?.status === "FAIL" || assembly?.status === "ERROR"
+                            ? assemblyReason
+                            : unresolvedViews.join(" ") || assemblyReason || "Assembly reconstruction was not executed after a view failure or deadline",
+                    comparisons, assembly
+                },
+            };
+        };
+
+        const commitPoseOutcome = async (outcome: Awaited<ReturnType<typeof evaluatePoseCase>>) => {
+            await retain(outcome.posed, "pose", outcome.item.id, { ...setup.poseParameters, ...outcome.item.parameters });
+            if (outcome.whole) {
+                await retain([outcome.whole], "assembly", outcome.item.id, { ...setup.poseParameters, ...outcome.item.parameters });
+            }
+            results.push(outcome.entry);
+        };
+
+        // Evaluate cases[0] first so `references` is populated before remaining cases run.
+        input.options?.signal?.throwIfAborted();
+        if (!signal.aborted && setup.cases.length > 0) {
+            const firstCase = setup.cases[0];
+            const firstPartConcurrency = Math.max(1, Math.min(poseParts.length, totalRenderBudget));
+            const firstOutcome = await evaluatePoseCase(firstCase, firstPartConcurrency);
+            for (const instance of setup.spec.instances) {
+                const actual = firstOutcome.posed.find(part => part.partId === instance.id);
+                if (actual) {
+                    references.set(instance.id, { stl: Buffer.from(actual.stl), transform: [...firstCase.transforms[instance.id]] });
+                }
+            }
+            await commitPoseOutcome(firstOutcome);
+        }
+
+        const remainingCases = setup.cases.slice(1);
+        if (remainingCases.length > 0 && !signal.aborted) {
+            const caseConcurrency = input.render !== undefined
+                ? 1
+                : Math.max(1, Math.min(remainingCases.length, totalRenderBudget));
+            const perCasePartConcurrency = Math.max(1, Math.floor(totalRenderBudget / caseConcurrency));
+            const outcomes: Array<Awaited<ReturnType<typeof evaluatePoseCase>> | undefined> = new Array(remainingCases.length);
+            let nextCaseIndex = 0;
+            const caseWorker = async () => {
+                while (true) {
+                    const idx = nextCaseIndex++;
+                    if (idx >= remainingCases.length || signal.aborted) return;
+                    input.options?.signal?.throwIfAborted();
+                    outcomes[idx] = await evaluatePoseCase(remainingCases[idx], perCasePartConcurrency);
+                }
+            };
+            await Promise.all(Array.from({ length: caseConcurrency }, () => caseWorker()));
+            for (const outcome of outcomes) {
+                if (outcome) await commitPoseOutcome(outcome);
+            }
         }
     }
     catch (error) {

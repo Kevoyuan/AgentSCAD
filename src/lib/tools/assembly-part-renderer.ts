@@ -5,6 +5,7 @@ import path from "path";
 import { collectOpenScadWarnings, renderStl, type ScadExecutionOptions } from "./scad-renderer";
 import { validateAssemblySpec } from "../assembly/assembly-spec";
 import { usesOpenScadWasm } from "./openscad-backend";
+import { resolveWasmConcurrency } from "./openscad-wasm-runtime";
 import {
   assemblyRenderCacheKey,
   defaultAssemblyRendererId,
@@ -28,7 +29,9 @@ const MAX_PART_BYTES = 64 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
 const RENDER_BUDGET_MESSAGE = "Assembly render exceeds the temporary output budget";
 /** Independent native renders run in parallel; each one is a single-threaded process. */
-const DEFAULT_RENDER_CONCURRENCY = 4;
+export function defaultNativeRenderConcurrency(): number {
+  return Math.min(8, Math.max(4, os.availableParallelism()));
+}
 
 /** Checks the finite binary triangle table, not topology or part identity. */
 function binaryTriangleCount(stl: Buffer): number {
@@ -44,16 +47,17 @@ function binaryTriangleCount(stl: Buffer): number {
 
 /**
  * An injected renderer may keep state or expect one call at a time, so it stays
- * serial unless the caller asks for a limit. The real native renderer uses
- * `AGENTSCAD_RENDER_CONCURRENCY` or the default. The WASM runtime queues every
- * render behind one slot and rejects a third pending call, so it stays serial.
+ * serial unless the caller asks for a limit. Native uses `AGENTSCAD_RENDER_CONCURRENCY`
+ * or `defaultNativeRenderConcurrency()`. The WASM warm worker pool uses
+ * `resolveWasmConcurrency()` (capped at 1 in ephemeral serverless runtimes).
  */
 export function resolveMaxConcurrency(requested: number | undefined, partCount: number, usesInjectedRenderer: boolean): number {
   const bounded = (value: number) => Math.max(1, Math.min(partCount, Math.floor(value)));
   if (requested !== undefined) return Number.isFinite(requested) && requested >= 1 ? bounded(requested) : 1;
-  if (usesInjectedRenderer || usesOpenScadWasm()) return 1;
+  if (usesInjectedRenderer) return 1;
+  if (usesOpenScadWasm()) return bounded(resolveWasmConcurrency());
   const configured = Number(process.env.AGENTSCAD_RENDER_CONCURRENCY);
-  return Number.isFinite(configured) && configured >= 1 ? bounded(configured) : bounded(DEFAULT_RENDER_CONCURRENCY);
+  return Number.isFinite(configured) && configured >= 1 ? bounded(configured) : bounded(defaultNativeRenderConcurrency());
 }
 
 /** Counts every part already held in memory, rendered or reused. */
