@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import { getOpenScadDefinitionEntries } from "./scad-definitions";
 import { resolveCsgBackend, usesOpenScadWasm } from "./openscad-backend";
+import { resolveOpenScadDaemonPath, shouldUseOpenScadDaemon } from "./openscad-daemon-runtime";
 import { resolveOpenScadLibraryPaths } from "./scad-library-resolver";
 
 /**
@@ -38,7 +39,12 @@ const DEFAULT_MAX_BYTES = 96 * 1024 * 1024;
 export async function defaultAssemblyRendererId(): Promise<string> {
   const wasm = usesOpenScadWasm();
   const libraries = wasm ? [] : await resolveOpenScadLibraryPaths();
-  return [wasm ? "wasm" : "native", resolveCsgBackend(), process.env.OPENSCAD_BIN || "openscad", ...libraries].join("|");
+  const runtimeId = wasm
+    ? "wasm"
+    : shouldUseOpenScadDaemon()
+      ? `daemon:${resolveOpenScadDaemonPath()}`
+      : process.env.OPENSCAD_BIN || "openscad";
+  return [wasm ? "wasm" : "native", resolveCsgBackend(), runtimeId, ...libraries].join("|");
 }
 
 /**
