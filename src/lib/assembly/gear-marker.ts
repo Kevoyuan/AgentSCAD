@@ -7,6 +7,7 @@ import {
   normalize,
   planeBasis,
   readBinaryStl,
+  scanSectionRays,
   sectionMesh,
   type MeshSection,
   type TriangleMesh,
@@ -54,11 +55,11 @@ export function measureGearMarkerAngle(input: {
   for (let i = 0; i < mesh.coordinates.length; i += 3) {
     const x = mesh.coordinates[i] - input.center[0];
     const y = mesh.coordinates[i + 1] - input.center[1];
+    const radius = Math.hypot(x, y);
+    if (radius < input.minRadiusMm || radius > input.maxRadiusMm) continue;
     const key = `${mesh.coordinates[i].toFixed(6)},${mesh.coordinates[i + 1].toFixed(6)},${mesh.coordinates[i + 2].toFixed(6)}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const radius = Math.hypot(x, y);
-    if (radius < input.minRadiusMm || radius > input.maxRadiusMm) continue;
     const angle = Math.atan2(y, x);
     cosSum += Math.cos(angle); sinSum += Math.sin(angle); count++;
     if (input.maxAngularDeviationDeg !== undefined) angles.push(angle);
@@ -123,33 +124,15 @@ interface ProfileCandidate {
  * behind the bore along the same ray.
  */
 function castGearProfile(section: MeshSection, rays: number, maxRadiusMm: number, mode: "external" | "internal"): ProfileCandidate {
-  const values = new Float64Array(rays);
-  let misses = 0;
-  const segments = section.segments;
-  for (let ray = 0; ray < rays; ray++) {
-    const angle = (2 * Math.PI * ray) / rays;
-    const dx = Math.cos(angle), dy = Math.sin(angle);
-    let best = mode === "external" ? -Infinity : Infinity;
-    for (let index = 0; index < segments.length; index++) {
-      const segment = segments[index];
-      const ex = segment.bx - segment.ax, ey = segment.by - segment.ay;
-      const denominator = dx * ey - dy * ex;
-      if (Math.abs(denominator) < 1e-12) continue;
-      // Section segments are already in section coordinates (origin-relative).
-      const px = segment.ax, py = segment.ay;
-      const t = (px * ey - py * ex) / denominator;
-      if (!(t >= 0) || t > maxRadiusMm) continue;
-      const u = (px * dy - py * dx) / denominator;
-      if (u < -1e-9 || u > 1 + 1e-9) continue;
-      if (mode === "external" ? t > best : t < best) best = t;
-    }
-    if (!Number.isFinite(best)) {
-      misses++;
-      values[ray] = NaN;
-    } else {
-      values[ray] = best;
-    }
-  }
+  const { values, misses } = scanSectionRays(
+    section.segments,
+    0,
+    0,
+    rays,
+    maxRadiusMm,
+    mode === "external" ? "farthest" : "nearest",
+    false,
+  );
   return { values, misses };
 }
 
@@ -332,19 +315,19 @@ export function measureGearProfile(input: {
   const markerBandMin = tip + Math.max(0.3, toothHeight * 0.1);
   let vertexMaxRadius = 0;
   for (let index = 0; index < mesh.coordinates.length; index += 3) {
-    // Deduplicate in 3D, not the section plane: a tab has two corners at the
-    // same projected radius, and collapsing them would under-count the marker.
-    const key = `${mesh.coordinates[index].toFixed(5)},${mesh.coordinates[index + 1].toFixed(5)},${mesh.coordinates[index + 2].toFixed(5)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
     const dx = mesh.coordinates[index] - axisPoint[0];
     const dy = mesh.coordinates[index + 1] - axisPoint[1];
     const dz = mesh.coordinates[index + 2] - axisPoint[2];
     const x = dx * u[0] + dy * u[1] + dz * u[2];
     const y = dx * v[0] + dy * v[1] + dz * v[2];
     const radius = Math.hypot(x, y);
-    vertexMaxRadius = Math.max(vertexMaxRadius, radius);
+    if (radius > vertexMaxRadius) vertexMaxRadius = radius;
     if (radius < markerBandMin) continue;
+    // Deduplicate in 3D, not the section plane: a tab has two corners at the
+    // same projected radius, and collapsing them would under-count the marker.
+    const key = `${mesh.coordinates[index].toFixed(5)},${mesh.coordinates[index + 1].toFixed(5)},${mesh.coordinates[index + 2].toFixed(5)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const angle = Math.atan2(y, x);
     markerCos += Math.cos(angle); markerSin += Math.sin(angle); markerCount++;
     markerMin = Math.min(markerMin, radius); markerMax = Math.max(markerMax, radius);

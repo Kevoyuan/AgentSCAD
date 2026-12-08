@@ -232,7 +232,7 @@ test("seated quarter-turn capture requires lift, rotation and translation in ord
   const scadSource=await readFile("benchmarks/assembly/quarter_turn_seated.scad","utf8");
   const parts=await renderAssemblyParts({scadSource,parameters:{agentscad_pose:true,lock_angle:90},parts:[{partId:"pin",selector:"pin"},{partId:"sleeve",selector:"sleeve"}]});
   const meshes=Object.fromEntries(parts.map(p=>[p.partId,p.stl]));
-  const options={moving:meshes.pin,obstacles:{sleeve:meshes.sleeve},maxTranslationStepMm:0.151,maxRotationStepDeg:5.001};
+  const options={moving:meshes.pin,obstacles:{sleeve:meshes.sleeve},maxTranslationStepMm:0.151,maxRotationStepDeg:5.001,pruneTriangleBounds:true};
   const releasePath=quarterTurnPath(-90,1);
   expect(checkRigidPosePath({...options,poses:releasePath,requireSeparatedEnd:true}).status).toBe("PASS");
   expect(checkRigidPosePath({...options,poses:[...releasePath].reverse()}).status).toBe("PASS");

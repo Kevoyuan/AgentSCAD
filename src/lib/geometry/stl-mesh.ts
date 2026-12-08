@@ -100,19 +100,41 @@ export function sectionMesh(mesh: TriangleMesh, origin: Vec3, normal: Vec3): Mes
   const point: Array<[number, number]> = [[0, 0], [0, 0], [0, 0]];
   const onPlane = [false, false, false];
   const { coordinates } = mesh;
+  const ox = origin[0], oy = origin[1], oz = origin[2];
+  const nx = n[0], ny = n[1], nz = n[2];
+  const ux = u[0], uy = u[1], uz = u[2];
+  const vx = v[0], vy = v[1], vz = v[2];
 
   for (let t = 0; t < mesh.triangleCount; t++) {
     const base = t * 9;
-    for (let i = 0; i < 3; i++) {
-      const dx = coordinates[base + i * 3] - origin[0];
-      const dy = coordinates[base + i * 3 + 1] - origin[1];
-      const dz = coordinates[base + i * 3 + 2] - origin[2];
-      distance[i] = dx * n[0] + dy * n[1] + dz * n[2];
-      onPlane[i] = Math.abs(distance[i]) <= VERTEX_EPSILON_MM;
-      point[i][0] = dx * u[0] + dy * u[1] + dz * u[2];
-      point[i][1] = dx * v[0] + dy * v[1] + dz * v[2];
+    const dx0 = coordinates[base] - ox, dy0 = coordinates[base + 1] - oy, dz0 = coordinates[base + 2] - oz;
+    const d0 = dx0 * nx + dy0 * ny + dz0 * nz;
+    const dx1 = coordinates[base + 3] - ox, dy1 = coordinates[base + 4] - oy, dz1 = coordinates[base + 5] - oz;
+    const d1 = dx1 * nx + dy1 * ny + dz1 * nz;
+    const dx2 = coordinates[base + 6] - ox, dy2 = coordinates[base + 7] - oy, dz2 = coordinates[base + 8] - oz;
+    const d2 = dx2 * nx + dy2 * ny + dz2 * nz;
+
+    if (
+      (d0 > VERTEX_EPSILON_MM && d1 > VERTEX_EPSILON_MM && d2 > VERTEX_EPSILON_MM) ||
+      (d0 < -VERTEX_EPSILON_MM && d1 < -VERTEX_EPSILON_MM && d2 < -VERTEX_EPSILON_MM)
+    ) {
+      continue;
     }
+
+    onPlane[0] = Math.abs(d0) <= VERTEX_EPSILON_MM;
+    onPlane[1] = Math.abs(d1) <= VERTEX_EPSILON_MM;
+    onPlane[2] = Math.abs(d2) <= VERTEX_EPSILON_MM;
     if (onPlane[0] && onPlane[1] && onPlane[2]) continue;
+
+    distance[0] = d0;
+    distance[1] = d1;
+    distance[2] = d2;
+    point[0][0] = dx0 * ux + dy0 * uy + dz0 * uz;
+    point[0][1] = dx0 * vx + dy0 * vy + dz0 * vz;
+    point[1][0] = dx1 * ux + dy1 * uy + dz1 * uz;
+    point[1][1] = dx1 * vx + dy1 * vy + dz1 * vz;
+    point[2][0] = dx2 * ux + dy2 * uy + dz2 * uz;
+    point[2][1] = dx2 * vx + dy2 * vy + dz2 * vz;
 
     // Collect boundary crossings; vertices exactly on the plane count once.
     const found: Array<[number, number]> = [];
@@ -156,6 +178,145 @@ export interface RadialProfile {
   misses: number;
 }
 
+const rayVectorCache = new Map<number, { cos: Float64Array; sin: Float64Array }>();
+const MAX_RAY_CACHE_ENTRIES = 16;
+
+export function getRayUnitVectors(rays: number): { cos: Float64Array; sin: Float64Array } {
+  const cached = rayVectorCache.get(rays);
+  if (cached) {
+    rayVectorCache.delete(rays);
+    rayVectorCache.set(rays, cached);
+    return cached;
+  }
+  const cos = new Float64Array(rays);
+  const sin = new Float64Array(rays);
+  const step = (2 * Math.PI) / rays;
+  for (let r = 0; r < rays; r++) {
+    const angle = r * step;
+    cos[r] = Math.cos(angle);
+    sin[r] = Math.sin(angle);
+  }
+  if (rayVectorCache.size >= MAX_RAY_CACHE_ENTRIES) {
+    const oldest = rayVectorCache.keys().next().value;
+    if (oldest !== undefined) rayVectorCache.delete(oldest);
+  }
+  const entry = { cos, sin };
+  rayVectorCache.set(rays, entry);
+  return entry;
+}
+
+/**
+ * Intersects every segment with only the rays falling in its subtended angular
+ * wedge (with a full-scan fallback near the origin), reducing O(R * S) to O(S + R).
+ */
+export function scanSectionRays(
+  segments: readonly SectionSegment[],
+  cx: number,
+  cy: number,
+  rays: number,
+  maxRadiusMm: number,
+  mode: "nearest" | "farthest",
+  recordSegments = false,
+): { values: Float64Array; segmentIndices: Int32Array; misses: number; cos: Float64Array; sin: Float64Array } {
+  const { cos, sin } = getRayUnitVectors(rays);
+  const values = new Float64Array(rays);
+  const wantMin = mode === "nearest";
+  values.fill(wantMin ? Infinity : -Infinity);
+  const segmentIndices = recordSegments ? new Int32Array(rays).fill(-1) : new Int32Array(0);
+  const stepRad = (2 * Math.PI) / rays;
+  const invTwoPi = rays / (2 * Math.PI);
+
+  for (let s = 0; s < segments.length; s++) {
+    const segment = segments[s];
+    const ox = segment.ax - cx;
+    const oy = segment.ay - cy;
+    const bx = segment.bx - cx;
+    const by = segment.by - cy;
+    const ex = segment.bx - segment.ax;
+    const ey = segment.by - segment.ay;
+    const boxLimit = maxRadiusMm + 1e-8 * (Math.abs(ex) + Math.abs(ey)) + 1e-9;
+    if (
+      (ox > boxLimit && bx > boxLimit) ||
+      (ox < -boxLimit && bx < -boxLimit) ||
+      (oy > boxLimit && by > boxLimit) ||
+      (oy < -boxLimit && by < -boxLimit)
+    ) {
+      continue;
+    }
+
+    const r0sq = ox * ox + oy * oy;
+    const r1sq = bx * bx + by * by;
+    const edgeLen = Math.hypot(ex, ey);
+    const crossOrig = ox * ey - oy * ex;
+    const a0 = Math.atan2(oy, ox);
+    const a1 = Math.atan2(by, bx);
+    let diff = a1 - a0;
+    if (diff > Math.PI) diff -= 2 * Math.PI;
+    else if (diff <= -Math.PI) diff += 2 * Math.PI;
+
+    let fullScan =
+      r0sq < 1e-10 ||
+      r1sq < 1e-10 ||
+      Math.abs(crossOrig) <= 1e-7 * edgeLen ||
+      Math.abs(diff) > Math.PI * 0.9 ||
+      !Number.isFinite(diff);
+
+    let rStart = 0;
+    let rEnd = rays - 1;
+    if (!fullScan) {
+      const startAngle = diff >= 0 ? a0 : a1;
+      const span = Math.abs(diff);
+      const extAngle = Math.min(0.05, (1e-8 * edgeLen) / Math.sqrt(Math.min(r0sq, r1sq)) + 1e-6);
+      const pad = stepRad + 1e-4 + extAngle;
+      rStart = Math.floor((startAngle - pad) * invTwoPi);
+      rEnd = Math.ceil((startAngle + span + pad) * invTwoPi);
+      if (rEnd - rStart + 1 >= rays) {
+        fullScan = true;
+      }
+    }
+
+    if (fullScan) {
+      for (let r = 0; r < rays; r++) {
+        const dx = cos[r];
+        const dy = sin[r];
+        const denominator = dx * ey - dy * ex;
+        if (Math.abs(denominator) < 1e-12) continue;
+        const t = crossOrig / denominator;
+        if (!(t >= 0) || t > maxRadiusMm) continue;
+        if (wantMin ? t >= values[r] : t <= values[r]) continue;
+        const u = (ox * dy - oy * dx) / denominator;
+        if (u < -1e-9 || u > 1 + 1e-9) continue;
+        values[r] = t;
+        if (recordSegments) segmentIndices[r] = s;
+      }
+    } else {
+      for (let k = rStart; k <= rEnd; k++) {
+        const r = ((k % rays) + rays) % rays;
+        const dx = cos[r];
+        const dy = sin[r];
+        const denominator = dx * ey - dy * ex;
+        if (Math.abs(denominator) < 1e-12) continue;
+        const t = crossOrig / denominator;
+        if (!(t >= 0) || t > maxRadiusMm) continue;
+        if (wantMin ? t >= values[r] : t <= values[r]) continue;
+        const u = (ox * dy - oy * dx) / denominator;
+        if (u < -1e-9 || u > 1 + 1e-9) continue;
+        values[r] = t;
+        if (recordSegments) segmentIndices[r] = s;
+      }
+    }
+  }
+
+  let misses = 0;
+  for (let r = 0; r < rays; r++) {
+    if (!Number.isFinite(values[r])) {
+      misses++;
+      values[r] = NaN;
+    }
+  }
+  return { values, segmentIndices, misses, cos, sin };
+}
+
 /**
  * Casts `rays` evenly spaced rays from `center` and records the nearest
  * intersection with the section. The nearest hit is what a pin gauge would
@@ -164,37 +325,25 @@ export interface RadialProfile {
 export function castRadialProfile(section: MeshSection, center: [number, number], rays: number, maxRadiusMm: number): RadialProfile {
   if (!Number.isSafeInteger(rays) || rays < 3 || rays > 100_000) throw new Error("Ray count must be an integer between 3 and 100000");
   if (!Number.isFinite(maxRadiusMm) || maxRadiusMm <= 0) throw new Error("Search radius must be finite and positive");
-  const radii = new Float64Array(rays);
+  const cx = center[0], cy = center[1];
+  const { values: radii, segmentIndices, misses, cos, sin } = scanSectionRays(
+    section.segments,
+    cx,
+    cy,
+    rays,
+    maxRadiusMm,
+    "nearest",
+    true,
+  );
   const points = new Float64Array(rays * 2);
-  const segmentIndices = new Int32Array(rays).fill(-1);
-  const segments = section.segments;
-  let misses = 0;
   for (let r = 0; r < rays; r++) {
-    const angle = (2 * Math.PI * r) / rays;
-    const dx = Math.cos(angle), dy = Math.sin(angle);
-    let best = Infinity;
-    for (let s = 0; s < segments.length; s++) {
-      const segment = segments[s];
-      const ex = segment.bx - segment.ax, ey = segment.by - segment.ay;
-      const denominator = dx * ey - dy * ex;
-      if (Math.abs(denominator) < 1e-12) continue;
-      const ox = segment.ax - center[0], oy = segment.ay - center[1];
-      const t = (ox * ey - oy * ex) / denominator;
-      if (!(t >= 0) || t > maxRadiusMm || t >= best) continue;
-      const u = (ox * dy - oy * dx) / denominator;
-      if (u < -1e-9 || u > 1 + 1e-9) continue;
-      best = t;
-      segmentIndices[r] = s;
-    }
-    if (best === Infinity) {
-      misses++;
-      radii[r] = NaN;
+    const best = radii[r];
+    if (Number.isNaN(best)) {
       points[r * 2] = NaN;
       points[r * 2 + 1] = NaN;
     } else {
-      radii[r] = best;
-      points[r * 2] = center[0] + dx * best;
-      points[r * 2 + 1] = center[1] + dy * best;
+      points[r * 2] = cx + cos[r] * best;
+      points[r * 2 + 1] = cy + sin[r] * best;
     }
   }
   return { center, radii, points, segmentIndices, misses };
@@ -209,13 +358,14 @@ export function castRadialProfile(section: MeshSection, center: [number, number]
 export function refineProfileCenter(section: MeshSection, seed: [number, number], rays: number, maxRadiusMm: number, iterations = 8): { profile: RadialProfile; converged: boolean } {
   let center: [number, number] = [seed[0], seed[1]];
   let profile = castRadialProfile(section, center, rays, maxRadiusMm);
+  const { cos: cosVec, sin: sinVec } = getRayUnitVectors(rays);
   for (let i = 0; i < iterations; i++) {
     if (profile.misses > 0) return { profile, converged: false };
     let cos = 0, sin = 0;
     for (let r = 0; r < rays; r++) {
-      const angle = (2 * Math.PI * r) / rays;
-      cos += profile.radii[r] * Math.cos(angle);
-      sin += profile.radii[r] * Math.sin(angle);
+      const val = profile.radii[r];
+      cos += val * cosVec[r];
+      sin += val * sinVec[r];
     }
     const shiftX = (2 * cos) / rays, shiftY = (2 * sin) / rays;
     if (!Number.isFinite(shiftX) || !Number.isFinite(shiftY)) return { profile, converged: false };

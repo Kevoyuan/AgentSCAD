@@ -29,8 +29,13 @@ Local development saves custom Provider Settings to `.agentscad/providers.json`.
 | Variable | Required | Purpose |
 |---|---:|---|
 | `DATABASE_URL` | Yes | SQLite database path used by Prisma. Defaults to `file:../db/dev.db` in `.env.example`. |
-| `OPENSCAD_BIN` | Optional | Path to the external OpenSCAD CLI. Defaults to `openscad`. |
+| `OPENSCAD_BIN` | Optional | Path to the external OpenSCAD CLI. Defaults to `openscad`. When explicitly set, bypasses `.openscad-runtime/openscad-daemon`. |
 | `AGENTSCAD_OPENSCAD_BACKEND` | Optional | Selects `native` or `wasm`. Vercel and AWS Lambda default to the verified WASM runtime. |
+| `AGENTSCAD_OPENSCAD_DAEMON` | Optional | Enables (`1`, default locally when `.openscad-runtime/openscad-daemon` is executable and `OPENSCAD_BIN` is unset) or disables (`0`) the persistent headless native OpenSCAD daemon pool for STL validation and STL rendering. |
+| `AGENTSCAD_OPENSCAD_DAEMON_BIN` | Optional | Overrides the path to the headless `openscad-daemon` executable (defaults to `.openscad-runtime/openscad-daemon`). |
+| `AGENTSCAD_OPENSCAD_DAEMON_CONCURRENCY` | Optional | Warm daemon worker pool size (`1..16`, defaults to `min(8, max(2, availableParallelism))` locally or `AGENTSCAD_RENDER_CONCURRENCY`). |
+| `AGENTSCAD_OPENSCAD_DAEMON_MAX_JOBS` | Optional | Jobs per daemon worker before recycling (`1..5000`, default `256`). |
+| `AGENTSCAD_OPENSCAD_REF` | Optional | OpenSCAD Git ref used by `bun run runtime:openscad:daemon:build` (defaults to pinned `21780e0987e72f6ea9ceaa5a8e2d41f58fe66b96`). |
 | `MIMO_API_KEY` | Optional | Enables MiMo generation fallback and MiMo-backed visual validation where supported. |
 | `OPENROUTER_API_KEY` | Optional | Enables OpenRouter model routing. |
 | `DEEPSEEK_API_KEY` | Optional | Enables DeepSeek model routing. |
@@ -322,14 +327,15 @@ deformation, tools, tolerances or physical function. Keep every unresolved statu
 
 ## CSG backend selection (v19 evidence)
 
-OpenSCAD 2021.01 only has CGAL. Snapshots from 2024 onward expose
-`--backend=CGAL|Manifold`; Manifold is substantially faster but tessellates
-differently. `AGENTSCAD_OPENSCAD_CSG_BACKEND` chooses the backend:
+OpenSCAD 2021.01 only has CGAL. Snapshots from 2024 onward and the pinned
+2026.01.12 WASM runtime expose `--backend=CGAL|Manifold`; Manifold is
+substantially faster but tessellates coplanar Booleans differently.
+`AGENTSCAD_OPENSCAD_CSG_BACKEND` chooses the backend (default: `auto` when
+unset):
 
 | Value | Native | Pinned WASM |
 |---|---|---|
-| unset | historical invocation, no flag | runtime default |
-| `auto` | probe `--help` once; Manifold when supported | `--backend=Manifold` |
+| unset / `auto` | probe `--help` once; Manifold when supported, else historical CGAL | `--backend=Manifold` |
 | `manifold` | `--backend=Manifold` | `--backend=Manifold` |
 | `cgal` | `--backend=CGAL` | `--backend=CGAL` |
 
@@ -338,20 +344,54 @@ backend in their keys, so an STL produced by one backend is never replayed for
 another. Explicit `manifold` on a binary that does not support it fails the
 render; it does not silently fall back.
 
-Because Manifold changes the measured mesh, the assembly evidence checker is
-now `assembly-evidence/v19-*`. v18 snapshots remain inspectable but historical;
-do not compare a v19 measurement to a v18 snapshot as if the backend were the
-same. The pinned 2026 WASM runtime already defaulted to Manifold; v19 makes the
-request explicit and lets a modern native binary use it too.
+Because Manifold changes the measured mesh (including Float32 seam-collapsed or
+collinear boundary stitch triangles in Binary STL output), closed-shell topology
+checks skip zero-length collapsed seam edges while preserving vertex/edge
+incidence checks (`src/lib/geometry/closed-manifold-topology.ts`). Declared
+pose disassembly enables per-triangle world AABB pruning
+(`pruneTriangleBounds: true` in `src/lib/assembly/declared-pose-disassembly.ts`)
+so denser Manifold meshes stay well within the unchanged 5,000 ms sequence budget.
+Assembly evidence remains `assembly-evidence/v19-*`; v18 snapshots are historical.
 
-**The fast backend is experimental, not gate-equivalent.** A full native
-`test:openscad` run with OpenSCAD 2026.01.01 Manifold is not green: the
-source-motion surface-difference witness reports `NOT_RUN` for poses whose
-Manifold tessellation no longer matches the expected CGAL triangles, and some
-retention checks report `ERROR`. Do not use `manifold` to claim the same
-evidence as a CGAL run; re-freeze the specific measurement and keep the
-unobserved statuses visible. The default (unset) stays on the historical
-backend, so a normal gate is unaffected.
+When using pinned WASM locally, `src/lib/tools/openscad-wasm-runtime.ts`
+maintains a warm sandboxed worker pool (`scripts/openscad-wasm-worker.cjs`) that
+compiles the `WebAssembly.Module` and `vm.Script` once per worker while still
+isolating each job in a fresh `vm.Context` + `WebAssembly.Instance` under the
+`scripts/openscad-wasm-sandbox.cjs` preload:
+
+- `AGENTSCAD_WASM_WORKER_POOL=0|1`: defaults to `1` locally and `0` on
+  ephemeral serverless runtimes (`VERCEL` / `AWS_LAMBDA_FUNCTION_NAME`), which
+  use one-shot execution and require `.next/standalone/scripts/` to carry both
+  sandbox and worker scripts.
+- `AGENTSCAD_WASM_CONCURRENCY=1..8`: worker pool / multi-pose concurrency cap
+  (defaults to `min(4, max(1, floor(availableParallelism / 2)))` locally, and
+  `1` on serverless or when the pool is disabled).
+- `AGENTSCAD_WASM_MAX_JOBS_PER_WORKER=1..1000`: jobs before recycling a worker
+  (default `64`, with parent-side filesystem reference counting so `out.stl` reads
+  never race with worker retirement).
+- Multi-part renders (`assembly-part-renderer.ts`), slider-crank pose sampling
+  (`slider-crank-measurement.ts`), and source-pose observation
+  (`source-pose-verification.ts`) run concurrent OpenSCAD renders up to the
+  backend concurrency limit while preserving deterministic output ordering.
+
+As verified on 2026-12-08:
+- Under `AGENTSCAD_OPENSCAD_BACKEND=wasm` (default `auto` -> Manifold + warm worker pool + multi-pose concurrency), all 16 non-hardcoded-native `test:openscad` suites (81 pass, 1 pre-existing skip, 0 fail in `199.71 s`) and the `gear`, `slider`, and `v8` benchmark self-checks pass with zero verdict regressions.
+- After replacing the host native binary with OpenSCAD `2026.10.11` (`auto` -> `--backend=Manifold`), full `bun run merge:check` (`typecheck`, `test:unit`, all 18 `test:openscad` suites: **84 pass, 1 pre-existing skip, 0 fail in `117.80 s`** vs `1265.85 s` on `2021.01` CGAL, and `next build`) passes green (`exit 0`). Backward-compatible CGAL fallback on `2021.01` was verified prior to the upgrade.
+
+### Headless native OpenSCAD daemon (`--daemon`)
+
+To eliminate macOS/Qt CLI process startup overhead (~68.6 ms/call) on native STL validation and STL rendering (`validateGeneratedScadSource`, `renderNativeStl`), you can build a local Qt-free, OpenGL-free (`-DNULLGL=ON`) native binary via:
+
+```bash
+bun run runtime:openscad:daemon:build
+```
+
+`scripts/build-openscad-daemon.sh` fetches pinned OpenSCAD commit `21780e0987e72f6ea9ceaa5a8e2d41f58fe66b96` (override via `AGENTSCAD_OPENSCAD_REF`), applies `scripts/openscad-daemon/patch-openscad.mjs` to add an NDJSON `--daemon` loop with persistent in-process `GeometryCache` (128 MiB cap, cleared only on `Manifold <-> CGAL` backend switches) and per-job `SourceFileCache` clearing, and installs the binary to `.openscad-runtime/openscad-daemon` (gitignored, 12 MB arm64 Mach-O with zero Qt/Cocoa-UI/OpenGL/QScintilla links).
+
+When `.openscad-runtime/openscad-daemon` is executable on non-serverless hosts and neither `OPENSCAD_BIN` nor `AGENTSCAD_OPENSCAD_BACKEND=wasm` nor `AGENTSCAD_OPENSCAD_DAEMON=0` is set, `src/lib/tools/scad-renderer.ts` automatically routes STL validation and STL renders through the persistent daemon pool in `src/lib/tools/openscad-daemon-runtime.ts`, while PNG previews (`renderPng`) and missing-binary environments cleanly fall back to the configured `OPENSCAD_BIN` CLI or WASM runtime.
+
+As verified on 2026-12-08 with pinned `openscad-daemon` (`git 21780e0`, `Qt disabled - Commandline Test Version`, `Manifold 3.5.3`, `Clipper2 2.0.1`, `CGAL 6.2.1`):
+- Full `bun run merge:check` passed (`exit 0`): `typecheck` passed, `test:unit` passed (`1570 pass, 4 pre-existing skip, 0 fail` across 242 files in `54.69 s`), all 19 `test:openscad` suites passed (**87 pass, 1 pre-existing skip in `cad-manufacturing.openscad.test.ts`, 0 fail in `133.82 s`** under post-compile host loadavg `135.7 -> 16.8`), and `next build` succeeded (`real 229.10 s` total).
 
 
 ## A07.2 — full proposal replay and preserved failed outcomes

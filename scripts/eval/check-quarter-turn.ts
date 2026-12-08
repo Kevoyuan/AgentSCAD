@@ -11,7 +11,7 @@ async function main() {
   const directory=await mkdtemp(path.join(root,"quarter-turn-"));
   const parts=await renderAssemblyParts({scadSource,parameters:{agentscad_pose:true,lock_angle:90},parts:[{partId:"pin",selector:"pin"},{partId:"sleeve",selector:"sleeve"}]});
   const meshes=Object.fromEntries(parts.map(p=>[p.partId,p.stl]));
-  const options={moving:meshes.pin,obstacles:{sleeve:meshes.sleeve},maxTranslationStepMm:0.151,maxRotationStepDeg:5.001};
+  const options={moving:meshes.pin,obstacles:{sleeve:meshes.sleeve},maxTranslationStepMm:0.151,maxRotationStepDeg:5.001,pruneTriangleBounds:true};
   if(process.argv[3] && process.argv[3]!=="push")throw new Error("Only the push fixture mode is supported");
   const liftMm=process.argv[3]==="push"?1:0;
   const releasePath=quarterTurnPath(-90,liftMm);

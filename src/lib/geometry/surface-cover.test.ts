@@ -92,3 +92,36 @@ test("guarded cover preserves distance tolerances and deterministic resource lim
   expect(() => compareSurfaceCover({ local: original, posed: moved, transform: identity, toleranceMm: NaN })).toThrow();
   expect(compareSurfaceCover({ local: original, posed: stl([[...triangles[0]].fill([0,0,0])]), transform: identity }).status).toBe("NOT_RUN");
 });
+
+test("seam-collapsed edge triangles pass surface cover only when on target surface and are caught when displaced", () => {
+  const onEdge = stl([...triangles, [[0, 0, 0], [0, 0, 0], [2, 0, 0]]]);
+  expect(compareSurfaceCover({ local: onEdge, posed: original, transform: identity }).status).toBe("PASS");
+  const strayDegenerate = stl([...triangles, [[5, 5, 5], [5, 5, 5], [6, 5, 5]]]);
+  expect(compareSurfaceCover({ local: strayDegenerate, posed: original, transform: identity }).status).toBe("NOT_RUN");
+  const witness = findSurfaceDifference({ local: strayDegenerate, posed: original, transform: identity });
+  expect(witness.status).toBe("DIFFERENT");
+});
+
+test("findSurfaceDifference preserves exact distanceTests accounting and witness distance", () => {
+  const exhausted = findSurfaceDifference({
+    local: original,
+    posed: original,
+    transform: identity,
+    maxDistanceTests: 5,
+  });
+  expect(exhausted.status).toBe("NOT_RUN");
+  expect(exhausted.reason).toContain("Point-distance budget exceeded");
+  expect(exhausted.distanceTests).toBe(6);
+
+  const shifted = stl(triangles.map(tri => tri.map(([x, y, z]) => [x + 2, y, z])));
+  const diff = findSurfaceDifference({
+    local: original,
+    posed: shifted,
+    transform: identity,
+    toleranceMm: 1e-4,
+    maxDistanceTests: 1000,
+  });
+  expect(diff.status).toBe("DIFFERENT");
+  if (diff.status !== "DIFFERENT") throw new Error("Expected DIFFERENT");
+  expect(diff.minimumDistanceMm).toBeCloseTo(2, 5);
+});

@@ -7,7 +7,7 @@
  * Results are cached per file path (validation is deterministic).
  */
 
-import { exec } from "child_process";
+import { exec, spawn, type ChildProcess } from "child_process";
 import { promisify } from "util";
 import fs from "fs/promises";
 import os from "os";
@@ -18,6 +18,7 @@ import { parseValidationEvidenceStatus } from "@/lib/validation/evidence-status"
 
 const execAsync = promisify(exec);
 const INSTALL_TIMEOUT_MS = 180_000;
+const DAEMON_STARTUP_TIMEOUT_MS = 10_000;
 const VALIDATION_TIMEOUT_MS = 30_000;
 const REQUIRED_PACKAGES = ["trimesh>=4,<5", "numpy>=1.24", "scipy>=1.10", "rtree>=1.2", "networkx>=3"];
 
@@ -294,6 +295,294 @@ async function pathExists(filePath: string): Promise<boolean> {
   }
 }
 
+interface MeshValidatorDaemon {
+  child: ChildProcess;
+  key: string;
+  destroyed: boolean;
+  handlesIdle: boolean;
+  stdoutBuffer: string;
+  stderrTail: string;
+  activeStderr: string;
+  inFlightCount: number;
+  queue: Promise<void>;
+  readyPromise: Promise<void>;
+  pending: {
+    id: number;
+    resolve: (res: { output: PythonOutput; stderr: string }) => void;
+    reject: (err: Error) => void;
+  } | null;
+}
+
+let activeDaemon: MeshValidatorDaemon | null = null;
+let daemonSeq = 1;
+let exitCleanupRegistered = false;
+
+function resolveValidatorScriptPath(): string {
+  return path.join(process.cwd(), "scripts", "validate_stl.py");
+}
+
+function shouldUseMeshValidatorDaemon(): boolean {
+  if (isEphemeralRuntime()) return false;
+  if (process.env.AGENTSCAD_MESH_VALIDATOR_DAEMON === "0") return false;
+  return true;
+}
+
+function setDaemonIdleHandles(daemon: MeshValidatorDaemon, idle: boolean): void {
+  if (daemon.handlesIdle === idle) return;
+  daemon.handlesIdle = idle;
+  const { child } = daemon;
+  const fn = idle ? "unref" : "ref";
+  try {
+    (child as unknown as Record<string, (() => void) | undefined>)[fn]?.();
+    (child.stdin as unknown as Record<string, (() => void) | undefined> | null)?.[fn]?.();
+    if (idle) {
+      child.stdout?.pause?.();
+      child.stderr?.pause?.();
+    } else {
+      child.stdout?.resume?.();
+      child.stderr?.resume?.();
+    }
+    (child.stdout as unknown as Record<string, (() => void) | undefined> | null)?.[fn]?.();
+    (child.stderr as unknown as Record<string, (() => void) | undefined> | null)?.[fn]?.();
+  } catch {}
+}
+
+function destroyDaemon(daemon: MeshValidatorDaemon | null, reason = "Mesh validator daemon terminated"): void {
+  if (!daemon || daemon.destroyed) return;
+  daemon.destroyed = true;
+  if (activeDaemon === daemon) activeDaemon = null;
+  if (daemon.pending) {
+    const job = daemon.pending;
+    daemon.pending = null;
+    job.reject(new Error(reason));
+  }
+  try {
+    daemon.child.kill("SIGKILL");
+  } catch {}
+}
+
+export function shutdownMeshValidatorDaemon(): void {
+  destroyDaemon(activeDaemon, "Mesh validator daemon shutdown");
+}
+
+function registerDaemonExitCleanup(): void {
+  if (exitCleanupRegistered) return;
+  exitCleanupRegistered = true;
+  process.once("exit", () => {
+    destroyDaemon(activeDaemon, "Process exiting");
+  });
+}
+
+function startMeshValidatorDaemon(pythonPath: string, scriptPath: string): MeshValidatorDaemon {
+  registerDaemonExitCleanup();
+  const key = `${pythonPath}\0${scriptPath}`;
+  const child = spawn(pythonPath, [scriptPath, "--daemon"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const daemon: MeshValidatorDaemon = {
+    child,
+    key,
+    destroyed: false,
+    handlesIdle: false,
+    stdoutBuffer: "",
+    stderrTail: "",
+    activeStderr: "",
+    inFlightCount: 0,
+    queue: Promise.resolve(),
+    readyPromise: Promise.resolve(),
+    pending: null,
+  };
+  activeDaemon = daemon;
+
+  daemon.readyPromise = new Promise<void>((resolve, reject) => {
+    let readySettled = false;
+    const startupTimer = setTimeout(() => {
+      if (readySettled) return;
+      readySettled = true;
+      destroyDaemon(daemon, "Mesh validator daemon startup timed out");
+      reject(new Error("Mesh validator daemon startup timed out"));
+    }, DAEMON_STARTUP_TIMEOUT_MS);
+
+    const failStartup = (err: Error) => {
+      if (readySettled) return;
+      readySettled = true;
+      clearTimeout(startupTimer);
+      destroyDaemon(daemon, err.message);
+      reject(err);
+    };
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      daemon.stderrTail = (daemon.stderrTail + text).slice(-4000);
+      if (daemon.pending) {
+        daemon.activeStderr += text;
+      }
+    });
+
+    child.on("error", (err) => {
+      if (!readySettled) {
+        failStartup(err);
+      } else {
+        destroyDaemon(daemon, `Mesh validator daemon error: ${err.message}`);
+      }
+    });
+
+    child.on("close", (code, sig) => {
+      const detail = daemon.stderrTail.trim();
+      const msg = `Mesh validator daemon exited (${sig ?? `code ${code}`}): ${detail || "unexpected exit"}`;
+      if (!readySettled) {
+        failStartup(new Error(msg));
+      } else {
+        destroyDaemon(daemon, msg);
+      }
+    });
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      daemon.stdoutBuffer += chunk.toString("utf8");
+      let idx: number;
+      while ((idx = daemon.stdoutBuffer.indexOf("\n")) !== -1) {
+        const line = daemon.stdoutBuffer.slice(0, idx).trim();
+        daemon.stdoutBuffer = daemon.stdoutBuffer.slice(idx + 1);
+        if (!line) continue;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(line) as Record<string, unknown>;
+        } catch (err) {
+          if (!readySettled) {
+            failStartup(new Error(`Invalid mesh validator daemon handshake: ${String(err)}`));
+          } else {
+            destroyDaemon(daemon, `Invalid mesh validator daemon JSON: ${String(err)}`);
+          }
+          return;
+        }
+        if (!readySettled) {
+          if (msg.ready === true) {
+            readySettled = true;
+            clearTimeout(startupTimer);
+            if (daemon.inFlightCount === 0 && !daemon.destroyed) {
+              setDaemonIdleHandles(daemon, true);
+            }
+            resolve();
+            continue;
+          }
+          failStartup(new Error(typeof msg.error === "string" ? msg.error : "Mesh validator daemon not ready"));
+          return;
+        }
+        if (daemon.pending && msg.id === daemon.pending.id) {
+          const job = daemon.pending;
+          daemon.pending = null;
+          const stderr = daemon.activeStderr;
+          daemon.activeStderr = "";
+          job.resolve({ output: msg.result as PythonOutput, stderr });
+        }
+      }
+    });
+  });
+
+  return daemon;
+}
+
+async function ensureMeshValidatorDaemon(pythonPath: string, scriptPath: string): Promise<MeshValidatorDaemon> {
+  const key = `${pythonPath}\0${scriptPath}`;
+  if (activeDaemon && !activeDaemon.destroyed && activeDaemon.key === key) {
+    setDaemonIdleHandles(activeDaemon, false);
+    await activeDaemon.readyPromise;
+    return activeDaemon;
+  }
+  if (activeDaemon) {
+    destroyDaemon(activeDaemon, "Mesh validator configuration changed");
+  }
+  const daemon = startMeshValidatorDaemon(pythonPath, scriptPath);
+  await daemon.readyPromise;
+  return daemon;
+}
+
+async function warmupMeshValidatorDaemon(pythonPath: string): Promise<boolean> {
+  const scriptPath = resolveValidatorScriptPath();
+  if (!shouldUseMeshValidatorDaemon() || !(await pathExists(scriptPath))) {
+    return pythonHasMeshDependencies(pythonPath);
+  }
+  try {
+    const daemon = await ensureMeshValidatorDaemon(pythonPath, scriptPath);
+    if (daemon.inFlightCount === 0 && !daemon.destroyed) {
+      setDaemonIdleHandles(daemon, true);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function runValidationViaDaemon(
+  pythonPath: string,
+  scriptPath: string,
+  stlPath: string,
+): Promise<{ output: PythonOutput; stderr: string }> {
+  const daemon = await ensureMeshValidatorDaemon(pythonPath, scriptPath);
+  daemon.inFlightCount += 1;
+  setDaemonIdleHandles(daemon, false);
+
+  const runTask = async (): Promise<{ output: PythonOutput; stderr: string }> => {
+    await daemon.readyPromise;
+    if (daemon.destroyed || !daemon.child.stdin?.writable) {
+      throw new Error("Mesh validator daemon stdin is not writable");
+    }
+    const id = daemonSeq++;
+    const payload = JSON.stringify({
+      id,
+      stlPath,
+      maxDim: 300.0,
+      minWall: FDM_MIN_WALL_MM,
+    });
+    return await new Promise<{ output: PythonOutput; stderr: string }>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (daemon.pending?.id === id) {
+          daemon.pending = null;
+        }
+        const err = new Error(`Mesh validation timed out after ${VALIDATION_TIMEOUT_MS}ms`);
+        destroyDaemon(daemon, err.message);
+        reject(err);
+      }, VALIDATION_TIMEOUT_MS);
+
+      daemon.activeStderr = "";
+      daemon.pending = {
+        id,
+        resolve: (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
+      try {
+        daemon.child.stdin!.write(`${payload}\n`);
+      } catch (err) {
+        clearTimeout(timer);
+        daemon.pending = null;
+        const writeErr = err instanceof Error ? err : new Error(String(err));
+        destroyDaemon(daemon, writeErr.message);
+        reject(writeErr);
+      }
+    });
+  };
+
+  const resultPromise = daemon.queue.then(runTask, runTask);
+  daemon.queue = resultPromise.then(
+    () => undefined,
+    () => undefined,
+  );
+  try {
+    return await resultPromise;
+  } finally {
+    daemon.inFlightCount -= 1;
+    if (daemon.inFlightCount === 0 && !daemon.destroyed) {
+      setDaemonIdleHandles(daemon, true);
+    }
+  }
+}
+
 async function pythonHasMeshDependencies(pythonPath: string): Promise<boolean> {
   try {
     await execAsync(
@@ -309,7 +598,7 @@ async function pythonHasMeshDependencies(pythonPath: string): Promise<boolean> {
 async function installManagedMeshValidator(): Promise<MeshValidatorStatus> {
   const overridePython = process.env.AGENTSCAD_MESH_VALIDATOR_PYTHON;
   if (overridePython) {
-    const available = await pythonHasMeshDependencies(overridePython);
+    const available = await warmupMeshValidatorDaemon(overridePython);
     return available
       ? { available: true, pythonPath: overridePython, managed: false, message: "Using AGENTSCAD_MESH_VALIDATOR_PYTHON" }
       : { available: false, pythonPath: overridePython, managed: false, message: "AGENTSCAD_MESH_VALIDATOR_PYTHON cannot import trimesh/numpy/rtree" };
@@ -331,7 +620,7 @@ async function installManagedMeshValidator(): Promise<MeshValidatorStatus> {
 
   try {
     if (await pathExists(pythonPath)) {
-      const available = await pythonHasMeshDependencies(pythonPath);
+      const available = await warmupMeshValidatorDaemon(pythonPath);
       if (available) {
         return { available: true, pythonPath, managed: true, message: "Managed mesh validator is installed" };
       }
@@ -430,7 +719,7 @@ export async function validateStl(
     return cached;
   }
 
-  const scriptPath = path.join(process.cwd(), "scripts", "validate_stl.py");
+  const scriptPath = resolveValidatorScriptPath();
   const validator = await getMeshValidatorStatus();
   if (!validator.available) {
     console.warn(`[mesh-validator] Unavailable: ${validator.message}`);
@@ -441,16 +730,36 @@ export async function validateStl(
 
   try {
     // Pass the wall/feature-width default; Python distinguishes planar sheet gauge.
-    const { stdout, stderr } = await execAsync(
-      `${shellQuote(validator.pythonPath)} ${shellQuote(scriptPath)} ${shellQuote(stlPath)} --min-wall ${shellQuote(String(FDM_MIN_WALL_MM))}`,
-      { timeout: VALIDATION_TIMEOUT_MS }
-    );
-
-    if (stderr) {
-      console.warn(`[mesh-validator] Python stderr: ${stderr.trim()}`);
+    let parsed: PythonOutput;
+    let stderr = "";
+    if (shouldUseMeshValidatorDaemon()) {
+      try {
+        const daemonResult = await runValidationViaDaemon(validator.pythonPath, scriptPath, stlPath);
+        parsed = daemonResult.output;
+        stderr = daemonResult.stderr;
+      } catch (daemonError) {
+        const message = daemonError instanceof Error ? daemonError.message : String(daemonError);
+        if (message.includes("timed out")) throw daemonError;
+        destroyDaemon(activeDaemon, message);
+        const execResult = await execAsync(
+          `${shellQuote(validator.pythonPath)} ${shellQuote(scriptPath)} ${shellQuote(stlPath)} --min-wall ${shellQuote(String(FDM_MIN_WALL_MM))}`,
+          { timeout: VALIDATION_TIMEOUT_MS }
+        );
+        stderr = execResult.stderr;
+        parsed = JSON.parse(execResult.stdout.trim()) as PythonOutput;
+      }
+    } else {
+      const execResult = await execAsync(
+        `${shellQuote(validator.pythonPath)} ${shellQuote(scriptPath)} ${shellQuote(stlPath)} --min-wall ${shellQuote(String(FDM_MIN_WALL_MM))}`,
+        { timeout: VALIDATION_TIMEOUT_MS }
+      );
+      stderr = execResult.stderr;
+      parsed = JSON.parse(execResult.stdout.trim()) as PythonOutput;
     }
 
-    const parsed: PythonOutput = JSON.parse(stdout.trim());
+    if (stderr.trim()) {
+      console.warn(`[mesh-validator] Python stderr: ${stderr.trim()}`);
+    }
 
     // Check if Python returned an error
     if (parsed.error) {
