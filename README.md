@@ -83,7 +83,7 @@ Create a wall-mountable phone holder with rounded corners and two screw holes.
 
 Once rendered, adjust the extracted dimensions with the parameter steppers to rebuild STL/PNG locally without another model call.
 
-**CSG backend note:** Rendering stays on the historical CGAL path unless `AGENTSCAD_OPENSCAD_CSG_BACKEND` selects `auto`, `cgal`, or `manifold`. `auto` probes the OpenSCAD binary and prefers Manifold when `--backend` is supported. Manifold is substantially faster but experimental: its tessellation differs, so a Manifold mesh is not gate-equivalent to a CGAL mesh. See [CSG backend selection](./docs/DEVELOPMENT.md#csg-backend-selection-v19-evidence).
+**CSG backend note:** `AGENTSCAD_OPENSCAD_CSG_BACKEND` defaults to `auto`, which probes the OpenSCAD binary and prefers Manifold when `--backend` is supported (OpenSCAD `2026+` and the bundled WASM runtime), falling back to CGAL on OpenSCAD `2021.01`. Set `AGENTSCAD_OPENSCAD_CSG_BACKEND=cgal` (or `manifold`) to force a specific backend. Manifold is substantially faster, though its tessellation differs from CGAL and is therefore not gate-equivalent to a CGAL mesh. See [CSG backend selection](./docs/DEVELOPMENT.md#csg-backend-selection-v19-evidence).
 
 ## Verify any existing STL assembly (CLI)
 
@@ -153,15 +153,15 @@ A `PASS` means the declared deterministic check succeeded on the recorded geomet
 | Runtime | Bun (primary), Node.js fallback |
 | App | Next.js 16, React 19, TypeScript |
 | UI | Tailwind CSS v4, shadcn/ui, Three.js / React Three Fiber |
-| CAD | Native OpenSCAD CLI and checksum-pinned WASM, with explicit CGAL / Manifold CSG backend selection |
+| CAD | Native OpenSCAD CLI / optional headless `openscad-daemon`, plus warm checksum-pinned WASM worker pool, defaulting to `auto` CSG backend selection (Manifold / CGAL) |
 | Data | Prisma + SQLite locally; PostgreSQL + Vercel Blob for hosted deployments |
 | Models | OpenAI-compatible providers, OpenRouter / DeepSeek / MiMo presets |
 | Tests | Bun test, native OpenSCAD suite, 13-family assembly benchmark |
 
 **Status (`v0.6.1.0`):** Local-first workspace with no user account system. Functional assembly milestones A01–A14 are in progress; the single-cylinder slider-crank path is the primary vertical slice, while the V8 rungs (`bench/v8`) serve as multi-throw packaging and clearance carriers rather than a complete combustion engine.
 
-- **Unit tests (2026-12-08):** **1,560 passed, 4 skipped** across **240 files** (`bun run test:unit`; excludes native OpenSCAD and WASM suites).
-- **Native OpenSCAD & build (last verified 2026-12-04):** **84 passed, 1 skipped** (`bun run test:openscad`), and `bun run build` passed. The native suite is intentionally excluded from CI (see [Development](./docs/DEVELOPMENT.md)); run `bun run native:gate` locally when changing geometry code.
+- **Unit tests (2026-12-08):** **1,577 passed, 4 skipped** across **243 files** (`bun run test:unit`; **1,580 passed, 1 skipped** with `AGENTSCAD_MESH_VALIDATOR_PYTHON`; excludes native OpenSCAD and WASM suites).
+- **Native OpenSCAD & build (2026-12-08):** **87 passed, 1 skipped** (`19.53 s`, or **88 passed, 0 skipped** in `22.98 s` with `AGENTSCAD_MESH_VALIDATOR_PYTHON`) across **19 files** (`bun run test:openscad`), `bun run test:wasm` passed (**1 passed, 0 failed**), and `bun run build` passed. The native suite is intentionally excluded from CI (see [Development](./docs/DEVELOPMENT.md)); run `bun run native:gate` locally when changing geometry code.
 
 ## Commands
 
@@ -174,6 +174,7 @@ A `PASS` means the declared deterministic check succeeded on the recorded geomet
 | Full 13-family native gate | `bun run bench:all` |
 | Refresh one benchmark family | `bun run bench:refresh --family v8` |
 | Native OpenSCAD suite | `bun run test:openscad` |
+| Build headless native daemon (optional) | `bun run runtime:openscad:daemon:build` |
 | Changed-file native gate | `bun run native:gate` |
 | Verify external STL assembly | `bun run verify --spec verify.json --out report.json` |
 | Reset local database | `bun run db:reset` |

@@ -83,7 +83,7 @@ cp .env.example .env && docker compose up --build
 
 渲染完成后，可以直接通过参数步进器微调提取出的尺寸并在本地重建 STL/PNG，无需再次调用模型。
 
-**CSG 后端说明：** 除非通过 `AGENTSCAD_OPENSCAD_CSG_BACKEND` 显式选择 `auto`、`cgal` 或 `manifold`，否则渲染默认保持历史 CGAL 路径。`auto` 会探测二进制并在支持 `--backend` 时优先使用 Manifold。Manifold 更快但属于实验性选项：其三角化网格与 CGAL 不同，因此 Manifold 网格与 CGAL 网格不具备门禁等价性。详见 [CSG 后端选择](./docs/DEVELOPMENT.md#csg-backend-selection-v19-evidence)。
+**CSG 后端说明：** `AGENTSCAD_OPENSCAD_CSG_BACKEND` 默认为 `auto`，会探测 OpenSCAD 二进制并在支持 `--backend` 时优先使用 Manifold（覆盖 OpenSCAD `2026+` 与内置 WASM 运行时），在 OpenSCAD `2021.01` 上自动回退 CGAL；如需强制指定后端，可显式设为 `cgal` 或 `manifold`。Manifold 速度显著更快，但三角化网格与 CGAL 不同，因此与 CGAL 网格不具备门禁等价性。详见 [CSG 后端选择](./docs/DEVELOPMENT.md#csg-backend-selection-v19-evidence)。
 
 ## 验证任意已有 STL 装配（CLI）
 
@@ -153,15 +153,15 @@ bun run test
 | 运行时 | Bun（主），Node.js 备选 |
 | 应用 | Next.js 16、React 19、TypeScript |
 | UI | Tailwind CSS v4、shadcn/ui、Three.js / React Three Fiber |
-| CAD | 原生 OpenSCAD CLI 与校验和锁定的 WASM，可显式选择 CGAL / Manifold CSG 后端 |
+| CAD | 原生 OpenSCAD CLI / 可选无头 `openscad-daemon`，以及常驻校验和锁定的 WASM worker 池，默认采用 `auto` CSG 后端选择（Manifold / CGAL） |
 | 数据 | 本地 Prisma + SQLite；托管模式支持 PostgreSQL + Vercel Blob |
 | 模型 | OpenAI 兼容 provider，内置 OpenRouter / DeepSeek / MiMo 预设 |
 | 测试 | Bun test、原生 OpenSCAD 套件、13 族装配评测 |
 
 **现状（`v0.6.1.0`）：** 本地优先工作区，无用户账号体系。功能装配里程碑 A01–A14 正在推进中；单缸曲柄滑块路径是当前的纵向切片，而 V8 各级（`bench/v8`）是多曲拐封装与间隙验证载体，并非完整发动机。
 
-- **单元测试（2026-12-08）：** `bun run test:unit` 在 **240 个文件** 中 **1,560 通过、4 跳过**（不含原生 OpenSCAD 与 WASM 测试套件）。
-- **原生 OpenSCAD 与构建（最后验证 2026-12-04）：** `bun run test:openscad` **84 通过、1 跳过**，`bun run build` 通过。原生套件按决定不接入 CI（见[开发文档](./docs/DEVELOPMENT.md)）；涉及几何代码的修改请在本地运行 `bun run native:gate`。
+- **单元测试（2026-12-08）：** `bun run test:unit` 在 **243 个文件** 中 **1,577 通过、4 跳过**（配置 `AGENTSCAD_MESH_VALIDATOR_PYTHON` 时为 **1,580 通过、1 跳过**；不含原生 OpenSCAD 与 WASM 测试套件）。
+- **原生 OpenSCAD 与构建（2026-12-08）：** `bun run test:openscad` 在 **19 个文件** 中 **87 通过、1 跳过**（`19.53 s`；配置 `AGENTSCAD_MESH_VALIDATOR_PYTHON` 时为 **88 通过、0 跳过**，`22.98 s`），`bun run test:wasm` **1 通过、0 失败**，`bun run build` 通过。原生套件按决定不接入 CI（见[开发文档](./docs/DEVELOPMENT.md)）；涉及几何代码的修改请在本地运行 `bun run native:gate`。
 
 ## 常用命令
 
@@ -174,6 +174,7 @@ bun run test
 | 完整 13 族原生门禁 | `bun run bench:all` |
 | 只刷新单个评测家族 | `bun run bench:refresh --family v8` |
 | 原生 OpenSCAD 测试套件 | `bun run test:openscad` |
+| 编译可选无头原生守护进程 | `bun run runtime:openscad:daemon:build` |
 | 按改动触发的原生门禁 | `bun run native:gate` |
 | 验证外部 STL 装配 | `bun run verify --spec verify.json --out report.json` |
 | 重置本地数据库 | `bun run db:reset` |
