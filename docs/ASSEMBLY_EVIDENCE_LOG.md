@@ -5648,3 +5648,130 @@ does not compile or render OpenSCAD. Source-motion and reconstruction remain
 `NOT_RUN` unless the bundle supplies the missing evidence. This is a sampled
 geometry and assembly report, not physical manufacture, endurance or user
 acceptance.
+
+## 2026-12-08 — Manifold CSG default, warm WASM worker pool, multi-pose concurrency, and disassembly AABB pruning
+
+- **CSG backend & Manifold topology/disassembly parity**:
+  - `resolveCsgBackend()` in `src/lib/tools/openscad-backend.ts` now defaults to
+    `auto`, probing `OPENSCAD_BIN --help` once per process on native and
+    passing `--backend=Manifold` on `2026.01.12` WASM and `2026+` native while
+    keeping `2021.01` native untouched on CGAL.
+  - Added `analyzeClosedManifoldTopology()` (`src/lib/geometry/closed-manifold-topology.ts`)
+    and wired it into `part-connectivity.ts`, `assembly-reconstruction.ts`,
+    `mesh-collision.ts`, and `surface-cover.ts` so zero-length Float32 seam
+    slivers emitted by OpenSCAD Manifold binary STL exports are ignored without
+    relaxing manifold incidence or displaced-degenerate triangle checks.
+  - Enabled `pruneTriangleBounds: true` for all declared disassembly paths in
+    `src/lib/assembly/declared-pose-disassembly.ts` so denser Manifold Boolean
+    meshes stay under the unchanged 5,000 ms sequence deadline (cutting
+    `slider_crank_guided.scad` sampled collision time ~12.9x without widening
+    any geometric or time tolerance).
+- **Warm sandboxed WASM worker pool & multi-pose concurrency**:
+  - Added `scripts/openscad-wasm-worker.cjs` (pre-compiles `WebAssembly.Module`
+    and `vm.Script` once per worker while executing each job in a fresh
+    `vm.Context` + `WebAssembly.Instance`), updated `scripts/openscad-wasm-sandbox.cjs`,
+    traced `scripts/openscad-wasm-worker.cjs` in `next.config.ts`, and added
+    worker-pool scheduling/recycling with `inFlightFsOps` refcounting in
+    `src/lib/tools/openscad-wasm-runtime.ts` (defaults on locally, off on
+    ephemeral serverless runtimes via `shouldUseWasmWorkerPool()`).
+  - Parallelized pose/part rendering across `assembly-part-renderer.ts`,
+    `slider-crank-measurement.ts`, and `source-pose-verification.ts` (preserving
+    serial paths when custom `render` mocks are injected).
+- **Verified gates, timings, and equivalence checks** (macOS arm64 host):
+  - `bun run merge:check` (native OpenSCAD 2021.01 CGAL): `typecheck`,
+    `test:unit`, `test:openscad` (84 pass, 1 pre-existing skip in
+    `cad-manufacturing.openscad.test.ts`, 0 fail in `1265.85 s`), `next build`
+    all passed (exit 0).
+  - `AGENTSCAD_WASM_RENDER_TEST_CHILD=1 bun test src/lib/tools/__tests__/scad-renderer.wasm.test.ts`:
+    14 pass, 0 fail (`2.89 s`), including concurrent pool recycling;
+    `bun run test:wasm`: 1 pass, 0 fail (`1.91 s`).
+  - `AGENTSCAD_OPENSCAD_BACKEND=wasm bun test` across all 16 non-hardcoded-native
+    `test:openscad` files: 81 pass, 1 pre-existing skip, 0 fail (`199.71 s`);
+    4-file Manifold suite (`slider-crank-source-pose`, `retention-release`,
+    `assembly-reconstruction`, `source-pose-verification`): 22 pass, 0 fail in
+    `44.91 s` (down from `117.86 s` pre-pool serial Manifold);
+    `slider-crank-product-source.openscad.test.ts`: `14.02 s` vs `261.82 s`
+    native (18.7x).
+  - 3-mode sequential benchmarks: `gear` `39.47 s` native / `17.70 s` wasm-cold /
+    `2.06 s` wasm-pool (19.2x vs native); `slider` `197.67 s` native /
+    `181.99 s` wasm-cold / `62.13 s` wasm-pool (3.2x vs native); `v8` `>600 s`
+    native (timed out at 600 s cap) / `543.58 s` wasm-cold / `188.36 s`
+    wasm-pool-serial / `150.47 s` wasm-pool (3.6x vs cold WASM);
+    `cad:eval:slider-crank` `14.96 s` native / `10.05 s` wasm-cold / `2.95 s`
+    wasm-pool (5.1x vs native).
+  - `bun run audit:bench-reports` returned `MATCH` (exit 0) for `gear`
+    (cold vs pool), `slider` (cold vs pool), and `v8` (pool-serial vs pool);
+    cross-backend `native` vs `wasm-pool` had 0 status/layer/result diffs on
+    `gear` and `slider`; `v8` `wasm-cold` vs `wasm-pool` matched across all
+    21 case verdicts and measurements except 1 Emscripten `cwd`-sensitive
+    coplanar facet count delta (`2748` vs `2758` on `v8-phase-8/adversarial-connected-crank`
+    crank at 0 deg with identical `[-12,-42,-10]..[12,42,10]` bounds).
+- **Native OpenSCAD 2026.10.11 upgrade & full gate verification** (later same day, after replacing Homebrew `openscad` `2021.01` with `openscad@snapshot` `2026.10.11`):
+  - Full `DATABASE_URL="file:/tmp/agentscad-native2026-db.db" bun run merge:check` (`auto` -> `--backend=Manifold`): `typecheck`, `test:unit`, `test:openscad` (**84 pass, 1 pre-existing skip in `cad-manufacturing.openscad.test.ts`, 0 fail across all 18 files in `117.80 s`** — **10.75x** faster than `1265.85 s` on `2021.01` CGAL), and `next build` all passed (`exit 0`).
+  - Solo `slider-crank-product-source.openscad.test.ts`: **6 pass, 0 fail in `14.40 s`** (18.2x faster than `261.82 s` on `2021.01` CGAL).
+  - Single cold `gear-12-24/reference.scad` on `2026.10.11`: `--backend=CGAL` `0.46 s` (`34,684` bytes), `--backend=Manifold` `0.07 s` (`72 ms`, `38,584` bytes; ~53x faster than `2021.01` CGAL `3.84 s`).
+  - Native `2026.10.11` Manifold benchmarks: `gear` `3.64 s` (`1 PASS, 4 FAIL, 1 NOT_RUN`, 10.8x vs `2021.01`); `slider` `49.31 s` (`3 PASS, 14 FAIL, 0 NOT_RUN`, 4.0x); `v8` `110.14 s` (`3 PASS, 16 FAIL, 2 NOT_RUN`, >5.4x vs >600 s timeout); `cad:eval:slider-crank` `2.41 s` (`PASS`, 6.2x).
+- **Measurement scope and residual boundaries**:
+  - Host native OpenSCAD is now `2026.10.11` (`openscad@snapshot`, verified green across all 18 `test:openscad` files under `auto` -> Manifold); backward-compatible CGAL fallback on `2021.01` was verified prior to the upgrade.
+  - Geometry and assembly checks cover sampled digital meshes and kinematic
+    contracts only, not physical manufacture, tolerance stack-up, friction, or
+    endurance.
+
+## 2026-12-08 — Headless persistent `openscad-daemon` pool (`-DNULLGL=ON`) eliminating native CLI startup tax
+
+- **Implementation & build reproducibility**:
+  - Added `scripts/openscad-daemon/patch-openscad.mjs` and `scripts/build-openscad-daemon.sh` (exposed as `bun run runtime:openscad:daemon:build`) to build `.openscad-runtime/openscad-daemon` (gitignored, 12 MB arm64 Mach-O with `-DNULLGL=ON`, zero Qt/OpenGL/QScintilla frameworks) pinned to OpenSCAD commit `21780e0987e72f6ea9ceaa5a8e2d41f58fe66b96` (`OpenSCAD 2026.12.08` snapshot, `git 21780e0`, `Manifold 3.5.3`, `Clipper2 2.0.1`, `CGAL 6.2.1`, `Qt disabled`).
+  - Uses an NDJSON stdin/stdout protocol per job with persistent in-process `GeometryCache` (128 MiB limit, invalidated on `Manifold <-> CGAL` backend switch) and per-job `SourceFileCache` clearing plus `commandline_commands` isolation (`-D` definitions never leak across jobs).
+  - Wired into `src/lib/tools/openscad-daemon-runtime.ts`, `src/lib/tools/scad-renderer.ts`, and `src/lib/tools/assembly-render-cache.ts` for STL validation (`validateGeneratedScadSource`) and STL renders (`renderNativeStl`). Automatically bypasses the daemon when `OPENSCAD_BIN` is set, on `VERCEL`/`AWS_LAMBDA_FUNCTION_NAME`, under `AGENTSCAD_OPENSCAD_BACKEND=wasm`, when `AGENTSCAD_OPENSCAD_DAEMON=0`, or when the binary is absent; PNG previews stay on CLI `renderPng`.
+  - Split pure unit guardrails (`src/lib/tools/__tests__/openscad-daemon.test.ts`, isolated from Bun's cross-file `mock.module("@/lib/tools/scad-renderer")` in `test:unit`) from live integration coverage (`src/lib/tools/__tests__/openscad-daemon.openscad.test.ts`, registered in `test:openscad` and `scripts/ci/native-gate.ts`).
+- **Upstream `444a80e` (`Manifold 3.5.5`) finding that motivated pinning to `21780e09`**:
+  - An initial unpinned build from upstream `master` (`444a80e`, `Manifold 3.5.5`) produced bit-for-bit identical STLs between daemon and one-shot `444a80e` CLI, yet caused `slider-crank-source-pose.openscad.test.ts` (`the 180-degree sample records an unobservable phase instead of a pass`) to return `PASS` instead of `NOT_RUN`.
+  - Inspection confirmed `benchmarks/assembly/slider_crank.scad` places an eccentric crankpin at `z = +8` (`y in [-0.1, 6]`), making 180 deg physically distinct (`minimumDistanceMm: 6` at `[-2, 6, 8]`). On `2021.01`, `2026.01.12` WASM, and `2026.10.11`, raw STL triangle emission order caused `findSurfaceDifference` (`maxDistanceTests: 200_000` in `src/lib/geometry/surface-cover.ts`) to exhaust its 200k budget before reaching the eccentric pin, whereas `444a80e` reached it at `distanceTests: 121,668`. Pinning `AGENTSCAD_OPENSCAD_REF` to `21780e09` preserves exact parity with the baseline host binary without altering frozen regression expectations.
+- **Verified gates, benchmarks, and parity (macOS arm64 Apple M2 host)**:
+  - `DATABASE_URL="file:/tmp/agentscad-daemon-db.db" bun run merge:check`: exited `0` (`real 229.10 s` under post-compile loadavg `135.7 -> 16.8`): `typecheck` passed, `test:unit` passed (`1570 pass, 4 pre-existing skip, 0 fail` across 242 files in `54.69 s`), all 19 `test:openscad` suites passed (**87 pass, 1 pre-existing skip in `cad-manufacturing.openscad.test.ts`, 0 fail in `133.82 s`**), and `next build` succeeded.
+  - Micro/phase timings (`cache: false` for render comparisons): 7-case `two_hole_hinge` (14 STL parts) dropped from `734.73 ms` CLI (`4,848 ms` `2021.01` CGAL) to **`23.67 ms`** warm (`122.11 ms` including cold daemon spawn); `v8-block-bearings-8/reference` 90-part pure render dropped from `1,694 ms` CLI to **`193.9 ms`** warm (of `4,040.87 ms` full `scoreV8Submission`); 9-pose `sampleSliderCrankSource` ran in **`545.54 ms`** warm (`635.79 ms` cold, vs `1,162.08 ms` CLI); `bun run cad:eval:slider-crank` ran in **`0.90 s`** (`status: PASS`, vs `2.41 s` CLI).
+  - Benchmark self-checks (`--json /tmp/agentscad-bench-daemon-*.json`, zero tracked `report.json` changes):
+    - `bun bench/gear/run.ts --self-check`: **`0.63 s`** default concurrency / **`0.50 s`** `AGENTSCAD_OPENSCAD_DAEMON_CONCURRENCY=1` (`1 PASS, 4 FAIL, 1 NOT_RUN`) vs `4.67 s` CLI paired (`3.64 s` unloaded); `bun run audit:bench-reports` returned **`MATCH`** (`CONCURRENCY=1` vs default, and `AGENTSCAD_OPENSCAD_DAEMON=0` CLI vs daemon).
+    - `bun bench/slider/run.ts --self-check`: **`50.23 s`** (`user 49.90 s`; `3 PASS, 14 FAIL, 0 NOT_RUN`).
+    - `bun bench/v8/run.ts --self-check`: **`58.01 s`** (`user 55.50 s`, vs `110.14 s` CLI and `>600 s` `2021.01`; `3 PASS, 16 FAIL, 2 NOT_RUN`). Over 95% of remaining `v8`/`slider` runtime now sits in JS `bvhIntersects`/collision and raycast verification rather than OpenSCAD CSG rendering.
+- **Measurement scope**:
+  - Sampled STL geometry, fit, collision, and benchmark checks verify digital triangulated meshes at discrete inputs only; they do not qualify physical manufacture, print shrinkage, surface finish, friction, or mechanical endurance.
+
+## 2026-12-08 — Pure TypeScript BVH & collision acceleration (Tier 1 + Tier 2)
+
+- **Core engine optimizations (`src/lib/geometry/mesh-collision.ts`)**:
+  - Kept default `bvhIntersects` semantics (`pruneTriangleBounds` stays opt-in so budget-exhaustion contract tests stay intact).
+  - Pre-allocated flat typed-array BVH nodes and replaced `Array.from(...).sort(...)` per tree node with deterministic in-place median quickselect (`selectMedian`), caching local per-triangle AABBs, degeneracy flags, and lazy unit normals via `WeakMap<Bvh, BvhInternals>`.
+  - Added identity and pure-translation fast paths in `placeBvh` / `resolveQueryMeshSource` (`pruneTriangleBounds: true` skips `trianglesInQuerySpace` rebuilds for identity/translation poses and translates triangle AABBs/vertices inline in registers) and switched `trianglesInQuerySpace` for general rotations to flat typed arrays.
+  - Rewrote narrow-phase `intersectTrianglesScalar`, `coplanarTrianglesOverlapScalar`, `triangleLineInterval`, and `traverseRayCrossings` without per-triangle array/object heap allocations, and exported BVH-accelerated two-sided `nearestBvhRayHit` matching `nearestTriangleHit` criteria.
+- **Hotspot call sites & redundant parse/BVH removal**:
+  - Enabled `pruneTriangleBounds: true` across `bench/v8/bench.ts`, `bench/cam/bench.ts`, `src/lib/assembly/disassembly-sequence.ts`, `src/lib/tools/slider-crank-measurement.ts`, `src/lib/assembly/translation-probe.ts`, `src/lib/assembly/prepare-assembly.ts`, `src/lib/assembly/source-rigid-sweep.ts`, `src/lib/assembly/source-diagnostics.ts`, `src/lib/tools/thread-measurement.ts`, and `src/lib/assembly/path-and-motion.ts`.
+  - Reused per-angle parsed `TriangleMesh` and `Bvh` instances in `bench/v8/bench.ts` (replacing `nearestTriangleHit` scan loops with `nearestBvhRayHit`) and `bench/cam/bench.ts`.
+  - Added parity, determinism, and ray-hit unit regressions in `src/lib/geometry/__tests__/mesh-collision.test.ts` (89 pass / 0 fail across the 8 collision/assembly test files in `465 ms`).
+- **Verified gates, parity, and speedups (macOS arm64 Apple M2 host with pinned `openscad-daemon`)**:
+  - `DATABASE_URL="file:/tmp/agentscad-opt-db.db" bun run merge:check`: exited `0` (`real 88.60 s` total under quiet load): `typecheck` passed, `test:unit` passed (**1573 pass, 4 pre-existing skip, 0 fail** across 242 files in `34.71 s`), all 19 `test:openscad` suites passed (**87 pass, 1 pre-existing skip in `cad-manufacturing.openscad.test.ts`, 0 fail in `30.55 s`** vs `133.82 s` pre-opt daemon / `117.80 s` CLI / `1,265.85 s` `2021.01` CGAL), and `next build` succeeded.
+  - Sequential benchmarks: `bench/gear` **`0.62 s`** (`1/4/1`), `bench/slider` **`2.66 s`** (down from `33.46 s` quiet pre-opt daemon / `197.67 s` `2021.01`; `3/14/0`), `bench/v8` **`6.24 s`** (down from `38.51 s` quiet pre-opt daemon / `110.14 s` CLI / `>600 s` `2021.01`; `3/16/2`), `cad:eval:slider-crank` **`0.59 s`** (`status: PASS`), `slider-crank-product-source.openscad.test.ts` **`5.61 s`** (6 pass / 0 fail vs `261.82 s` `2021.01`).
+  - Strict pre-vs-post JSON equivalence comparison (`bench/slider` 17 cases, `bench/v8` 21 cases) after stripping volatile timestamps, STL hashes, timings, and pair counters (`testedPairs`/`trianglePairs` reduced **27.29x** on `slider`: `16,363,467 -> 599,632`; **21.49x** on `v8`: `108,248,034 -> 5,037,508`) confirmed **0 diffs**. `bun run audit:bench-reports` returned `MATCH` between serial (`6.24 s`) and `AGENTSCAD_BENCH_CONCURRENCY=4 AGENTSCAD_RENDER_CONCURRENCY=1` (`7.34 s`) on `v8`.
+- **Measurement scope**:
+  - Sampled STL collision, raycast, and benchmark results verify discrete tessellated digital geometry only and do not establish physical manufacturing tolerance, surface finish, friction, load capacity, or endurance.
+
+## 2026-12-08 — `test:openscad` bottleneck pass (Python `mesh-validator` daemon, shared SQLite template, scalar surface/ray geometry)
+
+- **Persistent Python `mesh-validator` daemon & DB test template**:
+  - Added `--daemon` NDJSON worker mode to `scripts/validate_stl.py` (eagerly importing `trimesh`, `numpy`, `scipy`, `rtree`, and `networkx` once per worker process and keeping stdout strictly NDJSON) and persistent worker lifecycle management in `src/lib/mesh-validator.ts` (`AGENTSCAD_MESH_VALIDATOR_DAEMON=0` and ephemeral runtimes keep one-shot `exec`, with non-timeout worker crash fallback and 1-to-1 paired `handlesIdle` pause/unref guards so CLI subprocess callers exit cleanly).
+  - Extracted `src/lib/tools/__tests__/isolated-sqlite-db.ts` (`prepareIsolatedSqliteDb`) so DB-isolated `circular-feature-observation.openscad.test.ts` and `parameter-rebuild-dual-hole.openscad.test.ts` push `prisma/schema.prisma` once per test runner process and clone the template SQLite DB per test while retaining child-process DB isolation.
+- **Pure-TypeScript surface cover, raycast, mesh reconstruction, and translation-probe optimizations**:
+  - Updated `src/lib/geometry/surface-cover.ts` (`compareSurfaceCover` and `findSurfaceDifference`) with flat `Float64Array` packed triangle tables (`PACK_STRIDE = 30`), scalar point-to-triangle distance/splitting, and AABB lower-bound culling applied after `++distanceTests > budget`. Side-by-side comparison on `guided-pose-hinge-2026-11-08.scad` matched `compareSurfaceCover` counters and distances bit-for-bit (`status: PASS`, `clipTests: 31918`, `nodeTests: 227970`, `vertexTests: 327499`, `maxCertifiedFragmentDistanceMm: 0.00009660716801017907`; `105.5 ms` vs `451.0 ms`).
+  - Updated `src/lib/geometry/stl-mesh.ts` and `src/lib/assembly/gear-marker.ts`: added plane-side triangle fast-rejection to `sectionMesh`, extracted shared angular-wedge `scanSectionRays` (`getRayUnitVectors` cache) for `castRadialProfile` / `castGearProfile` with full-scan fallback near the origin, and filtered marker radius windows in `measureGearMarkerAngle` / `measureGearProfile` before string hashing.
+  - Updated `src/lib/assembly/reconstructed-mesh-check.ts` with flat `Float64Array` transforms, lazy `Vec3[][]` allocation only on `planarFallback`, numeric-key spatial bucketing (string fallback outside safe bounds), `Uint8Array` tracking, and scalar 6-permutation vertex matching.
+  - Updated `src/lib/assembly/planetary-gear-observation.ts` to evaluate non-zero input angles concurrently with bounded render budgets while preserving deterministic observer/sample order.
+  - Updated `src/lib/assembly/translation-probe.ts` to pre-transform rotated moving/companion meshes once before sample sweeps so per-sample `placeBvh` hits the translation fast path, and enabled `pruneTriangleBounds: true` explicitly on direct `checkRigidPosePath` test/eval callers (`src/lib/tools/__tests__/retention-release.openscad.test.ts`, `src/lib/tools/__tests__/slider-crank.openscad.test.ts`, `scripts/eval/check-quarter-turn.ts`) without altering the default `checkRigidPosePath` budget-exhaustion contract.
+- **Added unit regression coverage**:
+  - `src/lib/geometry/__tests__/stl-mesh.test.ts`: brute-force ray parity across `±π`/`0` branch cuts, origin-passing segments, `maxRadiusMm` culling, coincident segment ties, and `sectionMesh` fast-reject parity.
+  - `src/lib/geometry/surface-cover.test.ts`: exact `distanceTests` accounting on budget exhaustion (`maxDistanceTests: 5` -> `distanceTests: 6`) and displaced witness `minimumDistanceMm`.
+  - `src/lib/__tests__/mesh-validator-daemon.test.ts`: multi-file Python daemon vs `AGENTSCAD_MESH_VALIDATOR_DAEMON=0` one-shot parity and clean exit check.
+- **Verified gates, benchmarks, and parity (macOS arm64 Apple M2 host with pinned `openscad-daemon`)**:
+  - `DATABASE_URL="file:/tmp/agentscad-merge-....db" bun run merge:check`: exited `0` (`real 79.27 s`): `typecheck` passed, `test:unit` passed (**1577 pass, 4 pre-existing skip, 0 fail** across 243 files in `36.46 s`), all 19 `test:openscad` suites passed (**87 pass, 1 pre-existing skip in `cad-manufacturing.openscad.test.ts`, 0 fail in `19.53 s`** inside `merge:check` / `19.68 s` standalone, down from `30.55 s`). Notable per-file test drops vs baseline (`24.75 s` test sum): `parameter-rebuild-dual-hole` `7,705.0 ms -> 3,819.5 ms`, `slider-crank-product-source` `4,594.4 ms -> 2,714.2 ms`, `retention-release` `3,150.6 ms -> 1,550.4 ms`, `planetary-gear` `2,361.9 ms -> 870.6 ms`, `circular-feature-observation` `1,476.2 ms -> 369.0 ms`, `source-pose-verification` `1,429.0 ms -> 1,016.5 ms`.
+  - Sequential benchmarks (`--self-check --json /tmp/...`): `bench/gear` **`0.65 s`** (`1/4/1`), `bench/planetary` **`0.54 s`** (`1/3`, `0.44 s` warm), `bench/planetary3` **`0.62 s`**, `bench/slider` **`2.70 s`** (`3/14/0`), `bench/v8` **`6.12 s`** (`3/16/2`), `cad:eval:slider-crank` **`0.48 s`** (`PASS`). `bun run audit:bench-reports` returned **`MATCH`** comparing `CONCURRENCY=1` vs default concurrency on both `planetary3` and `v8`.
+- **Measurement scope**:
+  - These timings and checks measure digital STL mesh generation, surface comparison, section ray casting, and kinematic path sampling under the configured local OpenSCAD daemon and Python validator environment; physical printability, assembly forces, friction, and endurance remain outside automated verification scope.

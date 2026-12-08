@@ -5,6 +5,7 @@ import path from "node:path";
 import { validateAssemblySpec, type AssemblySpec } from "../assembly/assembly-spec";
 import { assemblySpecificationHash } from "../assembly/spec-hash";
 import { readBinaryStl, type TriangleMesh, type Vec3 } from "../geometry/stl-mesh";
+import { analyzeClosedManifoldTopology } from "../geometry/closed-manifold-topology";
 import { transformPoint } from "../geometry/mesh-collision";
 import { collectOpenScadWarnings, renderStl, type ScadExecutionOptions } from "./scad-renderer";
 
@@ -37,6 +38,12 @@ export interface ReconstructionEvidence {
 const triangleKey = (vertices: number[][]) =>
   [0, 1, 2].map(i => [vertices[i], vertices[(i + 1) % 3], vertices[(i + 2) % 3]].flat().join(",")).sort()[0];
 
+function isCollapsedVertexTriangle(vertices: number[][]): boolean {
+  const [a, b, c] = vertices;
+  const eq = (p: number[], q: number[]) => p[0] === q[0] && p[1] === q[1] && p[2] === q[2];
+  return eq(a, b) || eq(b, c) || eq(c, a);
+}
+
 /** Match unique vertices before checking every oriented face and its multiplicity. */
 function matchPlacedVertices(
   complete: TriangleMesh,
@@ -52,6 +59,7 @@ function matchPlacedVertices(
     [coordinates[offset], coordinates[offset + 1], coordinates[offset + 2]];
   for (let offset = 0; offset < complete.coordinates.length; offset += 9) {
     const triangle = [0, 3, 6].map(index => vertexAt(complete.coordinates, offset + index));
+    if (isCollapsedVertexTriangle(triangle)) continue;
     const key = triangleKey(triangle);
     faces.set(key, (faces.get(key) ?? 0) + 1);
     for (const point of triangle) {
@@ -94,7 +102,9 @@ function matchPlacedVertices(
     const { coordinates } = meshes.get(instance.partId)!;
     for (let offset = 0; offset < coordinates.length; offset += 9) {
       if (Date.now() >= deadline) return null;
-      const triangle = [0, 3, 6].map(index => match(transformPoint(instance.transform, vertexAt(coordinates, offset + index))));
+      const localTriangle = [0, 3, 6].map(index => vertexAt(coordinates, offset + index));
+      if (isCollapsedVertexTriangle(localTriangle)) continue;
+      const triangle = localTriangle.map(vertex => match(transformPoint(instance.transform, vertex)));
       if (triangle.some(vertex => vertex === null)) return null;
       const key = triangleKey(triangle as Vec3[]);
       const count = faces.get(key);
@@ -108,24 +118,8 @@ function matchPlacedVertices(
 
 /** Topological admission only; it does not detect self-intersection or certify CAD semantics. */
 function boundaryFailure(mesh: TriangleMesh): string | null {
-  const edges = new Map<string, { count: number; orientation: number }>();
-  const { coordinates: c } = mesh;
-  for (let i = 0; i < c.length; i += 9) {
-    const ids = [0, 3, 6].map(j => `${c[i+j]},${c[i+j+1]},${c[i+j+2]}`);
-    const u = [c[i+3]-c[i], c[i+4]-c[i+1], c[i+5]-c[i+2]];
-    const v = [c[i+6]-c[i], c[i+7]-c[i+1], c[i+8]-c[i+2]];
-    if (Math.hypot(u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]) <= 1e-12) return `Triangle ${i/9} is degenerate at the admitted numerical precision`;
-    for (let j = 0; j < 3; j++) {
-      const a = ids[j], b = ids[(j+1)%3];
-      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-      const edge = edges.get(key) ?? { count: 0, orientation: 0 };
-      edge.count++; edge.orientation += a < b ? 1 : -1;
-      if (edge.count > 2) return "An edge has more than two incident triangles";
-      edges.set(key, edge);
-    }
-  }
-  const bad = [...edges.values()].filter(edge => edge.count !== 2 || edge.orientation !== 0);
-  return bad.length ? `${bad.length} edges are open or inconsistently oriented` : null;
+  const topo = analyzeClosedManifoldTopology(mesh);
+  return topo.ok ? null : topo.reason;
 }
 
 /** Preserve exact mesh coordinates. OpenSCAD polyhedron faces use inward winding. */
@@ -140,6 +134,7 @@ function polyhedron(mesh: TriangleMesh): string {
       if (index === undefined) { index = points.length; indices.set(key, index); points.push(point); }
       face.push(index);
     }
+    if (face[0] === face[1] || face[1] === face[2] || face[2] === face[0]) continue;
     faces.push(face.reverse());
   }
   return `polyhedron(points=${JSON.stringify(points)},faces=${JSON.stringify(faces)},convexity=10);`;
@@ -234,45 +229,66 @@ export async function checkAssemblyReconstruction(input: {
     // rerunning CGAL. There is no rounding, centroid sampling, bbox shortcut or
     // winding reversal here. Retessellated unions fall through to the Boolean.
     const key = triangleKey;
-    const expectedCount=total-complete.triangleCount;
-    if(expectedCount===complete.triangleCount) {
-      const counts=new Map<string,number>();
-      for(let i=0;i<complete.coordinates.length;i+=9) {
-        const k=key([0,3,6].map(j=>Array.from(complete.coordinates.subarray(i+j,i+j+3))));counts.set(k,(counts.get(k)??0)+1);
+    const countDistinctTriangles = (mesh: TriangleMesh) => {
+      let distinct = 0;
+      for (let i = 0; i < mesh.coordinates.length; i += 9) {
+        const tri = [0, 3, 6].map(j => Array.from(mesh.coordinates.subarray(i + j, i + j + 3)));
+        if (!isCollapsedVertexTriangle(tri)) distinct++;
       }
-      let equal=true;
-      outer:for(const instance of spec.instances) {
-        const c=meshes.get(instance.partId)!.coordinates,m=instance.transform;
-        for(let i=0;i<c.length;i+=9) {
-          const k=key([0,3,6].map(j=>[m[0]*c[i+j]+m[1]*c[i+j+1]+m[2]*c[i+j+2]+m[3],m[4]*c[i+j]+m[5]*c[i+j+1]+m[6]*c[i+j+2]+m[7],m[8]*c[i+j]+m[9]*c[i+j+1]+m[10]*c[i+j+2]+m[11]]));
-          const count=counts.get(k)??0;if(!count){equal=false;break outer;}counts.set(k,count-1);
+      return distinct;
+    };
+    const completeDistinctCount = countDistinctTriangles(complete);
+    const expectedDistinctCount = spec.instances.reduce(
+      (sum, instance) => sum + countDistinctTriangles(meshes.get(instance.partId)!),
+      0,
+    );
+    if (expectedDistinctCount === completeDistinctCount) {
+      const counts = new Map<string, number>();
+      for (let i = 0; i < complete.coordinates.length; i += 9) {
+        const tri = [0, 3, 6].map(j => Array.from(complete.coordinates.subarray(i + j, i + j + 3)));
+        if (isCollapsedVertexTriangle(tri)) continue;
+        const k = key(tri);
+        counts.set(k, (counts.get(k) ?? 0) + 1);
+      }
+      let equal = true;
+      outer: for (const instance of spec.instances) {
+        const c = meshes.get(instance.partId)!.coordinates, m = instance.transform;
+        for (let i = 0; i < c.length; i += 9) {
+          const localTri = [0, 3, 6].map(j => [c[i + j], c[i + j + 1], c[i + j + 2]]);
+          if (isCollapsedVertexTriangle(localTri)) continue;
+          const k = key(localTri.map(pt => [m[0] * pt[0] + m[1] * pt[1] + m[2] * pt[2] + m[3], m[4] * pt[0] + m[5] * pt[1] + m[6] * pt[2] + m[7], m[8] * pt[0] + m[9] * pt[1] + m[10] * pt[2] + m[11]]));
+          const count = counts.get(k) ?? 0; if (!count) { equal = false; break outer; } counts.set(k, count - 1);
         }
       }
-      if(equal) {
-        if(Date.now()-started>=budgetMs)return finish("NOT_RUN","Reconstruction exhausted its time budget during exact triangle comparison.");
-        result.comparison="exact-oriented-triangles";result.residualTriangles=0;
+      if (equal) {
+        if (Date.now() - started >= budgetMs) return finish("NOT_RUN", "Reconstruction exhausted its time budget during exact triangle comparison.");
+        result.comparison = "exact-oriented-triangles"; result.residualTriangles = 0;
         // No Boolean volume was measured in this branch.
-        return finish("PASS","Every placed exported triangle has an exactly equal, equally oriented delivered triangle, including multiplicity, at this pose.");
+        return finish("PASS", "Every placed exported triangle has an exactly equal, equally oriented delivered triangle, including multiplicity, at this pose.");
       }
       // STL coordinates are float32, while a placed part is transformed in
       // double precision. Compare the transformed coordinates after rounding to
       // the stored float32 mesh precision before paying for a CGAL Boolean.
-      const f32=(value:number)=>Math.fround(value);
-      const roundedCounts=new Map<string,number>();
-      for(let i=0;i<complete.coordinates.length;i+=9) {
-        const k=key([0,3,6].map(j=>Array.from(complete.coordinates.subarray(i+j,i+j+3))));
-        roundedCounts.set(k,(roundedCounts.get(k)??0)+1);
+      const f32 = (value: number) => Math.fround(value);
+      const roundedCounts = new Map<string, number>();
+      for (let i = 0; i < complete.coordinates.length; i += 9) {
+        const tri = [0, 3, 6].map(j => Array.from(complete.coordinates.subarray(i + j, i + j + 3)));
+        if (isCollapsedVertexTriangle(tri)) continue;
+        const k = key(tri);
+        roundedCounts.set(k, (roundedCounts.get(k) ?? 0) + 1);
       }
-      let roundedEqual=true;
-      outerRounded:for(const instance of spec.instances) {
-        const c=meshes.get(instance.partId)!.coordinates,m=instance.transform;
-        for(let i=0;i<c.length;i+=9) {
-          const k=key([0,3,6].map(j=>[
-            f32(m[0]*c[i+j]+m[1]*c[i+j+1]+m[2]*c[i+j+2]+m[3]),
-            f32(m[4]*c[i+j]+m[5]*c[i+j+1]+m[6]*c[i+j+2]+m[7]),
-            f32(m[8]*c[i+j]+m[9]*c[i+j+1]+m[10]*c[i+j+2]+m[11]),
+      let roundedEqual = true;
+      outerRounded: for (const instance of spec.instances) {
+        const c = meshes.get(instance.partId)!.coordinates, m = instance.transform;
+        for (let i = 0; i < c.length; i += 9) {
+          const localTri = [0, 3, 6].map(j => [c[i + j], c[i + j + 1], c[i + j + 2]]);
+          if (isCollapsedVertexTriangle(localTri)) continue;
+          const k = key(localTri.map(pt => [
+            f32(m[0] * pt[0] + m[1] * pt[1] + m[2] * pt[2] + m[3]),
+            f32(m[4] * pt[0] + m[5] * pt[1] + m[6] * pt[2] + m[7]),
+            f32(m[8] * pt[0] + m[9] * pt[1] + m[10] * pt[2] + m[11]),
           ]));
-          const count=roundedCounts.get(k)??0;if(!count){roundedEqual=false;break outerRounded;}roundedCounts.set(k,count-1);
+          const count = roundedCounts.get(k) ?? 0; if (!count) { roundedEqual = false; break outerRounded; } roundedCounts.set(k, count - 1);
         }
       }
       if(roundedEqual) {

@@ -141,3 +141,83 @@ test("a bridge filling the middle of a bore is rejected even when end sections m
   expect(includingMiddle.reason).toContain("5.000");
   expect(includingMiddle.reason).toContain("INSIDE");
 });
+
+describe("section and radial ray parity", () => {
+  function bruteForceRadialProfile(
+    section: ReturnType<typeof sectionMesh>,
+    center: [number, number],
+    rays: number,
+    maxRadiusMm: number,
+  ) {
+    const radii = new Float64Array(rays);
+    const segmentIndices = new Int32Array(rays).fill(-1);
+    let misses = 0;
+    for (let r = 0; r < rays; r++) {
+      const angle = (2 * Math.PI * r) / rays;
+      const dx = Math.cos(angle), dy = Math.sin(angle);
+      let best = Infinity;
+      for (let s = 0; s < section.segments.length; s++) {
+        const seg = section.segments[s];
+        const ex = seg.bx - seg.ax, ey = seg.by - seg.ay;
+        const denom = dx * ey - dy * ex;
+        if (Math.abs(denom) < 1e-12) continue;
+        const ox = seg.ax - center[0], oy = seg.ay - center[1];
+        const t = (ox * ey - oy * ex) / denom;
+        if (!(t >= 0) || t > maxRadiusMm || t >= best) continue;
+        const u = (ox * dy - oy * dx) / denom;
+        if (u < -1e-9 || u > 1 + 1e-9) continue;
+        best = t;
+        segmentIndices[r] = s;
+      }
+      if (best === Infinity) {
+        misses++;
+        radii[r] = NaN;
+      } else {
+        radii[r] = best;
+      }
+    }
+    return { radii, segmentIndices, misses };
+  }
+
+  test("wedge-pruned castRadialProfile matches brute-force rays across seam cuts, near-origin edges and ties", () => {
+    const prism = readBinaryStl(prismStl({ radius: 4.5, height: 10, segments: 19, center: [0.25, -0.35] }));
+    const cut = sectionMesh(prism, [0, 0, 5], [0, 0, 1]);
+    // Inject tricky edges: +X cut crossing, -X (pi) branch cut crossing, near-origin pass,
+    // out-of-range edge beyond maxRadiusMm, and an exact duplicate coincident segment for tie-breaking.
+    const trickySegments = [
+      ...cut.segments,
+      { ax: 2.0, ay: -0.4, bx: 2.0, by: 0.4 },   // spans angle 0
+      { ax: -2.0, ay: 0.4, bx: -2.0, by: -0.4 }, // spans +-pi branch cut
+      { ax: -1.5, ay: 0.0, bx: 1.5, by: 0.0 },   // passes directly through origin
+      { ax: 0.25, ay: -0.35, bx: 2.0, by: -0.35 }, // starts at off-center test origin
+      { ax: 2.0, ay: -0.4, bx: 2.0, by: 0.4 },   // duplicate of index cut.segments.length
+      { ax: 12.0, ay: -2.0, bx: 12.0, by: 2.0 }, // outside maxRadiusMm = 8
+    ];
+    const section = { ...cut, segments: trickySegments };
+
+    for (const [cx, cy] of [[0, 0], [0.25, -0.35], [1.999999, 0]] as Array<[number, number]>) {
+      const fast = castRadialProfile(section, [cx, cy], 720, 8);
+      const ref = bruteForceRadialProfile(section, [cx, cy], 720, 8);
+      expect(fast.misses).toBe(ref.misses);
+      expect(Array.from(fast.segmentIndices)).toEqual(Array.from(ref.segmentIndices));
+      for (let r = 0; r < 720; r++) {
+        if (Number.isNaN(ref.radii[r])) {
+          expect(Number.isNaN(fast.radii[r])).toBe(true);
+        } else {
+          expect(Math.abs(fast.radii[r] - ref.radii[r])).toBeLessThanOrEqual(1e-12);
+        }
+      }
+    }
+  });
+
+  test("sectionMesh fast plane-side rejection keeps boundary and on-plane triangles intact", () => {
+    const lower = boxStl([0, 0, 0], [4, 4, 2]);
+    const middle = boxStl([0, 0, 1], [4, 4, 5]);
+    const upper = boxStl([0, 0, 6], [4, 4, 8]);
+    const merged = mergeStl(mergeStl(lower, middle), upper);
+    const cutAtMiddle = sectionMesh(readBinaryStl(merged), [0, 0, 3], [0, 0, 1]);
+    const expectedOnlyMiddle = sectionMesh(readBinaryStl(middle), [0, 0, 3], [0, 0, 1]);
+    expect(cutAtMiddle.segments).toEqual(expectedOnlyMiddle.segments);
+    expect(cutAtMiddle.dropped).toBe(expectedOnlyMiddle.dropped);
+  });
+});

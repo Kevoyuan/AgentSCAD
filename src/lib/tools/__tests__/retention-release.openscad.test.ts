@@ -58,7 +58,7 @@ test("original two-part rigid stop allows an explicit rotate-then-withdraw relea
   const obstacles = { support: parts.find(part => part.partId === "support")!.stl };
   for (const part of parts) expect(checkPartConnectivity(part.stl).status).toBe("PASS");
   const workPoses = Array.from({ length: 19 }, (_, i) => rotationAboutAxis([0,0,0],[0,0,1],(-45+i*5)*Math.PI/180));
-  const work = checkRigidPosePath({ moving, obstacles, poses: workPoses, maxTranslationStepMm: .25, maxRotationStepDeg: 5.001 });
+  const work = checkRigidPosePath({ moving, obstacles, poses: workPoses, maxTranslationStepMm: .25, maxRotationStepDeg: 5.001, pruneTriangleBounds: true });
   expect(work.status).toBe("PASS");
   for (const movingTransform of workPoses) {
     for (const sign of [-1,1]) {
@@ -69,10 +69,10 @@ test("original two-part rigid stop allows an explicit rotate-then-withdraw relea
   }
   const poses = Array.from({ length: 19 }, (_, i) => rotationAboutAxis([0,0,0],[0,0,1],i*5*Math.PI/180));
   for (let i=1;i<=32;i++) { const pose=[...poses[18]]; pose[11]=i/8; poses.push(pose); }
-  const release = checkRigidPosePath({ moving, obstacles, poses, maxTranslationStepMm: .25, maxRotationStepDeg: 5.001, requireSeparatedEnd: true });
+  const release = checkRigidPosePath({ moving, obstacles, poses, maxTranslationStepMm: .25, maxRotationStepDeg: 5.001, requireSeparatedEnd: true, pruneTriangleBounds: true });
   expect(release.status).toBe("PASS");
   expect(release.coverage).toContain("sampled");
-  const reassembly = checkRigidPosePath({ moving, obstacles, poses: [...poses].reverse(), maxTranslationStepMm: .25, maxRotationStepDeg: 5.001 });
+  const reassembly = checkRigidPosePath({ moving, obstacles, poses: [...poses].reverse(), maxTranslationStepMm: .25, maxRotationStepDeg: 5.001, pruneTriangleBounds: true });
   expect(reassembly.status).toBe("PASS");
   // A reference-pose stop cannot certify retention at the release orientation.
   const unlocked = { moving, obstacles, movingTransform: poses[18], translationMm: [0,0,4] as [number,number,number], samples: 33 };
@@ -135,7 +135,7 @@ test("original gated hinge requires axial release before its sampled rotation an
     return transform;
   };
   const check = (poses: number[][], requireSeparatedEnd = false) => checkRigidPosePath({
-    moving, obstacles, poses, maxTranslationStepMm: .25, maxRotationStepDeg: 5.001, requireSeparatedEnd,
+    moving, obstacles, poses, maxTranslationStepMm: .25, maxRotationStepDeg: 5.001, requireSeparatedEnd, pruneTriangleBounds: true,
   });
   const workPoses = Array.from({ length: 19 }, (_, i) => pose(-45 + i * 5));
   expect(check(workPoses).status).toBe("PASS");
@@ -253,7 +253,7 @@ test("a provided mechanical scheme cannot hide a filled guide bore or a misplace
     };
     const check = (poses: number[][], requireSeparatedEnd = false) => checkRigidPosePath({
       moving: meshes.rotorB, obstacles: { supportA: meshes.supportA }, poses,
-      maxTranslationStepMm: .25, maxRotationStepDeg: 5.001, requireSeparatedEnd,
+      maxTranslationStepMm: .25, maxRotationStepDeg: 5.001, requireSeparatedEnd, pruneTriangleBounds: true,
     });
     const release = [
       ...Array.from({ length: 7 }, (_, i) => pose(0, -.15 * i)),

@@ -96,7 +96,7 @@ function checkSliderCrankRigidMotion(input: {
     });
     for (let a = 0; a < placed.length; a++) for (let b = a + 1; b < placed.length; b++) {
       if (placed[a].partId === placed[b].partId) continue;
-      const collision = bvhIntersects(placed[a].placed, placed[b].placed);
+      const collision = bvhIntersects(placed[a].placed, placed[b].placed, { pruneTriangleBounds: true });
       collisionTests += collision.testedPairs;
       if (collision.status === "UNKNOWN")
         return { ...base, rangeDeg: { min: range.min, max: range.max }, steps, stepDeg: (range.max - range.min) / (steps - 1),

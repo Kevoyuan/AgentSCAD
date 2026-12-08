@@ -1,13 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { measureCircularSections } from "@/lib/geometry/circular-section";
 import { observeSectionFeatureRole } from "@/lib/geometry/section-feature-role";
 import { meshBounds, readBinaryStl } from "@/lib/geometry/stl-mesh";
+import { prepareIsolatedSqliteDb } from "./isolated-sqlite-db";
 
 const dualHoleVariants = "parameter PATCH rebuilds the target bore across dual-hole variants";
 const dualHoleDecoys = "parameter PATCH exposes hardcoded and wrongly resized holes";
@@ -18,8 +19,7 @@ if (!process.env.AGENTSCAD_REBUILD_TEST_DIR) {
     const env = { ...process.env, DATABASE_URL: `file:${dir}/test.db`, AGENTSCAD_REBUILD_TEST_DIR: dir,
       AGENTSCAD_ARTIFACT_WORK_DIR: dir, AGENTSCAD_OPENSCAD_BACKEND: "native" };
     try {
-      await writeFile(path.join(dir, "test.db"), "");
-      await $`node node_modules/prisma/build/index.js db push --skip-generate`.env(env).quiet();
+      await prepareIsolatedSqliteDb(path.join(dir, "test.db"));
       await $`${process.execPath} test ${import.meta.path} --test-name-pattern ${name}`.env(env);
     } finally {
       await rm(dir, { recursive: true, force: true });

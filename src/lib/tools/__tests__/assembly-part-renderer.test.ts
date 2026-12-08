@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "fs/promises";
-import { renderAssemblyParts, renderAssemblySpecParts, resolveMaxConcurrency, exceedsRenderBudget } from "../assembly-part-renderer";
+import { renderAssemblyParts, renderAssemblySpecParts, resolveMaxConcurrency, defaultNativeRenderConcurrency, exceedsRenderBudget } from "../assembly-part-renderer";
+import { resolveWasmConcurrency } from "../openscad-wasm-runtime";
 import { createAssemblyRenderCache, assemblyRenderCacheKey, defaultAssemblyRendererId } from "../assembly-render-cache";
 
 const stl = Buffer.alloc(134);
@@ -208,12 +209,19 @@ describe("assembly part render concurrency", () => {
     expect(started).toEqual(["a", "b", "c"]);
   });
 
-  test("the default limit is four native renders, never more than the part count", () => {
-    const saved = { backend: process.env.AGENTSCAD_OPENSCAD_BACKEND, limit: process.env.AGENTSCAD_RENDER_CONCURRENCY };
+  test("default concurrency honors native core cap, WASM worker pool, and ephemeral serverless ceiling", () => {
+    const saved = {
+      backend: process.env.AGENTSCAD_OPENSCAD_BACKEND,
+      limit: process.env.AGENTSCAD_RENDER_CONCURRENCY,
+      wasmLimit: process.env.AGENTSCAD_WASM_CONCURRENCY,
+      vercel: process.env.VERCEL,
+    };
     try {
       process.env.AGENTSCAD_OPENSCAD_BACKEND = "native";
       delete process.env.AGENTSCAD_RENDER_CONCURRENCY;
-      expect(resolveMaxConcurrency(undefined, 6, false)).toBe(4);
+      delete process.env.AGENTSCAD_WASM_CONCURRENCY;
+      delete process.env.VERCEL;
+      expect(resolveMaxConcurrency(undefined, 12, false)).toBe(defaultNativeRenderConcurrency());
       expect(resolveMaxConcurrency(undefined, 2, false)).toBe(2);
       expect(resolveMaxConcurrency(undefined, 6, true)).toBe(1);
       expect(resolveMaxConcurrency(3, 6, false)).toBe(3);
@@ -221,14 +229,23 @@ describe("assembly part render concurrency", () => {
       expect(resolveMaxConcurrency(Number.NaN, 6, false)).toBe(1);
       process.env.AGENTSCAD_RENDER_CONCURRENCY = "6";
       expect(resolveMaxConcurrency(undefined, 6, false)).toBe(6);
-      // The WASM runtime queues renders behind one slot and rejects a third pending call.
+
       process.env.AGENTSCAD_OPENSCAD_BACKEND = "wasm";
+      expect(resolveMaxConcurrency(undefined, 12, false)).toBe(resolveWasmConcurrency());
+      process.env.AGENTSCAD_WASM_CONCURRENCY = "2";
+      expect(resolveMaxConcurrency(undefined, 6, false)).toBe(2);
+      delete process.env.AGENTSCAD_WASM_CONCURRENCY;
+      process.env.VERCEL = "1";
       expect(resolveMaxConcurrency(undefined, 6, false)).toBe(1);
     } finally {
       if (saved.backend === undefined) delete process.env.AGENTSCAD_OPENSCAD_BACKEND;
       else process.env.AGENTSCAD_OPENSCAD_BACKEND = saved.backend;
       if (saved.limit === undefined) delete process.env.AGENTSCAD_RENDER_CONCURRENCY;
       else process.env.AGENTSCAD_RENDER_CONCURRENCY = saved.limit;
+      if (saved.wasmLimit === undefined) delete process.env.AGENTSCAD_WASM_CONCURRENCY;
+      else process.env.AGENTSCAD_WASM_CONCURRENCY = saved.wasmLimit;
+      if (saved.vercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = saved.vercel;
     }
   });
 });

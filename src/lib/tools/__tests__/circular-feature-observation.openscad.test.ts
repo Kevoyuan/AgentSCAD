@@ -1,13 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { AssemblySpecSchema } from "@/lib/assembly/assembly-spec";
 import { canonicalJson, sha256Hex } from "@/lib/canonical-json";
 import type { observeCircularFeature } from "@/lib/geometry/circular-feature-observation";
+import { prepareIsolatedSqliteDb } from "./isolated-sqlite-db";
 
 const caseName = "observes a native dual-hole part through its version-bound assembly instance";
 
@@ -22,8 +23,7 @@ if (!process.env.AGENTSCAD_FEATURE_OBSERVATION_TEST_DIR) {
       AGENTSCAD_OPENSCAD_BACKEND: "native",
     };
     try {
-      await writeFile(path.join(dir, "test.db"), "");
-      await $`node node_modules/prisma/build/index.js db push --skip-generate`.env(env).quiet();
+      await prepareIsolatedSqliteDb(path.join(dir, "test.db"));
       await $`${process.execPath} test ${import.meta.path}`.env(env);
     } finally {
       await rm(dir, { recursive: true, force: true });

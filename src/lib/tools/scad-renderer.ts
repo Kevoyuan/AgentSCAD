@@ -23,6 +23,10 @@ import {
   prepareScadForWasm,
   renderScadToStlWasm,
 } from "@/lib/tools/openscad-wasm-runtime";
+import {
+  renderScadStlWithDaemon,
+  shouldUseOpenScadDaemon,
+} from "@/lib/tools/openscad-daemon-runtime";
 import { renderStlFilePreview } from "@/lib/tools/stl-preview";
 import { getOpenScadDefinitionEntries } from "@/lib/tools/scad-definitions";
 import {
@@ -62,10 +66,13 @@ const validatedStlCache = new Map<string, { stl: Buffer; output: string }>();
 let validatedStlCacheBytes = 0;
 
 function validatedStlCacheKey(scadSource: string): string {
+  const mode = usesOpenScadWasm()
+    ? "wasm"
+    : shouldUseOpenScadDaemon()
+      ? "daemon"
+      : "native";
   return createHash("sha256")
-    .update(
-      `${usesOpenScadWasm() ? "wasm" : "native"}:${resolveCsgBackend()}:`,
-    )
+    .update(`${mode}:${resolveCsgBackend()}:`)
     .update(scadSource)
     .digest("hex");
 }
@@ -189,30 +196,45 @@ async function execNativeOpenScad(
   }
 }
 
+let nativeCsgSupportValue: boolean | null = null;
 let nativeCsgSupport: Promise<boolean> | null = null;
 
 /** Probe once per process: OpenSCAD 2021.01 has no --backend option. */
-function nativeSupportsCsgBackend(): Promise<boolean> {
-  nativeCsgSupport ??= (async () => {
-    try {
-      const env = await buildOpenScadExecEnv();
-      const { stdout, stderr } = await execFileAsync(OPENSCAD_BIN, ["--help"], {
-        timeout: 5000,
-        env,
-      });
-      return `${stdout}\n${stderr}`.includes("--backend");
-    } catch (error) {
-      const value = error as { stdout?: string; stderr?: string };
-      return `${value.stdout ?? ""}\n${value.stderr ?? ""}`.includes("--backend");
-    }
-  })();
-  return nativeCsgSupport;
+async function nativeSupportsCsgBackend(signal?: AbortSignal): Promise<boolean> {
+  signal?.throwIfAborted();
+  if (nativeCsgSupportValue !== null) return nativeCsgSupportValue;
+  if (!nativeCsgSupport) {
+    nativeCsgSupport = (async () => {
+      try {
+        const env = await buildOpenScadExecEnv();
+        const { stdout, stderr } = await execFileAsync(OPENSCAD_BIN, ["--help"], {
+          timeout: 5000,
+          env,
+          signal,
+        });
+        nativeCsgSupportValue = `${stdout}\n${stderr}`.includes("--backend");
+        return nativeCsgSupportValue;
+      } catch (error) {
+        if (signal?.aborted) {
+          throw error;
+        }
+        const value = error as { stdout?: string; stderr?: string };
+        nativeCsgSupportValue = `${value.stdout ?? ""}\n${value.stderr ?? ""}`.includes("--backend");
+        return nativeCsgSupportValue;
+      } finally {
+        nativeCsgSupport = null;
+      }
+    })();
+  }
+  const supported = await nativeCsgSupport;
+  signal?.throwIfAborted();
+  return supported;
 }
 
-async function nativeCsgBackendArgs(): Promise<string[]> {
+async function nativeCsgBackendArgs(signal?: AbortSignal): Promise<string[]> {
   const backend = resolveCsgBackend();
   if (backend !== "auto") return csgBackendArgs(backend);
-  return (await nativeSupportsCsgBackend())
+  return (await nativeSupportsCsgBackend(signal))
     ? csgBackendArgs("manifold")
     : [];
 }
@@ -244,6 +266,29 @@ export async function validateGeneratedScadSource(scadSource: string, options: S
     }
     return;
   }
+  if (shouldUseOpenScadDaemon()) {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-scad-"));
+    const tempStlPath = path.join(tmpDir, "validate.stl");
+    try {
+      const backend = resolveCsgBackend() === "cgal" ? "CGAL" : "Manifold";
+      const output = await renderScadStlWithDaemon({
+        scadSource,
+        outFilePath: tempStlPath,
+        backend,
+        stage: "validation",
+        failurePrefix: "Generated SCAD failed OpenSCAD validation",
+        timeoutMs: getOpenScadTimeoutMs(),
+        signal: options.signal,
+        onDiagnostic: options.onDiagnostic,
+      });
+      cacheValidatedStl(scadSource, await fs.readFile(tempStlPath), output);
+      return;
+    } catch (error) {
+      throw annotateScadCompileError(error, scadSource);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  }
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-scad-"));
   const tempScadPath = path.join(tmpDir, "validate.scad");
   const tempStlPath = path.join(tmpDir, "validate.stl");
@@ -252,7 +297,7 @@ export async function validateGeneratedScadSource(scadSource: string, options: S
     await fs.writeFile(tempScadPath, scadSource, "utf8");
     const { stdout, stderr } = await execNativeOpenScad(
       [
-        ...(await nativeCsgBackendArgs()),
+        ...(await nativeCsgBackendArgs(options.signal)),
         "--export-format",
         "binstl",
         "-o",
@@ -313,11 +358,30 @@ export async function renderNativeStl(
   options: ScadExecutionOptions = {},
 ): Promise<string> {
   options.signal?.throwIfAborted();
+  if (shouldUseOpenScadDaemon()) {
+    const backend = resolveCsgBackend() === "cgal" ? "CGAL" : "Manifold";
+    try {
+      return await renderScadStlWithDaemon({
+        scadFilePath,
+        outFilePath: stlFilePath,
+        definitions,
+        backend,
+        stage: "render",
+        failurePrefix: "OpenSCAD STL render failed",
+        timeoutMs: getOpenScadTimeoutMs(),
+        signal: options.signal,
+        onDiagnostic: options.onDiagnostic,
+      });
+    } catch (error) {
+      const source = await fs.readFile(scadFilePath, "utf8").catch(() => "");
+      throw annotateScadCompileError(error, source);
+    }
+  }
   const defineArgs = getOpenScadDefinitionEntries(definitions).flatMap(([key, value]) => ["-D", `${key}=${value}`]);
   const { stdout, stderr } = await execNativeOpenScad(
     [
       ...defineArgs,
-      ...(await nativeCsgBackendArgs()),
+      ...(await nativeCsgBackendArgs(options.signal)),
       "--export-format",
       "binstl",
       "-o",

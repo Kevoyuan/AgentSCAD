@@ -26,6 +26,7 @@ const TEST_FILES: Record<Group, string[]> = {
   render: [
     "src/lib/tools/__tests__/circular-feature-observation.openscad.test.ts",
     "src/lib/tools/__tests__/scad-renderer.openscad.test.ts",
+    "src/lib/tools/__tests__/openscad-daemon.openscad.test.ts",
     "src/lib/tools/__tests__/cad-manufacturing.openscad.test.ts",
     "src/lib/tools/__tests__/parameter-rebuild-dual-hole.openscad.test.ts",
   ],

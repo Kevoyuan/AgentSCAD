@@ -178,7 +178,7 @@ export function verifyAnalyticRigidSweep(input: {
       if(expired()){stoppedBecause="Swept evaluation deadline or job abort";known.set(angle,"UNKNOWN");return "UNKNOWN";}
       const available=maxPairTests-testedTrianglePairs;
       if(available<=0){stoppedBecause="Swept total triangle-pair budget exhausted";known.set(angle,"UNKNOWN");return "UNKNOWN";}
-      const hit=bvhIntersects(actual,obstacle.bvh,{maxPairTests:available});
+      const hit = bvhIntersects(actual, obstacle.bvh, { maxPairTests: available, pruneTriangleBounds: true });
       testedTrianglePairs+=hit.testedPairs;
       if(hit.status==="UNKNOWN") {
         stoppedBecause=hit.reason;

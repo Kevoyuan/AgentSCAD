@@ -81,7 +81,7 @@ export function checkDisassemblySequence(input: {
       const placed = placeBvh(meshes.get(step.instanceId)!, translationMatrix(step.translationMm.map(v => v * fraction) as [number, number, number]));
       result.samplesEvaluated++;
       for (const other of stationary) {
-        const collision = bvhIntersects(placed, other.placed);
+        const collision = bvhIntersects(placed, other.placed, { pruneTriangleBounds: true });
         if (collision.status === "INTERSECT" || collision.status === "CONTAINED" || collision.status === "UNKNOWN") {
           result.status = collision.status === "UNKNOWN" ? "NOT_RUN" : "FAIL";
           result.reason = collision.reason;

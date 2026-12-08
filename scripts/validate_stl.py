@@ -27,6 +27,7 @@ Usage:
   python3 scripts/validate_stl.py <stl_file_path> [--max-dim 300] [--min-wall 1.2]
 """
 
+import contextlib
 import json
 import hashlib
 import io
@@ -392,10 +393,52 @@ def check_manifold(mesh) -> dict:
     }
 
 
+def run_daemon() -> None:
+    """Keep Python and geometry libraries warm, serving NDJSON requests over stdin/stdout."""
+    try:
+        import trimesh  # noqa: F401
+        import numpy  # noqa: F401
+        import scipy  # noqa: F401
+        import rtree  # noqa: F401
+        import networkx  # noqa: F401
+    except ImportError as e:
+        print(json.dumps({"ready": False, "error": str(e)}), flush=True)
+        sys.exit(1)
+
+    print(
+        json.dumps({"ready": True, "trimeshVersion": getattr(trimesh, "__version__", "")}),
+        flush=True,
+    )
+
+    while True:
+        raw_line = sys.stdin.readline()
+        if raw_line == "":
+            break
+        line = raw_line.strip()
+        if not line:
+            continue
+        req_id = None
+        try:
+            req = json.loads(line)
+            req_id = req.get("id")
+            stl_path = req["stlPath"]
+            max_dim = float(req.get("maxDim", 300.0))
+            min_wall = float(req.get("minWall", 1.2))
+            with contextlib.redirect_stdout(sys.stderr):
+                result = validate_stl(stl_path, max_dim=max_dim, min_wall=min_wall)
+        except Exception as e:
+            result = make_error_result(f"Unexpected error: {e}\n{traceback.format_exc()}")
+        print(json.dumps({"id": req_id, "result": result}), flush=True)
+
+
 def main():
     if len(sys.argv) < 2:
         print(json.dumps(make_error_result("Usage: validate_stl.py <stl_file> [--max-dim N] [--min-wall N]")))
         sys.exit(1)
+
+    if sys.argv[1] == "--daemon":
+        run_daemon()
+        return
 
     stl_path = sys.argv[1]
     max_dim = 300.0

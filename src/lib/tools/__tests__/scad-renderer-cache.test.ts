@@ -11,6 +11,7 @@ test("native validation STL and diagnostics are reused, but parameter overrides 
     const count = path.join(dir, "calls");
     await writeFile(bin, `#!${process.execPath}\n
 import {writeFileSync,appendFileSync} from 'node:fs';
+if (process.argv.includes('--help')) process.exit(0);
 appendFileSync(${JSON.stringify(count)}, 'compile\\n');
 const args=process.argv.slice(2);
 if (!args.includes('binstl')) process.exit(2);
@@ -48,7 +49,7 @@ test("native exec timeout with empty stderr becomes a typed actionable validatio
   const dir = await mkdtemp(path.join(os.tmpdir(), "agentscad-timeout-test-"));
   try {
     const bin = path.join(dir, "slow-openscad");
-    await writeFile(bin, `#!${process.execPath}\nsetTimeout(() => {}, 60000);\n`);
+    await writeFile(bin, `#!${process.execPath}\nif (process.argv.includes('--help')) process.exit(0);\nsetTimeout(() => {}, 60000);\n`);
     await chmod(bin, 0o755);
     const result = spawnSync(process.execPath, ["-e", `
 import {validateGeneratedScadSource} from ${JSON.stringify(path.resolve("src/lib/tools/scad-renderer.ts"))};
@@ -77,6 +78,7 @@ test("dense native meshes fall back to OpenSCAD PNG when mesh projection is too 
     await writeFile(bin, `#!${process.execPath}\n
 import {writeFileSync,appendFileSync} from 'node:fs';
 const args=process.argv.slice(2);
+if (args.includes('--help')) process.exit(0);
 const out=args[args.indexOf('-o')+1];
 if (args.includes('binstl')) {
   appendFileSync(${JSON.stringify(count)}, 'stl\\n');
@@ -110,7 +112,7 @@ test("cancelling native compilation kills its child without waiting for the time
   const dir = await mkdtemp(path.join(os.tmpdir(), "agentscad-abort-test-"));
   try {
     const bin = path.join(dir, "slow-openscad");
-    await writeFile(bin, `#!${process.execPath}\nimport {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(path.join(dir, "pid"))},String(process.pid)); setTimeout(() => {},60000);\n`);
+    await writeFile(bin, `#!${process.execPath}\nimport {writeFileSync} from 'node:fs'; if (process.argv.includes('--help')) process.exit(0); writeFileSync(${JSON.stringify(path.join(dir, "pid"))},String(process.pid)); setTimeout(() => {},60000);\n`);
     await chmod(bin, 0o755);
     const result = spawnSync(process.execPath, ["-e", `
 import {readFile} from 'node:fs/promises';
@@ -139,6 +141,7 @@ test("colored native sources use the OpenSCAD PNG renderer so color() survives",
     await writeFile(bin, `#!${process.execPath}\n
 import {writeFileSync,appendFileSync} from 'node:fs';
 const args=process.argv.slice(2);
+if (args.includes('--help')) process.exit(0);
 const out=args[args.indexOf('-o')+1];
 if (args.includes('binstl')) {
   appendFileSync(${JSON.stringify(count)}, 'stl\\n');
@@ -177,6 +180,7 @@ test("validation results for a multi-part job survive until every part renders",
     const count = path.join(dir, "calls");
     await writeFile(bin, `#!${process.execPath}\n
 import {writeFileSync,appendFileSync} from 'node:fs';
+if (process.argv.includes('--help')) process.exit(0);
 appendFileSync(${JSON.stringify(count)}, 'compile\\n');
 const args=process.argv.slice(2);
 if (!args.includes('binstl')) process.exit(2);

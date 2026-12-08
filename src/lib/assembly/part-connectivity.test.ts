@@ -25,3 +25,9 @@ test("open, malformed and oversized inputs cannot pass",()=>{
  expect(checkPartConnectivity(Buffer.alloc(2)).status).toBe("ERROR");
  const b=Buffer.alloc(84);b.writeUInt32LE(50001,80);expect(checkPartConnectivity(b).status).toBe("NOT_RUN");
 });
+test("seam-collapsed edge triangles pass only when attached to an existing face edge",()=>{
+ const withSeam=checkPartConnectivity(stl([...tetra(),[[0,0,0],[0,0,0],[1,0,0]]]));
+ expect(withSeam.status).toBe("PASS");
+ const detached=checkPartConnectivity(stl([...tetra(),[[5,5,5],[5,5,5],[6,5,5]]]));
+ expect(detached.status).toBe("ERROR");
+});
