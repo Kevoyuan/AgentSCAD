@@ -10,8 +10,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readBinaryStl, meshBounds, type TriangleMesh } from "../../src/lib/geometry/stl-mesh";
-import { buildBvh, placeBvh, bvhIntersects } from "../../src/lib/geometry/mesh-collision";
-import { nearestTriangleHit } from "../geometry";
+import { buildBvh, placeBvh, bvhIntersects, nearestBvhRayHit, type Bvh } from "../../src/lib/geometry/mesh-collision";
 import { checkPartConnectivity } from "../../src/lib/assembly/part-connectivity";
 import { measureRevoluteFit } from "../../src/lib/assembly/fit-measurement";
 import { renderAssemblyParts, type RenderedAssemblyPart } from "../../src/lib/tools/assembly-part-renderer";
@@ -390,13 +389,36 @@ export async function scoreV8Submission(task: V8BenchTask, submission: Submissio
   let boreFirstFailure: string | null = null;
   let headSampled = 0, headMinGap = Infinity, headMaxGap = -Infinity, headFirstFailure: string | null = null;
   const halfAngle = task.contract.vHalfAngleDeg * Math.PI / 180;
-  const centerOf = (parts: RenderedAssemblyPart[], id: string) => { const part = parts.find((p) => p.partId === id); if (!part) throw new Error(`missing ${id}`); const b = meshBounds(readBinaryStl(part.stl)); return [(b.min[0]+b.max[0])/2, (b.min[1]+b.max[1])/2, (b.min[2]+b.max[2])/2] as [number, number, number]; };
+  const zeroMeshesById = new Map<string, TriangleMesh>(zeroMeshes.map(({ part, mesh }) => [part.partId, mesh]));
+  const centerFromMesh = (mesh: TriangleMesh): [number, number, number] => {
+    const b = meshBounds(mesh);
+    return [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+  };
   for (const angle of task.angles) {
     let parts: RenderedAssemblyPart[];
     try { parts = angle === 0 ? zeroParts : await renderParts(angle); } catch (error) { return blocked(`The 18 instance meshes did not render at ${angle}°: ${error instanceof Error ? error.message : String(error)}`); }
+    const partById = new Map(parts.map((part) => [part.partId, part]));
+    const meshById = angle === 0 ? new Map(zeroMeshesById) : new Map<string, TriangleMesh>();
+    const bvhById = new Map<string, Bvh>();
+    const getMesh = (id: string): TriangleMesh => {
+      let mesh = meshById.get(id);
+      if (mesh) return mesh;
+      const part = partById.get(id);
+      if (!part) throw new Error(`missing ${id}`);
+      mesh = readBinaryStl(part.stl);
+      meshById.set(id, mesh);
+      return mesh;
+    };
+    const getBvh = (id: string): Bvh => {
+      let bvh = bvhById.get(id);
+      if (bvh) return bvh;
+      bvh = buildBvh(getMesh(id));
+      bvhById.set(id, bvh);
+      return bvh;
+    };
     if (task.contract.instances) {
       for (let index = 0; index < task.selectors.sliders.length; index += 1) {
-        const actual = centerOf(parts, task.selectors.sliders[index]);
+        const actual = centerFromMesh(getMesh(task.selectors.sliders[index]));
         const expected = expectedInstanceCenter(task.contract, index, angle);
         measurements.sliderCenters.push({ angleDeg: angle, index, actual, expected });
         maxPositionError = Math.max(maxPositionError, Math.hypot(actual[0]-expected[0], actual[1]-expected[1], actual[2]-expected[2]));
@@ -404,23 +426,23 @@ export async function scoreV8Submission(task: V8BenchTask, submission: Submissio
     } else {
       for (let station = 0; station < 4; station += 1) for (const side of [0, 1] as const) {
         const index = station * 2 + side;
-        const actual = centerOf(parts, task.selectors.sliders[index]);
+        const actual = centerFromMesh(getMesh(task.selectors.sliders[index]));
         const expected = expectedV8Center(task.contract, station, side, angle);
         measurements.sliderCenters.push({ angleDeg: angle, index, actual, expected });
         maxPositionError = Math.max(maxPositionError, Math.hypot(actual[0]-expected[0], actual[1]-expected[1], actual[2]-expected[2]));
       }
     }
-    // Build each part's BVH once per angle and reuse it across all pairs. The
-    // pair budget still decides the answer: exhausting it stays UNKNOWN.
-    const placedBvhs = parts.map((part) => placeBvh(buildBvh(readBinaryStl(part.stl)), IDENTITY));
+    // Build each part's BVH once per angle and reuse it across all pairs and ray queries.
+    // The pair budget still decides the answer: exhausting it stays UNKNOWN.
+    const placedBvhs = parts.map((part) => placeBvh(getBvh(part.partId), IDENTITY));
     for (let i = 0; i < parts.length; i += 1) for (let j = i+1; j < parts.length; j += 1) {
       collisionSampled += 1;
-      const result = bvhIntersects(placedBvhs[i], placedBvhs[j], { maxPairTests: 4_000_000 });
+      const result = bvhIntersects(placedBvhs[i], placedBvhs[j], { maxPairTests: 4_000_000, pruneTriangleBounds: true });
       collisionTestedPairs += result.testedPairs;
       if (result.status === "SEPARATED") collisionSeparated += 1; else if (!firstFailure) firstFailure = `${angle}° ${parts[i].partId}/${parts[j].partId}:${result.status}`;
     }
     if (task.guide) {
-      const frameMesh = readBinaryStl(parts.find((part) => part.partId === task.selectors.frame)!.stl);
+      const frameBvh = getBvh(task.selectors.frame);
       for (const side of [0, 1] as const) {
         const ux2 = side === 0 ? Math.sin(halfAngle) : -Math.sin(halfAngle);
         const uz2 = Math.cos(halfAngle);
@@ -429,11 +451,10 @@ export async function scoreV8Submission(task: V8BenchTask, submission: Submissio
           const index = station * 2 + side;
           const expected = expectedV8Center(task.contract, station, side, angle);
           const centerRadius = Math.hypot(expected[0], expected[2]);
-          const sliderPart = parts.find((part) => part.partId === task.selectors.sliders[index])!;
-          const sliderMesh = readBinaryStl(sliderPart.stl);
+          const sliderMesh = getMesh(task.selectors.sliders[index]);
           const origin: [number, number, number] = [centerRadius * ux2, expected[1], centerRadius * uz2];
           for (const sign of [1, -1] as const) {
-            const hit = nearestTriangleHit(frameMesh, origin, [sign * px, 0, sign * pz], 60);
+            const hit = nearestBvhRayHit(frameBvh, origin, [sign * px, 0, sign * pz], 60);
             if (hit === null) {
               guideMissed += 1;
               guideFirstFailure ??= `No guide face was hit for slider ${index} at ${angle}° on the ${sign > 0 ? "positive" : "negative"} side.`;
@@ -458,14 +479,15 @@ export async function scoreV8Submission(task: V8BenchTask, submission: Submissio
       }
     }
     if (task.contract.instances && (task.boreClearance || task.headClearance)) {
-      const frameMesh = readBinaryStl(parts.find((part) => part.partId === task.selectors.frame)!.stl);
+      const frameMesh = getMesh(task.selectors.frame);
+      const frameBvh = task.boreClearance ? getBvh(task.selectors.frame) : null;
       for (let index = 0; index < task.selectors.sliders.length; index += 1) {
         const placement = task.contract.instances[index];
         const bank = placement.bankDeg * Math.PI / 180;
         const sx = Math.sin(bank), uz = Math.cos(bank);
         const expected = expectedInstanceCenter(task.contract, index, angle);
-        const sliderMesh = readBinaryStl(parts.find((part) => part.partId === task.selectors.sliders[index])!.stl);
-        if (task.boreClearance) {
+        const sliderMesh = getMesh(task.selectors.sliders[index]);
+        if (task.boreClearance && frameBvh) {
           const stationRadial = Math.hypot(expected[0], expected[2]) + 2;
           const origin: [number, number, number] = [stationRadial * sx, expected[1], stationRadial * uz];
           const directions: Array<[number, number, number]> = [];
@@ -475,7 +497,7 @@ export async function scoreV8Submission(task: V8BenchTask, submission: Submissio
             directions.push([inPlane * uz, alongY, -inPlane * sx]);
           }
           for (const direction of directions) {
-            const hit = nearestTriangleHit(frameMesh, origin, direction, 20);
+            const hit = nearestBvhRayHit(frameBvh, origin, direction, 20);
             if (hit === null) {
               boreMissed += 1;
               boreFirstFailure ??= `No bore wall was hit for slider ${index} at ${angle}°.`;

@@ -273,7 +273,7 @@ function evaluatePose(options: {
     for (const otherId of options.otherInstanceIds) {
       const other = placed.get(otherId);
       if (!other) continue;
-      const result = bvhIntersects(moving, other, { epsilonMm: options.epsilonMm, maxPairTests: options.maxPairTests });
+      const result = bvhIntersects(moving, other, { epsilonMm: options.epsilonMm, maxPairTests: options.maxPairTests, pruneTriangleBounds: true });
       tests += result.testedPairs;
       const contactClaimed = result.status === "INTERSECT" && hasPairContactClaim(options.spec, options.allowedContact, movingId, otherId);
       pairs.push({

@@ -4,11 +4,13 @@ import {
   bvhIntersects,
   classifyPoint,
   meshesIntersect,
+  nearestBvhRayHit,
   placeBvh,
   transformPoint,
   trianglesIntersect,
   type Mat4,
 } from "../mesh-collision";
+import { nearestTriangleHit } from "../../../../bench/geometry";
 import { boxStl, mergeStl, meshOf, rotationZ, translation, tubeStl, twoBoxesStl } from "./solids";
 import { prismStl } from "./prism";
 
@@ -205,5 +207,117 @@ describe("mesh interference", () => {
     const b = placeBvh(buildBvh(block));
     expect(() => bvhIntersects(a, b, { epsilonMm: -1 })).toThrow(/epsilonMm/);
     expect(() => bvhIntersects(a, b, { maxPairTests: 0 })).toThrow(/maxPairTests/);
+  });
+
+  test("containment handles seam-collapsed slivers on valid shells and rejects detached slivers", () => {
+    const outer = boxStl([0, 0, 0], [10, 10, 10]);
+    const inner = boxStl([2, 2, 2], [4, 4, 4]);
+    const seamSliver = Buffer.alloc(84 + 50);
+    seamSliver.writeUInt32LE(1, 80);
+    // Edge (0,0,0) -> (10,0,0) lies on outer box face z=0
+    [0, 0, 0, 0, 0, 0, 10, 0, 0].forEach((v, i) => seamSliver.writeFloatLE(v, 96 + i * 4));
+    const validWithSeam = mergeStl(outer, seamSliver);
+    expect(meshesIntersect(meshOf(validWithSeam), IDENTITY, meshOf(inner), IDENTITY).status).toBe("CONTAINED");
+
+    const detachedSliver = Buffer.alloc(84 + 50);
+    detachedSliver.writeUInt32LE(1, 80);
+    [30, 30, 30, 30, 30, 30, 31, 30, 30].forEach((v, i) => detachedSliver.writeFloatLE(v, 96 + i * 4));
+    const invalidWithDetached = mergeStl(outer, detachedSliver);
+    expect(meshesIntersect(meshOf(invalidWithDetached), IDENTITY, meshOf(inner), IDENTITY).status).toBe("UNKNOWN");
+  });
+
+  test("buildBvh quickselect produces a complete deterministic permutation on dense meshes", () => {
+    const mesh = meshOf(tubeStl({ outerRadius: 10, innerRadius: 6, height: 12, segments: 96 }));
+    expect(mesh.triangleCount).toBeGreaterThan(300);
+    const first = buildBvh(mesh, 4);
+    const second = buildBvh(mesh, 4);
+    expect(Array.from(first.order)).toEqual(Array.from(second.order));
+    expect(Array.from(first.bounds)).toEqual(Array.from(second.bounds));
+    expect(new Set(first.order).size).toBe(mesh.triangleCount);
+    for (let i = 0; i < mesh.triangleCount; i++) {
+      expect(first.order[i]).toBeGreaterThanOrEqual(0);
+      expect(first.order[i]).toBeLessThan(mesh.triangleCount);
+    }
+  });
+
+  test("pruned and fast-path transforms match unpruned verdicts across statuses", () => {
+    const tube = buildBvh(meshOf(tubeStl({ outerRadius: 5, innerRadius: 3, height: 8, segments: 48 })));
+    const pin = buildBvh(meshOf(prismStl({ radius: 2.5, height: 10, segments: 48, z0: -1 })));
+    const shell = buildBvh(meshOf(boxStl([0, 0, 0], [10, 10, 10])));
+    const core = buildBvh(meshOf(boxStl([2, 2, 2], [4, 4, 4])));
+    const unitBox = buildBvh(meshOf(boxStl([0, 0, 0], [1, 1, 1])));
+
+    const cases: Array<{
+      name: string;
+      a: ReturnType<typeof placeBvh>;
+      b: ReturnType<typeof placeBvh>;
+      expected: "SEPARATED" | "INTERSECT" | "CONTAINED";
+    }> = [
+      { name: "identity separated tube/pin", a: placeBvh(tube, IDENTITY), b: placeBvh(pin, IDENTITY), expected: "SEPARATED" },
+      { name: "translation clear", a: placeBvh(unitBox, translation(0.2, 0.2, 0.2)), b: placeBvh(shell, translation(-20, 0, 0)), expected: "SEPARATED" },
+      { name: "translation coplanar touching", a: placeBvh(unitBox, IDENTITY), b: placeBvh(unitBox, translation(1, 0, 0)), expected: "INTERSECT" },
+      { name: "translation transverse intersect", a: placeBvh(tube, IDENTITY), b: placeBvh(pin, translation(1.2, 0, 0)), expected: "INTERSECT" },
+      { name: "translation contained", a: placeBvh(shell, translation(5, 5, 5)), b: placeBvh(core, translation(5, 5, 5)), expected: "CONTAINED" },
+      { name: "rotated separated near bore", a: placeBvh(tube, rotationZ(37)), b: placeBvh(pin, rotationZ(23)), expected: "SEPARATED" },
+      { name: "rotated intersect", a: placeBvh(tube, rotationZ(37)), b: placeBvh(pin, [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), expected: "INTERSECT" },
+    ];
+
+    for (const tc of cases) {
+      const unpruned = bvhIntersects(tc.a, tc.b, { maxPairTests: 2_000_000, pruneTriangleBounds: false });
+      const pruned = bvhIntersects(tc.a, tc.b, { maxPairTests: 2_000_000, pruneTriangleBounds: true });
+      expect(unpruned.status, tc.name).toBe(tc.expected);
+      expect(pruned.status, tc.name).toBe(tc.expected);
+      expect(pruned.blocked, tc.name).toBe(unpruned.blocked);
+      expect(pruned.testedPairs, tc.name).toBeLessThanOrEqual(unpruned.testedPairs);
+    }
+
+    // Degenerate triangles coexisting with coplanar overlapping / disjoint triangles
+    const seamDegen = Buffer.alloc(84 + 50);
+    seamDegen.writeUInt32LE(1, 80);
+    [0, 0, 0, 0, 0, 0, 1, 0, 0].forEach((v, i) => seamDegen.writeFloatLE(v, 96 + i * 4));
+    const db = buildBvh(meshOf(mergeStl(boxStl([0, 0, 0], [1, 1, 1]), seamDegen)));
+    expect(bvhIntersects(placeBvh(db, IDENTITY), placeBvh(unitBox, translation(1, 0, 0)), { pruneTriangleBounds: true }).status).toBe("INTERSECT");
+    expect(bvhIntersects(placeBvh(db, IDENTITY), placeBvh(unitBox, translation(1.01, 0, 0)), { pruneTriangleBounds: true }).status).toBe("SEPARATED");
+
+    // Exhaustion returns UNKNOWN even with pruning when >=2 separated triangle pairs have overlapping AABBs
+    const closePin = buildBvh(meshOf(prismStl({ radius: 2.9, height: 8, segments: 64 })));
+    const tinyBudget = bvhIntersects(placeBvh(tube, IDENTITY), placeBvh(closePin, translation(0.05, 0, 0)), { maxPairTests: 1, pruneTriangleBounds: true });
+    expect(tinyBudget.status).toBe("UNKNOWN");
+    expect(tinyBudget.budgetExhausted).toBe(true);
+  });
+
+  test("nearestBvhRayHit matches nearestTriangleHit across hits, misses, grazing rays, and cutoffs", () => {
+    const meshes = [
+      meshOf(boxStl([-2, -3, -1], [4, 5, 7])),
+      meshOf(tubeStl({ outerRadius: 8, innerRadius: 3.5, height: 10, segments: 64 })),
+    ];
+    const rays: Array<{ origin: [number, number, number]; dir: [number, number, number]; maxDist: number }> = [
+      { origin: [0, 0, 5], dir: [1, 0, 0], maxDist: 20 },
+      { origin: [0, 0, 5], dir: [0.6, 0.8, 0], maxDist: 20 },
+      { origin: [0, 0, 5], dir: [1, 0, 0], maxDist: 3.4 },
+      { origin: [0, 0, 5], dir: [-1, 0, 0], maxDist: 20 },
+      { origin: [20, 0, 5], dir: [1, 0, 0], maxDist: 50 },
+      { origin: [20, 0, 5], dir: [-1, 0, 0], maxDist: 50 },
+      { origin: [20, 0, 5], dir: [-1, 0, 0], maxDist: 12 },
+      // Grazing faces / edges / origin near surface (t <= 1e-6)
+      { origin: [-2, -3, -1], dir: [0, 1, 0], maxDist: 20 },
+      { origin: [4 - 5e-7, 0, 2], dir: [1, 0, 0], maxDist: 20 },
+      { origin: [0, 0, 0], dir: [0.3, 0.4, 0.5], maxDist: 30 },
+      { origin: [1, -2, 12], dir: [0, 0, -1], maxDist: 30 },
+    ];
+
+    for (const mesh of meshes) {
+      const bvh = buildBvh(mesh);
+      for (const ray of rays) {
+        const ref = nearestTriangleHit(mesh, ray.origin, ray.dir, ray.maxDist);
+        const fast = nearestBvhRayHit(bvh, ray.origin, ray.dir, ray.maxDist);
+        if (ref === null) {
+          expect(fast).toBeNull();
+        } else {
+          expect(fast).not.toBeNull();
+          expect(fast!).toBeCloseTo(ref, 12);
+        }
+      }
+    }
   });
 });

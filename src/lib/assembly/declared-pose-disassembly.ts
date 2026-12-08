@@ -154,7 +154,8 @@ export function checkDeclaredPoseDisassembly(input: {
         obstacleTransforms:Object.fromEntries(others.map(i=>[i.id,i.transform])),
         poses:op.waypoints,maxTranslationStepMm,maxRotationStepDeg,requireSeparatedEnd:true,budgetMs:remainingMs,
         maxPairTestsPerPose,offlineEvaluation:offline,
-        pruneTriangleBounds: Boolean(op.screwTrajectory),
+        // Per-triangle world AABB pruning preserves exact intersection semantics while avoiding quadratic leaf-pair blowup across backends.
+        pruneTriangleBounds: true,
         requireContinuousTranslation:input.requireContinuousTranslation,
         continuousMaxDepth:input.continuousMaxDepth,
         maxContinuousIntervals:input.maxContinuousIntervals,

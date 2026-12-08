@@ -119,7 +119,7 @@ export async function sampleThreadedFastener(input: {
       const result = bvhIntersects(
         placeBvh(buildBvh(readBinaryStl(mesh.bolt))),
         placeBvh(buildBvh(readBinaryStl(mesh.nut))),
-        { maxPairTests: 4_000_000 },
+        { maxPairTests: 4_000_000, pruneTriangleBounds: true },
       );
       engagement.push({ turnDeg, status: result.status, testedPairs: result.testedPairs, reason: result.reason });
     } catch (error) {

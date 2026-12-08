@@ -61,7 +61,7 @@ export async function diagnoseAssemblySource(input:{scadSource:string;signal?:Ab
       const am=meshes.get(first.partId),bm=meshes.get(second.partId);
       if(!am||!bm)continue;
       if(performance.now()-started>report.limits.geometryMs){report.reason="Diagnostic geometry deadline exceeded; partial measurements retained.";return {report,parts};}
-      const measurement=bvhIntersects(placeBvh(am,first.transform),placeBvh(bm,second.transform),{maxPairTests:report.limits.pairTests});
+      const measurement = bvhIntersects(placeBvh(am, first.transform), placeBvh(bm, second.transform), { maxPairTests: report.limits.pairTests, pruneTriangleBounds: true });
       report.collisions.push({instanceIds:[first.id,second.id],measurement});
     }
     if(performance.now()-started>report.limits.geometryMs){report.reason="Diagnostic geometry deadline exceeded; partial measurements retained.";return {report,parts};}

@@ -84,9 +84,10 @@ function minX(stl: Buffer): number { const mesh = readBinaryStl(stl); let min = 
 function maxX(stl: Buffer): number { const mesh = readBinaryStl(stl); let max = -Infinity; for (let i = 0; i < mesh.coordinates.length; i += 3) max = Math.max(max, mesh.coordinates[i]); return max; }
 function collisions(parts: Array<{ partId: string; stl: Buffer }>): Array<{ pair: string; status: string }> {
   const out: Array<{ pair: string; status: string }> = [];
-  for (let i = 0; i < parts.length; i += 1) for (let j = i + 1; j < parts.length; j += 1) {
-    const result = bvhIntersects(placeBvh(buildBvh(readBinaryStl(parts[i].stl))), placeBvh(buildBvh(readBinaryStl(parts[j].stl))), { maxPairTests: 2_000_000 });
-    out.push({ pair: `${parts[i].partId}/${parts[j].partId}`, status: result.status });
+  const placed = parts.map((part) => ({ partId: part.partId, bvh: placeBvh(buildBvh(readBinaryStl(part.stl))) }));
+  for (let i = 0; i < placed.length; i += 1) for (let j = i + 1; j < placed.length; j += 1) {
+    const result = bvhIntersects(placed[i].bvh, placed[j].bvh, { maxPairTests: 2_000_000, pruneTriangleBounds: true });
+    out.push({ pair: `${placed[i].partId}/${placed[j].partId}`, status: result.status });
   }
   return out;
 }

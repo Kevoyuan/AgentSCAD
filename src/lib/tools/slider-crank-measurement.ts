@@ -4,10 +4,20 @@ import { canonicalJson } from "../canonical-json";
 import { measureSliderCrankGeometry, type SliderCrankGeometryContract } from "../assembly/slider-crank-geometry";
 import { measureSliderCrankMotion, type SliderCrankPoseInput } from "../assembly/slider-crank-motion";
 import { checkSliderCrank } from "../assembly/slider-crank-check";
-import { renderAssemblyParts } from "./assembly-part-renderer";
+import { defaultNativeRenderConcurrency, renderAssemblyParts } from "./assembly-part-renderer";
+import { usesOpenScadWasm } from "./openscad-backend";
+import { resolveWasmConcurrency } from "./openscad-wasm-runtime";
 import type { ScadExecutionOptions } from "./scad-renderer";
 import { buildBvh, placeBvh, bvhIntersects } from "../geometry/mesh-collision";
 import { readBinaryStl } from "../geometry/stl-mesh";
+
+function resolveTotalRenderBudget(): number {
+  if (usesOpenScadWasm()) return resolveWasmConcurrency();
+  const configured = Number(process.env.AGENTSCAD_RENDER_CONCURRENCY);
+  return Number.isFinite(configured) && configured >= 1
+    ? Math.floor(configured)
+    : defaultNativeRenderConcurrency();
+}
 
 /** Execute the actual source for every angle; never substitute rigid transforms
  * of a single pose for evidence that the source's motion parameter works.
@@ -46,34 +56,75 @@ export async function sampleSliderCrankSource(input: {
     throw new Error("Invalid section/radius setup or requested tolerance below the measurement resolution");
   }
   const scadSource = input.scadSource;
+  const totalBudget = resolveTotalRenderBudget();
+  const poseConcurrency = Math.max(1, Math.min(setup.angles.length, totalBudget));
+  const perPoseConcurrency = Math.max(1, Math.floor(totalBudget / poseConcurrency));
+  const partEntries = Object.entries({ ...setup.selectors, ...setup.attachments }).map(([partId, selector]) => ({ partId, selector }));
+
+  type AngleOutcome = {
+    angleDegrees: number;
+    parts?: Awaited<ReturnType<typeof renderAssemblyParts>>;
+    pose?: SliderCrankPoseInput;
+    sample: ReturnType<typeof measureSliderCrankGeometry> | { angleDegrees: number; status: "ERROR"; reason: string };
+    collision: { angleDegrees: number; status: "PASS" | "FAIL" | "NOT_RUN" | "ERROR"; reason?: string; pairs?: Array<{ a: string; b: string; result: ReturnType<typeof bvhIntersects> }> };
+  };
+
+  const outcomes: AngleOutcome[] = new Array(setup.angles.length);
+  let nextAngleIdx = 0;
+  let abortedError: unknown = null;
+
+  const angleWorker = async () => {
+    while (true) {
+      const idx = nextAngleIdx++;
+      if (idx >= setup.angles.length || abortedError !== null) return;
+      const angleDegrees = setup.angles[idx];
+      try {
+        input.options?.signal?.throwIfAborted();
+        const parts = await renderAssemblyParts({
+          scadSource,
+          parts: partEntries,
+          parameters: { ...setup.poseParameters, [setup.motionParameter]: angleDegrees },
+          options: input.options,
+          maxConcurrency: perPoseConcurrency,
+        });
+        const meshes = Object.fromEntries(parts.map(p => [p.partId, p.stl])) as { crank: Buffer; rod: Buffer; slider: Buffer };
+        const sample = measureSliderCrankGeometry({ angleDegrees, contract: setup.contract, meshes });
+        const placed = parts.map(p => ({ id: p.partId, bvh: placeBvh(buildBvh(readBinaryStl(p.stl))) }));
+        const pairs: Array<{ a: string; b: string; result: ReturnType<typeof bvhIntersects> }> = [];
+        for (let a = 0; a < placed.length; a++) for (let b = a + 1; b < placed.length; b++) {
+          pairs.push({ a: placed[a].id, b: placed[b].id, result: bvhIntersects(placed[a].bvh, placed[b].bvh, { pruneTriangleBounds: true }) });
+        }
+        const status = pairs.some(p => p.result.status === "INTERSECT" || p.result.status === "CONTAINED") ? "FAIL"
+          : pairs.some(p => p.result.status === "UNKNOWN") ? "NOT_RUN" : "PASS";
+        outcomes[idx] = { angleDegrees, parts, pose: { angleDegrees, meshes }, sample, collision: { angleDegrees, status, pairs } };
+      } catch (error) {
+        if (input.options?.signal?.aborted) {
+          abortedError = error;
+          return;
+        }
+        const reason = error instanceof Error ? error.message : "Rendering failed";
+        outcomes[idx] = {
+          angleDegrees,
+          sample: { angleDegrees, status: "ERROR" as const, reason },
+          collision: { angleDegrees, status: "ERROR", reason },
+        };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: poseConcurrency }, () => angleWorker()));
+  input.options?.signal?.throwIfAborted();
+  if (abortedError !== null) throw abortedError;
+
   const samples: Array<ReturnType<typeof measureSliderCrankGeometry> | { angleDegrees: number; status: "ERROR"; reason: string }> = [];
   const poses: SliderCrankPoseInput[] = [];
   const collisionSamples: Array<{ angleDegrees: number; status: "PASS" | "FAIL" | "NOT_RUN" | "ERROR"; reason?: string; pairs?: Array<{ a: string; b: string; result: ReturnType<typeof bvhIntersects> }> }> = [];
-  for (const angleDegrees of setup.angles) {
-    input.options?.signal?.throwIfAborted();
-    try {
-      const parts = await renderAssemblyParts({
-        scadSource, parts: Object.entries({ ...setup.selectors, ...setup.attachments }).map(([partId, selector]) => ({ partId, selector })),
-        parameters: { ...setup.poseParameters, [setup.motionParameter]: angleDegrees }, options: input.options,
-      });
-      await input.onArtifacts?.(angleDegrees, parts);
-      const meshes = Object.fromEntries(parts.map(p => [p.partId, p.stl])) as { crank: Buffer; rod: Buffer; slider: Buffer };
-      poses.push({ angleDegrees, meshes });
-      samples.push(measureSliderCrankGeometry({ angleDegrees, contract: setup.contract, meshes }));
-      const placed = parts.map(p => ({ id: p.partId, bvh: placeBvh(buildBvh(readBinaryStl(p.stl))) }));
-      const pairs: Array<{ a: string; b: string; result: ReturnType<typeof bvhIntersects> }> = [];
-      for (let a = 0; a < placed.length; a++) for (let b = a + 1; b < placed.length; b++) {
-        pairs.push({ a: placed[a].id, b: placed[b].id, result: bvhIntersects(placed[a].bvh, placed[b].bvh) });
-      }
-      const status = pairs.some(p => p.result.status === "INTERSECT" || p.result.status === "CONTAINED") ? "FAIL"
-        : pairs.some(p => p.result.status === "UNKNOWN") ? "NOT_RUN" : "PASS";
-      collisionSamples.push({ angleDegrees, status, pairs });
-    } catch (error) {
-      input.options?.signal?.throwIfAborted();
-      const reason = error instanceof Error ? error.message : "Rendering failed";
-      if (!samples.some(s => s.angleDegrees === angleDegrees)) samples.push({ angleDegrees, status: "ERROR" as const, reason });
-      collisionSamples.push({ angleDegrees, status: "ERROR", reason });
-    }
+
+  for (const outcome of outcomes) {
+    if (outcome.parts) await input.onArtifacts?.(outcome.angleDegrees, outcome.parts);
+    if (outcome.pose) poses.push(outcome.pose);
+    samples.push(outcome.sample);
+    collisionSamples.push(outcome.collision);
   }
   // Cross-pose evidence: the crank radius and axis are fitted to the trace the
   // pin actually leaves, the rod has to keep one length, and the pins have to
