@@ -88,13 +88,24 @@ test("guided slider-crank repairs a measured removal collision without changing 
     ...repairInput,
     modelProposal: async () => ({ scad: frozenKey }),
   });
-  expect(regressed.final.manifest.evidence.disassembly.status, regressed.final.manifest.evidence.disassembly.reason).toBe("PASS");
-  expect(regressed.final.manifest.evidence.rigidMotion.status).toBe("PASS");
-  expect(regressed.final.manifest.evidence.sourceMotion.status).toBe("FAIL");
-  expect(regressed.findings).toContainEqual(expect.objectContaining({
+  // Freezing the key clears the selected guide collision but breaks the source-pose
+  // check. The monotonic retention rule rejects that trade instead of replacing the
+  // retained candidate with a different failure set, so the original blocked source
+  // and its path finding stay current.
+  expect(regressed.attempts).toHaveLength(2);
+  expect(regressed.attempts[1]).toMatchObject({ accepted: false, phase: "measured" });
+  expect(regressed.attempts[1].evidence).toMatchObject({ sourceMotion: "FAIL" });
+  expect(regressed.attempts[1].findings).toContainEqual(expect.objectContaining({
     kind: "motion", instanceIds: expect.arrayContaining(["eccentric_key"]), atDeg: 40,
   }));
-  expect(regressed.reviewBlockReason).toContain("Source-pose check FAIL");
+  expect(regressed.attempts[1].reason).toContain("did not improve");
+  expect(regressed.findings).toContainEqual(expect.objectContaining({
+    kind: "path", instanceIds: expect.arrayContaining(["guide_front"]),
+  }));
+  expect(regressed.finalScad).toBe(blockedSource);
+  expect(regressed.final.manifest.evidence.disassembly.status).toBe("FAIL");
+  expect(regressed.final.manifest.evidence.sourceMotion.status).toBe("PASS");
+  expect(regressed.reviewBlockReason).toBeUndefined();
 
   const result = await runProductionAssemblyRepair({
     ...repairInput,
