@@ -13,6 +13,7 @@ import { checkComponents } from "@/lib/validation/component-check";
 import { checkDegenerateGeometry } from "@/lib/validation/degeneracy-check";
 import { checkHoleTargets } from "@/lib/validation/hole-check";
 import { computeReport } from "@/lib/validation/report";
+import { isCriticalValidationFailure } from "@/lib/validation/delivery-decision";
 import { applyValidationProfile, resolveValidationProfile } from "@/lib/validation/validation-profile";
 import type { ValidationCheck, ValidationReport } from "@/lib/validation/validation-types";
 import type { CadValidationTargets } from "@/lib/harness/types";
@@ -151,9 +152,7 @@ export function promoteActionableCompileWarnings(
 }
 
 export function getCriticalValidationFailures(results: ValidationResult[]): ValidationResult[] {
-  return results.filter((rule) =>
-    (rule.status === "FAIL" || (!rule.status && !rule.passed)) && rule.is_critical,
-  );
+  return results.filter(isCriticalValidationFailure);
 }
 
 /**

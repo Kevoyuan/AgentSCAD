@@ -1,4 +1,4 @@
-import { hasUnresolvedAssemblyEvidence } from "../validation/evidence-status";
+import { evaluateDeliveryDecision, isBenchmarkModelBlocker } from "../validation/delivery-decision";
 import type { ExecutionProgress } from "./execution-progress";
 import { usesOpenScadWasm } from "@/lib/tools/openscad-backend";
 import { getOpenScadTimeoutMs, OPENSCAD_WASM_TIMEOUT_MS } from "@/lib/tools/scad-timeout";
@@ -98,19 +98,7 @@ export function resolveMaxAutoRepairs(env: Record<string, string | undefined> = 
   return Math.min(parsed, 60);
 }
 
-/**
- * In benchmark geometry-only mode the legacy A001 contract-confirmation gate is
- * reported separately. But a measured A001 failure is still a model failure:
- * only NOT_RUN/SKIP contract or unsupported-requirement rows are ignored.
- */
-export function isBenchmarkModelBlocker(
-  rule: ValidationResult,
-  benchmarkGeometryOnly: boolean,
-): boolean {
-  if (!benchmarkGeometryOnly) return true;
-  if (rule.rule_id !== "A001") return true;
-  return rule.status === "FAIL" || rule.status === "ERROR";
-}
+export { isBenchmarkModelBlocker };
 
 /** A bounded output cut-off is retryable: the next step can ask for a smaller patch. */
 export function isRetryableRepairError(error: unknown): boolean {
@@ -1550,7 +1538,11 @@ async function runCadJob(
       await demoDelay();
     }
 
-    if (!benchmarkGeometryOnly && hasUnresolvedAssemblyEvidence(finalValidationResults)) {
+    const deliveryDecision = evaluateDeliveryDecision({
+      validationResults: finalValidationResults,
+      benchmarkGeometryOnly,
+    });
+    if (!deliveryDecision.deliverable) {
       const quality = buildJobQuality({
         state: "HUMAN_REVIEW", scadSource: scadCode,
         stlPath: finalArtifacts.stlPath, pngPath: finalArtifacts.pngPath,
@@ -1569,7 +1561,9 @@ async function runCadJob(
         qualityScore:quality.qualityScore, validationReportJson:quality.validationReportJson,
       }});
       sendEvent({state:"HUMAN_REVIEW",step:"validated",
-        message:"Assembly verification requires review. Source, artifacts and measurement details are saved.",
+        message: deliveryDecision.criticalFailures.length > 0
+          ? "Validation blockers require review or repair before export."
+          : "Assembly verification requires review. Source, artifacts and measurement details are saved.",
         validationResults:finalValidationResults,qualityReport:quality.readiness});
       return;
     }

@@ -19,6 +19,7 @@ import {
   validateRenderedArtifacts,
 } from '@/lib/tools/validation-tool'
 import { buildJobQuality } from '@/lib/validation/job-quality'
+import { evaluateDeliveryDecision } from '@/lib/validation/delivery-decision'
 import { recordArtifactVersion } from '@/lib/artifacts/artifact-version'
 import type { ParameterDef, RenderedArtifacts } from '@/lib/harness/types'
 import { ASSEMBLY_REPAIR_CHECKER_VERSION, ASSEMBLY_REPAIR_LEDGER_FIELD, parseStoredRepairEvent } from '@/lib/assembly/repair-ledger'
@@ -270,18 +271,25 @@ export async function POST(
             storedValidationTargets = undefined
           }
           const validationResults = await validateRenderedArtifacts({
+            jobId: id,
             inputRequest: job.inputRequest ?? 'generic part',
             partFamily: job.partFamily,
             scadSource,
             stlFilePath: renderedArtifacts.stlFilePath,
             previewImagePath: renderedArtifacts.pngFilePath,
             wallThickness: parameterState.wallThickness,
+            renderLog: renderedArtifacts.renderLog,
             validationTargets: storedValidationTargets,
+            skipVisual: true,
           })
           appendMotionEvidence(validationResults, { inputRequest: job.inputRequest ?? 'generic part', intentResult: job.intentResult, scadSource })
           const criticalFailures = getCriticalValidationFailures(validationResults)
+          const decision = evaluateDeliveryDecision({
+            validationResults,
+            criticalFailuresOverride: criticalFailures,
+          })
           const quality = buildJobQuality({
-            state: criticalFailures.length > 0 ? 'HUMAN_REVIEW' : 'DELIVERED',
+            state: decision.state,
             scadSource,
             stlPath: renderedArtifacts.stlPath,
             pngPath: renderedArtifacts.pngPath,
@@ -295,26 +303,32 @@ export async function POST(
             validationResults,
           })
 
-          if (criticalFailures.length > 0) {
+          if (!decision.deliverable) {
+            const hasCriticalFailures = decision.criticalFailures.length > 0
             const reviewJob = await execution.update({
               where: { id },
               data: {
                 state: 'HUMAN_REVIEW',
+                completedAt: null,
                 validationResults: JSON.stringify(validationResults),
                 qualityScore: quality.qualityScore,
                 validationReportJson: quality.validationReportJson,
                 executionLogs: appendLog(
                   (await db.job.findUnique({ where: { id } }))?.executionLogs,
                   'HUMAN_REVIEW',
-                  `Applied SCAD rendered artifacts kept for review; validation blockers: ${criticalFailures.map((rule) => `${rule.rule_id} ${rule.rule_name}`).join(', ')}`
+                  hasCriticalFailures
+                    ? `Applied SCAD rendered artifacts kept for review; validation blockers: ${decision.criticalFailures.map((rule) => `${rule.rule_id} ${rule.rule_name}`).join(', ')}`
+                    : `Applied SCAD rendered artifacts kept for review; assembly verification requires review (${decision.reviewReasons.join(', ')})`
                 ),
               },
             })
 
             sendEvent({
               state: 'HUMAN_REVIEW',
-              step: 'validation_failed',
-              message: 'Applied SCAD rendered successfully; validation blockers require review or repair before export.',
+              step: hasCriticalFailures ? 'validation_failed' : 'validated',
+              message: hasCriticalFailures
+                ? 'Applied SCAD rendered successfully; validation blockers require review or repair before export.'
+                : 'Assembly verification requires review. Source, artifacts and measurement details are saved.',
               validationResults,
               qualityReport: quality.readiness,
               job: toPublicJob(reviewJob),
