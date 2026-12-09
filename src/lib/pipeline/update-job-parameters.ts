@@ -7,9 +7,10 @@ import { recordJobOutcomeSafe } from "@/lib/outcome/job-outcome";
 import { writeScadParameters } from "@/lib/tools/scad-parameter-writer";
 import { withSourceParameterMetadata } from "@/lib/tools/scad-parameter-extractor";
 import { renderScadArtifacts, buildRenderFailureLog } from "@/lib/tools/scad-renderer";
-import { clearValidationCache, validateRenderedArtifacts, getCriticalValidationFailures } from "@/lib/tools/validation-tool";
+import { clearValidationCache, validateRenderedArtifacts } from "@/lib/tools/validation-tool";
 import { appendMotionEvidence } from "@/lib/validation/motion-contract";
 import { buildJobQuality } from "@/lib/validation/job-quality";
+import { evaluateDeliveryDecision } from "@/lib/validation/delivery-decision";
 
 export class ParameterValidationError extends Error {
   constructor(public validationErrors: string[]) {
@@ -112,7 +113,8 @@ export async function updateJobParameters(job: Job, parameters: Record<string, u
       validationTargets: parseJson<CadValidationTargets | undefined>(job.validationTargetsJson, undefined), skipVisual: true,
     });
     appendMotionEvidence(results, { inputRequest: job.inputRequest, intentResult: job.intentResult, scadSource: source });
-    const state = getCriticalValidationFailures(results).length ? "HUMAN_REVIEW" : "DELIVERED";
+    const decision = evaluateDeliveryDecision({ validationResults: results });
+    const state = decision.state;
     const quality = buildJobQuality({ state, scadSource: source, stlPath: artifacts.stlPath, pngPath: artifacts.pngPath, validationResults: results });
     const updated = await execution.update({ data: {
       state, validationResults: JSON.stringify(results), qualityScore: quality.qualityScore,

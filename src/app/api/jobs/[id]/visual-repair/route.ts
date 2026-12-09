@@ -2,7 +2,7 @@ import { claimAssemblyExport } from "@/lib/pipeline/assembly-export-lock";
 import { readRequirementContract } from "@/lib/requirements/requirement-contract-record";
 import { confirmedRequirementContext } from "@/lib/requirements/confirmed-context";
 import { JobExecutionConflict } from "@/lib/pipeline/job-execution";
-import { hasUnresolvedAssemblyEvidence } from "@/lib/validation/evidence-status";
+import { evaluateDeliveryDecision } from "@/lib/validation/delivery-decision";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { NextResponse } from "next/server";
@@ -261,10 +261,15 @@ async function handleVisualRepair(
     validationResults.push(visualValidationResult);
 
     const criticalFailures = getCriticalValidationFailures(validationResults);
+    const decision = evaluateDeliveryDecision({
+      validationResults,
+      criticalFailuresOverride: criticalFailures,
+      visualStatus: visualValidationResult.status,
+    });
     const { nextState, repaired, reviewReasons } = resolvePostRepairOutcome(
-      criticalFailures.map((rule) => rule.rule_id),
+      decision.criticalFailures.map((rule) => rule.rule_id),
       visualValidationResult.status,
-      hasUnresolvedAssemblyEvidence(validationResults),
+      decision.unresolvedAssembly,
     );
     const quality = buildJobQuality({
       state: nextState,

@@ -6,6 +6,18 @@ import { canonicalJson } from "@/lib/canonical-json";
 const updates: Array<{ where: { id: string }; data: Record<string, unknown> }> = [];
 let currentJob: Record<string, unknown>;
 let storedRepairEvent: string | null;
+let lastValidateInput: Record<string, unknown> | null = null;
+const defaultValidationResults = () => [
+  {
+    rule_id: "R001",
+    rule_name: "Wall Thickness",
+    level: "ENGINEERING",
+    passed: true,
+    is_critical: true,
+    message: "ok",
+  },
+];
+let nextValidationResults: Array<Record<string, unknown>> = defaultValidationResults();
 const repairRunId = "cbd82405-b059-4867-a3f4-d8999ce46cd9";
 const repairEventId = `assembly-repair:job-apply:${repairRunId}:2:fixture`;
 const hash = (source: string) => createHash("sha256").update(source).digest("hex");
@@ -93,16 +105,10 @@ beforeAll(() => {
     }),
     clearValidationCache: mock(() => undefined),
     getCriticalValidationFailures: mock(() => []),
-    validateRenderedArtifacts: mock(async () => [
-      {
-        rule_id: "R001",
-        rule_name: "Wall Thickness",
-        level: "ENGINEERING",
-        passed: true,
-        is_critical: true,
-        message: "ok",
-      },
-    ]),
+    validateRenderedArtifacts: mock(async (input: Record<string, unknown>) => {
+      lastValidateInput = input;
+      return nextValidationResults;
+    }),
   }));
 });
 
@@ -122,6 +128,8 @@ async function readSseEvents(response: Response) {
 beforeEach(() => {
   updates.length = 0;
   storedRepairEvent = null;
+  lastValidateInput = null;
+  nextValidationResults = defaultValidationResults();
   currentJob = {
     id: "job-apply",
     inputRequest: "phone case",
@@ -220,5 +228,52 @@ describe("manual SCAD apply route", () => {
       "VALIDATED",
       "DELIVERED",
     ]);
+    expect(lastValidateInput).toMatchObject({
+      jobId: "job-apply",
+      skipVisual: true,
+    });
+    expect(lastValidateInput?.renderLog).toBeDefined();
+  });
+
+  test("pauses in HUMAN_REVIEW when assembly evidence A001 is NOT_RUN or ERROR", async () => {
+    const { POST } = await import("@/app/api/jobs/[id]/scad/apply/route");
+    for (const status of ["NOT_RUN", "ERROR"] as const) {
+      updates.length = 0;
+      currentJob = {
+        ...currentJob,
+        state: "DELIVERED",
+        completedAt: new Date("2026-12-08T00:00:00Z"),
+      };
+      nextValidationResults = [
+        ...defaultValidationResults(),
+        {
+          rule_id: "A001",
+          rule_name: "Assembly contract evidence",
+          level: "ENGINEERING",
+          passed: false,
+          status,
+          is_critical: false,
+          message: `Assembly evidence ${status}`,
+        },
+      ];
+      const request = new Request("http://localhost/api/jobs/job-apply/scad/apply", {
+        method: "POST",
+        headers: {
+          "x-agentscad-job-session": "11111111-1111-4111-8111-111111111111",
+        },
+        body: JSON.stringify({
+          scadSource: "wall_thickness = 3;\nmodule part() { cube([1,1,1]); }\npart();",
+        }),
+      });
+
+      const response = await POST(request as never, { params: Promise.resolve({ id: "job-apply" }) });
+      const events = await readSseEvents(response);
+
+      expect(lastValidateInput?.jobId).toBe("job-apply");
+      expect(currentJob.state).toBe("HUMAN_REVIEW");
+      expect(currentJob.completedAt).toBeNull();
+      expect(events.some((event) => event.step === "delivered")).toBe(false);
+      expect(events.at(-1)).toMatchObject({ state: "HUMAN_REVIEW", step: "validated" });
+    }
   });
 });

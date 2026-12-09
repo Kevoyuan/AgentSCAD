@@ -59,7 +59,7 @@ export interface RepairLoopAttempt {
   evidence: { identity: string; assembly: string; motion: string; sourceMotion?: string; requiredDimensionChecks?: AssemblyEvidenceManifest["requiredDimensionChecks"] };
   /** Empty for the original, and for a repair that kept the declaration intact. */
   violations: RepairViolation[];
-  /** False when the declaration was weakened; such an attempt is never measured. */
+  /** False when the declaration was weakened or the measured candidate did not strictly improve on the best retained candidate. */
   accepted: boolean;
   /**
    * Never infer progress from an empty findings array. A proposal that repeated
@@ -107,6 +107,89 @@ const HARD_MAX_ATTEMPTS = 5;
 const MAX_CANDIDATE_SOURCE_BYTES = 256 * 1024;
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export interface RepairCandidateCost {
+  /** Number of actionable measured failures returned by collectAssemblyFindings. */
+  findingCount: number;
+  /** Count of manifest.evidence / requiredDimensionChecks entries in FAIL or ERROR. */
+  failedOrErrorLayerCount: number;
+  /** Count of manifest.evidence / requiredDimensionChecks entries in NOT_RUN. */
+  notRunLayerCount: number;
+  /**
+   * Total out-of-band numeric excess in mm across failed fit and mechanism-dimension checks.
+   * Infinity when a failed numeric check is missing a measured range/value.
+   */
+  numericExcessMm: number;
+}
+
+export function measureCandidateCost(
+  measurement: AssemblyMeasurement,
+  findings: AssemblyFinding[],
+): RepairCandidateCost {
+  const statuses = [
+    ...Object.values(measurement.manifest.evidence ?? {}).map((item) => item?.status),
+    ...(measurement.manifest.requiredDimensionChecks ?? []).map((check) => check.status),
+  ];
+  let failedOrErrorLayerCount = 0;
+  let notRunLayerCount = 0;
+  for (const status of statuses) {
+    if (status === "FAIL" || status === "ERROR") failedOrErrorLayerCount += 1;
+    else if (status === "NOT_RUN") notRunLayerCount += 1;
+  }
+
+  let numericExcessMm = 0;
+  const reqById = new Map((measurement.fitRequirements ?? []).map((req) => [req.connectionId, req]));
+  for (const fit of measurement.manifest.fits ?? []) {
+    if (fit.measuredStatus !== "FAIL") continue;
+    const req = reqById.get(fit.connectionId)?.diametralClearanceMm;
+    if (!req) continue;
+    if (
+      !fit.diametralClearanceMm
+      || !Number.isFinite(fit.diametralClearanceMm.min)
+      || !Number.isFinite(fit.diametralClearanceMm.max)
+    ) {
+      numericExcessMm = Number.POSITIVE_INFINITY;
+      break;
+    }
+    numericExcessMm += Math.max(0, req.min - fit.diametralClearanceMm.min)
+      + Math.max(0, fit.diametralClearanceMm.max - req.max);
+  }
+  if (Number.isFinite(numericExcessMm)) {
+    for (const check of measurement.manifest.requiredDimensionChecks ?? []) {
+      if (check.status !== "FAIL") continue;
+      if (!check.targetMm) continue;
+      if (check.measuredMm === null || !Number.isFinite(check.measuredMm)) {
+        numericExcessMm = Number.POSITIVE_INFINITY;
+        break;
+      }
+      numericExcessMm += Math.max(
+        0,
+        check.targetMm.min - check.measuredMm,
+        check.measuredMm - check.targetMm.max,
+      );
+    }
+  }
+
+  return {
+    findingCount: findings.length,
+    failedOrErrorLayerCount,
+    notRunLayerCount,
+    numericExcessMm,
+  };
+}
+
+export function compareCandidateCost(a: RepairCandidateCost, b: RepairCandidateCost): number {
+  if (a.findingCount !== b.findingCount) return a.findingCount - b.findingCount;
+  if (a.failedOrErrorLayerCount !== b.failedOrErrorLayerCount) {
+    return a.failedOrErrorLayerCount - b.failedOrErrorLayerCount;
+  }
+  if (a.notRunLayerCount !== b.notRunLayerCount) return a.notRunLayerCount - b.notRunLayerCount;
+  if (a.numericExcessMm === b.numericExcessMm) return 0;
+  if (!Number.isFinite(a.numericExcessMm)) return 1;
+  if (!Number.isFinite(b.numericExcessMm)) return -1;
+  if (Math.abs(a.numericExcessMm - b.numericExcessMm) <= 1e-9) return 0;
+  return a.numericExcessMm - b.numericExcessMm;
+}
 
 /**
  * Bind the exact returned bytes when they fit the hard limit. An oversized
@@ -168,6 +251,7 @@ export async function repairMeasuredFailures(input: {
     manifest: measurement.manifest, fitRequirements: measurement.fitRequirements, kinematics: measurement.kinematics,
   });
   let currentScad = input.scad;
+  let bestCost = measureCandidateCost(measurement, findings);
   await record({
     attempt: 0, scadSha256: sha256(currentScad), findings,
     evidence: evidenceOf(measurement.manifest, true), violations: [], accepted: true, phase: "measured",
@@ -299,15 +383,27 @@ export async function repairMeasuredFailures(input: {
     const nextFindings = collectAssemblyFindings({
       manifest: next.manifest, fitRequirements: next.fitRequirements, kinematics: next.kinematics,
     });
+    const nextCost = measureCandidateCost(next, nextFindings);
+    const comparison = compareCandidateCost(nextCost, bestCost);
+    const improved = comparison < 0;
+    const reason = improved
+      ? undefined
+      : comparison > 0
+        ? "Measured candidate regressed compared to the best retained candidate; previous best candidate kept."
+        : "Measured candidate did not improve over the best retained candidate; previous best candidate kept.";
     await record({
       attempt, scadSha256: sha256(proposed), findings: nextFindings,
-      evidence: evidenceOf(next.manifest, true), violations: [], accepted: true, phase: "measured",
+      evidence: evidenceOf(next.manifest, true), violations: [], accepted: improved, phase: "measured",
+      ...(reason ? { reason } : {}),
       ...returnedSource(proposed),
       ...(modelExecution === undefined ? {} : { modelExecution }),
     });
-    measurement = next;
-    findings = nextFindings;
-    currentScad = proposed;
+    if (improved) {
+      measurement = next;
+      findings = nextFindings;
+      currentScad = proposed;
+      bestCost = nextCost;
+    }
 
     if (findings.length === 0) {
       return finish("no-findings", `Attempt ${attempt} closed every measured failure.`);

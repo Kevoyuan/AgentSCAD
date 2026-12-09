@@ -15,6 +15,7 @@ import { normalizeGenerationResult } from "@/lib/harness/structured-output";
 import { parseJsonObject } from "@/lib/harness/structured-output";
 import { sanitizeGeneratedScadSource } from "@/lib/tools/scad-sanitizer";
 import type { ValidationResult } from "@/lib/mesh-validator";
+import { evaluateDeliveryDecision } from "@/lib/validation/delivery-decision";
 import {
   buildVisualReviewPacket,
   type VisualReviewPacket,
@@ -335,17 +336,36 @@ export function resolvePostRepairOutcome(
   visualStatus: ValidationResult["status"],
   assemblyUnresolved = false,
 ): { nextState: "DELIVERED" | "HUMAN_REVIEW"; repaired: boolean; reviewReasons: string[] } {
-  const visualEvaluationErrored = visualStatus === "ERROR";
-  const reviewReasons = [
-    ...criticalFailureRuleIds,
-    ...(visualEvaluationErrored ? ["V001_ERROR"] : []),
-    ...(assemblyUnresolved ? ["A001_UNRESOLVED"] : []),
+  const syntheticResults: ValidationResult[] = [
+    ...criticalFailureRuleIds.map((rule_id) => ({
+      rule_id,
+      rule_name: rule_id,
+      level: "ENGINEERING",
+      passed: false,
+      status: "FAIL" as const,
+      is_critical: true,
+      message: `${rule_id} failed`,
+    })),
+    ...(assemblyUnresolved
+      ? [{
+          rule_id: "A001",
+          rule_name: "Assembly contract evidence",
+          level: "ENGINEERING",
+          passed: false,
+          status: "NOT_RUN" as const,
+          is_critical: true,
+          message: "Assembly evidence unresolved",
+        }]
+      : []),
   ];
-  const repaired = criticalFailureRuleIds.length === 0 && !visualEvaluationErrored && !assemblyUnresolved;
+  const decision = evaluateDeliveryDecision({
+    validationResults: syntheticResults,
+    visualStatus,
+  });
   return {
-    nextState: repaired ? "DELIVERED" : "HUMAN_REVIEW",
-    repaired,
-    reviewReasons,
+    nextState: decision.state,
+    repaired: decision.deliverable,
+    reviewReasons: decision.reviewReasons,
   };
 }
 

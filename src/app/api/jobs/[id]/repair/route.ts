@@ -1,4 +1,4 @@
-import { hasUnresolvedAssemblyEvidence } from "@/lib/validation/evidence-status";
+import { evaluateDeliveryDecision } from "@/lib/validation/delivery-decision";
 import { claimJobExecution, JobExecutionConflict, JobExecutionStopped, type JobExecution } from "@/lib/pipeline/job-execution";
 import { NextResponse } from "next/server";
 import { appendMotionEvidence } from "@/lib/validation/motion-contract";
@@ -183,6 +183,7 @@ export async function POST(
     if (renderSucceeded && stlFilePath) {
       await execution.assertActive();
       revalidationResults = await validateRenderedArtifacts({
+        jobId: id,
         inputRequest: job.inputRequest,
         partFamily: job.partFamily,
         scadSource: sanitized,
@@ -196,9 +197,13 @@ export async function POST(
     }
 
     const criticalFailures = getCriticalValidationFailures(revalidationResults);
-    const requiresReview = criticalFailures.length > 0 || hasUnresolvedAssemblyEvidence(revalidationResults);
+    const decision = evaluateDeliveryDecision({
+      validationResults: revalidationResults,
+      criticalFailuresOverride: criticalFailures,
+    });
+    const requiresReview = !decision.deliverable;
     const quality = buildJobQuality({
-      state: requiresReview ? "HUMAN_REVIEW" : "DELIVERED",
+      state: decision.state,
       scadSource: sanitized,
       stlPath,
       pngPath,
@@ -270,7 +275,9 @@ export async function POST(
           executionLogs: appendLog(
             job.executionLogs,
             "HUMAN_REVIEW",
-            `Repair round ${retryRound} completed but still has critical failures: ${criticalFailures.map((r) => `${r.rule_id}`).join(", ")}`
+            decision.criticalFailures.length > 0
+              ? `Repair round ${retryRound} completed but still has critical failures: ${decision.criticalFailures.map((r) => `${r.rule_id}`).join(", ")}`
+              : `Repair round ${retryRound} completed; assembly verification requires review (${decision.reviewReasons.join(", ")})`
           ),
         },
       });

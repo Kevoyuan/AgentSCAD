@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { repairMeasuredFailures, type AssemblyMeasurement } from "./repair-loop";
+import { expectProperty, integer, runProperty } from "@/lib/testing/property";
+import {
+  compareCandidateCost,
+  measureCandidateCost,
+  repairMeasuredFailures,
+  type AssemblyMeasurement,
+  type RepairCandidateCost,
+} from "./repair-loop";
 import type { AssemblyEvidenceManifest } from "./repair-findings";
 
 const POSE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -296,5 +303,158 @@ describe("the measured repair loop", () => {
     expect(result.attempts[1].candidateScadSource).toBe("cube(2);");
     expect(result.attempts[1].modelExecution).toEqual(usage);
     expect(result.final.manifest.evidence.assembly.status).toBe("FAIL");
+  });
+
+  test("retains the improved candidate when a subsequent repair regresses in finding count", async () => {
+    const manifestWith = (
+      assemblyStatus: "PASS" | "FAIL",
+      disconnected: boolean,
+    ): AssemblyEvidenceManifest => ({
+      evidence: {
+        identity: { status: "PASS", reason: "two distinct parts" },
+        assembly: {
+          status: assemblyStatus === "FAIL" || disconnected ? "FAIL" : "PASS",
+          reason: assemblyStatus === "FAIL" ? "clearance out of band" : "ok",
+        },
+        motion: { status: "PASS", reason: "range sampled" },
+      },
+      contract: { evidenceCurrent: true },
+      partConnectivity: disconnected
+        ? [{ partId: "leaf", status: "FAIL", reason: "separated pieces" }]
+        : [{ partId: "leaf", status: "PASS", reason: "connected" }],
+      fits: [
+        {
+          connectionId: "hinge",
+          status: assemblyStatus,
+          measuredStatus: assemblyStatus,
+          reason: assemblyStatus === "FAIL" ? "outside band" : "in band",
+          diametralClearanceMm: assemblyStatus === "FAIL" ? { min: 0.39, max: 0.41 } : { min: 0.15, max: 0.25 },
+          boreDiameterMm: { min: 6.4, max: 6.4 },
+          shaftDiameterMm: { min: 6, max: 6 },
+        },
+      ],
+    });
+    const measureAt = (scad: string): AssemblyMeasurement => {
+      if (scad === "cube(1);") return { ...measurement("FAIL"), manifest: manifestWith("FAIL", true) };
+      if (scad === "cube(2);") return { ...measurement("FAIL"), manifest: manifestWith("FAIL", false) };
+      return { ...measurement("FAIL"), manifest: manifestWith("FAIL", true) };
+    };
+    const result = await repairMeasuredFailures({
+      originalRequest: "a hinge",
+      scad: "cube(1);",
+      maxAttempts: 2,
+      measure: async (scad) => measureAt(scad),
+      propose: async (_prompt, attempt) => ({ scad: `cube(${attempt + 1});` }),
+    });
+    expect(result.stoppedBecause).toBe("attempt-budget");
+    expect(result.attempts).toHaveLength(3);
+    expect(result.attempts[1]).toMatchObject({ accepted: true, phase: "measured" });
+    expect(result.attempts[2]).toMatchObject({ accepted: false, phase: "measured" });
+    expect(result.attempts[2].reason).toContain("regressed");
+    expect(result.finalScad).toBe("cube(2);");
+    expect(result.findings).toHaveLength(1);
+  });
+
+  test("retains the candidate with smaller numeric clearance excess when finding count ties", async () => {
+    const withClearance = (min: number, max: number): AssemblyMeasurement => ({
+      ...measurement("FAIL"),
+      manifest: measured("FAIL", { min, max }),
+    });
+    const result = await repairMeasuredFailures({
+      originalRequest: "a hinge",
+      scad: "cube(1);",
+      maxAttempts: 2,
+      measure: async (scad) => {
+        if (scad === "cube(1);") return withClearance(0.392, 0.407);
+        if (scad === "cube(2);") return withClearance(0.33, 0.34);
+        return withClearance(0.5, 0.55);
+      },
+      propose: async (_prompt, attempt) => ({ scad: `cube(${attempt + 1});` }),
+    });
+    expect(result.stoppedBecause).toBe("attempt-budget");
+    expect(result.attempts[1].accepted).toBe(true);
+    expect(result.attempts[2].accepted).toBe(false);
+    expect(result.attempts[2].reason).toContain("regressed");
+    expect(result.finalScad).toBe("cube(2);");
+    expect(measureCandidateCost(result.final, result.findings).numericExcessMm).toBeCloseTo(0.04, 6);
+  });
+
+  test("rejects a candidate that turns a PASS layer into NOT_RUN at equal finding count", async () => {
+    const withMotion = (motion: "PASS" | "NOT_RUN"): AssemblyMeasurement => ({
+      ...measurement("FAIL"),
+      manifest: {
+        ...measured("FAIL", { min: 0.392, max: 0.407 }),
+        evidence: {
+          identity: { status: "PASS", reason: "two distinct parts" },
+          assembly: { status: "FAIL", reason: "clearance out of band" },
+          motion: { status: motion, reason: motion === "PASS" ? "range sampled" : "not measured" },
+        },
+      },
+    });
+    const result = await repairMeasuredFailures({
+      originalRequest: "a hinge",
+      scad: "cube(1);",
+      maxAttempts: 1,
+      measure: async (scad) => (scad === "cube(1);" ? withMotion("PASS") : withMotion("NOT_RUN")),
+      propose: async () => ({ scad: "cube(2);" }),
+    });
+    expect(result.stoppedBecause).toBe("attempt-budget");
+    expect(result.attempts[1].accepted).toBe(false);
+    expect(result.attempts[1].reason).toContain("regressed");
+    expect(result.finalScad).toBe("cube(1);");
+    expect(result.final.manifest.evidence.motion.status).toBe("PASS");
+  });
+
+  test("subsequent repair attempt builds from the retained best candidate rather than a rejected regression", async () => {
+    const seenCurrentScads: string[] = [];
+    const manifestWith = (disconnected: boolean): AssemblyEvidenceManifest => ({
+      ...measured("FAIL"),
+      partConnectivity: disconnected
+        ? [{ partId: "leaf", status: "FAIL", reason: "separated pieces" }]
+        : [{ partId: "leaf", status: "PASS", reason: "connected" }],
+    });
+    const result = await repairMeasuredFailures({
+      originalRequest: "a hinge",
+      scad: "cube(1);",
+      maxAttempts: 2,
+      measure: async (scad) => {
+        if (scad === "cube(1);") return { ...measurement("FAIL"), manifest: manifestWith(false) };
+        if (scad === "cube(2);") return { ...measurement("FAIL"), manifest: manifestWith(true) };
+        return measurement("PASS");
+      },
+      propose: async (_prompt, attempt, context) => {
+        seenCurrentScads.push(context?.currentScad ?? "");
+        return { scad: attempt === 1 ? "cube(2);" : "cube(3);" };
+      },
+    });
+    expect(result.stoppedBecause).toBe("no-findings");
+    expect(result.attempts[1].accepted).toBe(false);
+    expect(result.attempts[2].accepted).toBe(true);
+    expect(seenCurrentScads).toEqual(["cube(1);", "cube(1);"]);
+    expect(result.finalScad).toBe("cube(3);");
+  });
+
+  test("compareCandidateCost satisfies strict weak ordering and transitivity", () => {
+    const sampleCost = (rng: () => number): RepairCandidateCost => ({
+      findingCount: integer(rng, 0, 4),
+      failedOrErrorLayerCount: integer(rng, 0, 5),
+      notRunLayerCount: integer(rng, 0, 5),
+      numericExcessMm: rng() < 0.15 ? Number.POSITIVE_INFINITY : integer(rng, 0, 200) / 1000,
+    });
+    runProperty(
+      "compareCandidateCost strict weak ordering",
+      400,
+      (rng) => [sampleCost(rng), sampleCost(rng), sampleCost(rng)] as const,
+      ([a, b, c]) => {
+        expectProperty(compareCandidateCost(a, a) === 0, "irreflexivity violated");
+        expectProperty(
+          Math.sign(compareCandidateCost(a, b)) === -Math.sign(compareCandidateCost(b, a)),
+          "antisymmetry violated",
+        );
+        if (compareCandidateCost(a, b) <= 0 && compareCandidateCost(b, c) <= 0) {
+          expectProperty(compareCandidateCost(a, c) <= 0, "transitivity violated");
+        }
+      },
+    );
   });
 });
