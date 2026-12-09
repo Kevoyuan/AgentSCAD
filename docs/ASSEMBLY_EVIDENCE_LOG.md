@@ -5775,3 +5775,15 @@ acceptance.
   - Sequential benchmarks (`--self-check --json /tmp/...`): `bench/gear` **`0.65 s`** (`1/4/1`), `bench/planetary` **`0.54 s`** (`1/3`, `0.44 s` warm), `bench/planetary3` **`0.62 s`**, `bench/slider` **`2.70 s`** (`3/14/0`), `bench/v8` **`6.12 s`** (`3/16/2`), `cad:eval:slider-crank` **`0.48 s`** (`PASS`). `bun run audit:bench-reports` returned **`MATCH`** comparing `CONCURRENCY=1` vs default concurrency on both `planetary3` and `v8`.
 - **Measurement scope**:
   - These timings and checks measure digital STL mesh generation, surface comparison, section ray casting, and kinematic path sampling under the configured local OpenSCAD daemon and Python validator environment; physical printability, assembly forces, friction, and endurance remain outside automated verification scope.
+
+## 2026-12-09 — Unified delivery gating and monotonic repair retention
+
+- **Change and follow-up**:
+  - PR #85 (merge commit `aa763f5`) contained `11416df` ("Unify delivery gating and enforce monotonic assembly repair retention"): initial generation, parameter rebuilds, manual SCAD edits, repair routes and SCAD apply now share `evaluateDeliveryDecision`; a HUMAN_REVIEW transition clears `completedAt`; repair candidates are retained only when they strictly improve the measured cost, so a candidate cannot trade one failure layer for another.
+  - Follow-up `ed88dc3` aligned two pre-existing native tests with those policies instead of weakening either check: the dual-hole parameter rebuild now asserts `HUMAN_REVIEW`, asserts that part export returns 409 while A001 hinge-fit is `NOT_RUN`, then simulates reviewer acceptance before measuring the rebuilt bores; the slider-crank repair test now asserts that a source-pose regression is recorded and rejected, with the originally blocked source retained for the next proposal.
+- **Verified gate** (macOS arm64 Apple M2, native OpenSCAD `2026.10.11`, Manifold):
+  - `DATABASE_URL="file:/private/var/folders/.../agentscad-gate.db" bun run merge:check`: exited `0`; `typecheck` passed, `test:unit` passed (**1590 pass, 4 pre-existing skip, 0 fail** across 246 files in `43.34 s`), all 19 `test:openscad` suites passed (**84 pass, 4 pre-existing skip, 0 fail** across 88 tests in `74.00 s`), and `next build` succeeded.
+  - `bun run lint`: exited `0`.
+  - `db:push` against a fresh temporary SQLite database is required before the gate; running `test:openscad` without `DATABASE_URL` fails the A001 contract test at Prisma initialization and is not a product failure.
+- **Measurement scope**:
+  - These results verify the delivery state machine, blocked export path, repair-candidate ordering, and sampled digital mesh geometry. They do not establish physical fit, manufacturing tolerance, print behavior, or user acceptance.
