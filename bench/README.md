@@ -139,7 +139,9 @@ V8 is still the **destination**. It cannot be the **scale**.
 ## 4. What runs today
 
 ```bash
-bun run bench:all             # the 13-family native gate; writes bench/matrix.json
+bun run bench:core            # default release gate
+bun run bench:extended        # additional mechanism checks
+bun run bench:all             # full 13-family gate, writes bench/matrix.json
 bun run bench:ladder          # score recorded trial reports (no model, no render, no spend)
 bun run bench:ladder --json out.json
 bun run bench:assembly        # the geometry benchmark over all submissions
@@ -157,23 +159,29 @@ report before the matrix reads it.
 
 ### On-demand benchmark workflow
 
-The full gate is CPU-bound and serial on one host: about 150–185 family-minutes
-depending on host load, with v8 (66–88 minutes) and thread (38–42) the long poles.
-Do not run it after every edit. The practical loop is:
+| Gate | Families | When to run |
+| --- | --- | --- |
+| `bun run bench:core` | assembly, slider, v8, product | Routine release candidates |
+| `bun run bench:extended` | gear, l4, planetary, thread, cam | Releases affecting these mechanisms and periodic reviews |
+| `bun run bench:all` | All 13, including twin, vtwin, declaration and planetary3 | Major releases, periodic full reviews and published full benchmark updates |
+
+Core and extended runs each archive their checkpoint, per-family reports and
+`result.json` under `.agentscad/bench-matrix-runs/run-*/`. Their result includes
+the selected families and the families outside scope. Only full runs and
+explicit family refreshes write the public matrix and canonical family reports.
+A recorded full matrix can carry older rows after a refresh, as described below.
 
 ```bash
-bun run bench:test             # bench schema/unit tests, ~1–2 s
-bun run bench:quick            # bench tests + typecheck, ~15 s
-bun run bench:smoke            # changed families only: one reference submission each
-bun run bench:all              # full gate, run it in the background at a batch/release point
+bun run bench:test
+bun run bench:quick
+bun run bench:smoke
+bun run bench:core --dry-run    # print the plan without rendering
 ```
 
-`bench:smoke` derives the affected families from `HEAD~1..HEAD` (or an explicit `BENCH_BASE_SHA`) and validates a single reference submission per family; an empty base or
-`BENCH_SMOKE_DRY_RUN=1` prints the plan only. It is a regression smoke, not a gate:
-only a full `bench:all` run on the exact tree can update the published matrix.
-
-Run the benchmark commands on demand during development or release evaluation.
-Use the serial full run to publish the aggregate `bench/matrix.json`.
+`bench:smoke` derives the affected families from `HEAD~1..HEAD` (or an explicit
+`BENCH_BASE_SHA`) and validates one reference submission per family. An empty
+base or `BENCH_SMOKE_DRY_RUN=1` prints the plan. Use a full run on the exact
+candidate tree to publish fresh evidence for all 13 families.
 
 When only one family's bench sources change, the published matrix can be refreshed
 without re-rendering all thirteen families:
@@ -189,7 +197,7 @@ untouched family row over verbatim, and records the refreshed families and the b
 matrix timestamp. Carried rows require matching freeze and archived report digests.
 Legacy, changed-freeze, and missing or modified report rows are unverified. If
 there are unverified rows and no current self-check failure, the matrix reports
-`NOT_RUN` and exits nonzero. The release gate requires a full run on the exact tree.
+`NOT_RUN` and exits nonzero. Use a full run on the exact tree when review requires fresh evidence for all thirteen families.
 
 A **zero-cost rejudge** replays retained product-trial sources through the current
 judge without any model call and prints the bench layer model over that sample:
@@ -310,9 +318,9 @@ The aggregate gate applies one contract to every family:
 The current unsupported list is a triage record, not a permanent exemption. Remove an entry
 when the checker can measure the missing feature or refusal as `FAIL`.
 
-The aggregate `bench:all` gate is authoritative. The per-family `:check` scripts still print
-their historical inline status; they are being converged to the same contract. Use
-`bench:all` for the public gate and the matrix.
+The aggregate gates apply this contract to every selected family. The per-family
+`:check` scripts still print their historical inline status. Use `bench:all` to
+produce a fresh public matrix.
 
 This is a public self-check gate, not independent hidden evaluation, model ability,
 physical function or user acceptance. Per-family case and layer counts are in the

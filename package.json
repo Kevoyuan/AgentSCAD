@@ -65,6 +65,8 @@
     "bench:twin:check": "bun bench/twin/run.ts --self-check",
     "bench:vtwin": "bun bench/vtwin/run.ts",
     "bench:vtwin:check": "bun bench/vtwin/run.ts --self-check",
+    "bench:core": "bun bench/all.ts --tier core",
+    "bench:extended": "bun bench/all.ts --tier extended",
     "bench:all": "bun bench/all.ts",
     "bench:declaration": "bun bench/declaration/run.ts",
     "bench:declaration:check": "bun bench/declaration/run.ts --self-check",

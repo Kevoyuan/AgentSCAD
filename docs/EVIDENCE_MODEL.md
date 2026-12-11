@@ -45,7 +45,8 @@ The 13-family matrix currently records 426 passed layers out of 624 observed. Th
 
 ### Benchmark self-check
 
-The aggregate 13-family gate applies one contract:
+The core, extended and full benchmark gates apply the same self-check contract
+to every selected family.
 
 - A reference submission must be `PASS`.
 - An adversarial submission is rejected only when it is measured as `FAIL`.
@@ -54,6 +55,11 @@ The aggregate 13-family gate applies one contract:
 - A case in `bench/unsupported-adversarial.json` is reported as unsupported, never as rejected.
 
 The unsupported list is a triage record. Remove an entry when the checker can measure the missing feature or refusal as `FAIL`.
+
+The default release gate is `bench:core`. The core and extended gates archive
+fresh reports for their selected families and list the families outside their
+scope. A scoped PASS covers that run's families. Major releases and publication
+of a fresh 13-family matrix require `bench:all`.
 
 ## Product delivery
 

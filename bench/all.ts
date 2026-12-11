@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Runs every public bench family's self-check and writes one aggregate matrix.
+ * Runs selected public benchmark self-checks and archives the aggregate result.
  * Each child writes to a new run directory. The checkpoint survives an
  * interrupted run and identifies the families that still lack evidence.
  */
@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { canonicalJson, sha256Hex } from "../src/lib/canonical-json";
 
-import { FAMILIES } from "./families";
+import { BENCHMARK_TIERS, FAMILIES } from "./families";
 import { verifyPublicFreeze } from "./public-freeze";
 import type { PublicTaskDigest } from "./public-task-digests";
 import { evaluateSelfCheck, formatSelfCheckLine, unmatchedUnsupportedCases, type SelfCheckRow } from "./self-check";
@@ -154,24 +154,51 @@ async function writeAtomic(file: string, data: string | Buffer, runId: string): 
   await rename(temporary, file);
 }
 
-async function main(): Promise<void> {
-  const bun = Bun.which("bun") ?? process.execPath;
-  const requested: string[] = [];
-  for (let index = 0; index < process.argv.length; index += 1) {
-    if (process.argv[index] === "--family") {
-      const name = process.argv[index + 1];
-      if (!name) throw new Error("--family requires a family name");
-      requested.push(name);
-      index += 1;
+export function planBenchmarkRun(args: readonly string[]) {
+  let tier: keyof typeof BENCHMARK_TIERS | undefined;
+  let dryRun = false;
+  const requested = new Set<string>();
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--tier") {
+      if (tier) throw new Error("Specify --tier only once.");
+      const value = args[++index];
+      if (value !== "core" && value !== "extended") throw new Error("--tier requires core or extended.");
+      tier = value;
+    } else if (arg === "--family") {
+      const value = args[++index];
+      if (!FAMILIES.some(({ family }) => family === value)) throw new Error(`Unknown or missing --family: ${value ?? ""}`);
+      requested.add(value);
+    } else {
+      throw new Error(`Unknown benchmark option: ${arg}`);
     }
   }
-  for (const name of requested) {
-    if (!FAMILIES.some((item) => item.family === name)) throw new Error(`Unknown family: ${name}`);
+  if (tier && requested.size) throw new Error("--tier cannot be combined with --family.");
+  const selected: ReadonlySet<string> = tier ? new Set(BENCHMARK_TIERS[tier]) : requested;
+  const planned = FAMILIES.filter(({ family }) => selected.size === 0 || selected.has(family));
+  const scope = tier ? {
+    tier,
+    selectedFamilies: planned.map(({ family }) => family),
+    omittedFamilies: FAMILIES.filter(({ family }) => !selected.has(family)).map(({ family }) => family),
+  } : null;
+  return { planned, scope, refreshing: !tier && requested.size > 0 && planned.length < FAMILIES.length, dryRun };
+}
+
+async function main(): Promise<void> {
+  const { planned, scope, refreshing, dryRun } = planBenchmarkRun(process.argv.slice(2));
+  if (dryRun) {
+    console.log(JSON.stringify({
+      mode: scope?.tier ?? (refreshing ? "family-refresh" : "full"),
+      families: planned.map(({ family }) => family),
+      writesPublicMatrix: scope === null,
+    }, null, 2));
+    return;
   }
-  const selected = new Set(requested);
-  const refreshing = selected.size > 0 && selected.size < FAMILIES.length;
+  const bun = Bun.which("bun") ?? process.execPath;
   if (refreshing) {
-    console.log(`Family-refresh mode: ${requested.join(", ")}; other rows are carried from the recorded full gate.`);
+    console.log(`Family-refresh mode: ${planned.map(({ family }) => family).join(", ")}; other rows are carried from the recorded full gate.`);
   }
   const matrixPath = path.join(process.cwd(), "bench", "matrix.json");
   let baseMatrix: { schemaVersion?: string; generatedAt?: string; families?: FamilyRow[] } | null = null;
@@ -188,7 +215,6 @@ async function main(): Promise<void> {
   const directory = await mkdtemp(path.join(runRoot, "run-"));
   const runId = path.basename(directory);
   const checkpoint = path.join(directory, "matrix.json");
-  const planned = FAMILIES.filter(({ family }) => selected.size === 0 || selected.has(family));
   const progress = planned.map(({ family }) => ({ family, state: "NOT_RUN" as "NOT_RUN" | "STARTED" | "FINISHED" }));
   const rows: FamilyRow[] = [];
   const seenAdversarialCases: SelfCheckRow[] = [];
@@ -197,6 +223,7 @@ async function main(): Promise<void> {
   const writeCheckpoint = async () => {
     await writeAtomic(checkpoint, `${JSON.stringify({
       schemaVersion: "bench-matrix.checkpoint.v1", publicFreeze, startedAt, progress, families: rows,
+      ...(scope && { scope }),
     }, null, 2)}\n`, runId);
   };
   await writeCheckpoint();
@@ -235,7 +262,7 @@ async function main(): Promise<void> {
     rows.push(row);
     progress[index].state = "FINISHED";
     await writeCheckpoint();
-    if (bytes && !problem) await writeAtomic(path.resolve(item.report), bytes, runId);
+    if (!scope && bytes && !problem) await writeAtomic(path.resolve(item.report), bytes, runId);
     console.log(`[${row.selfCheck ? "ok" : "FAIL"}] ${item.family} (${Math.round(performance.now() - started)} ms) — ${row.lastLine}`);
     if (!row.selfCheck) {
       if (problem) console.error(problem);
@@ -265,17 +292,25 @@ async function main(): Promise<void> {
   const provenance: MatrixProvenance = refreshing
     ? { mode: "family-refresh", refreshedFamilies: rows.map((row) => row.family), baseGeneratedAt: baseMatrix?.generatedAt ?? null }
     : { mode: "full", refreshedFamilies: [], baseGeneratedAt: null };
-  await mkdir(path.dirname(matrixPath), { recursive: true });
   const finalReport = `${JSON.stringify({
-    schemaVersion: "bench-matrix.v1", generatedAt: new Date().toISOString(), overall, families: merged,
-    failures: failures.map((row) => row.family), provenance, runId, publicFreeze, unverifiedFamilies: unverified,
+    ...(scope ? { schemaVersion: "bench-scoped-gate.v1", scope } : { schemaVersion: "bench-matrix.v1", provenance }),
+    generatedAt: new Date().toISOString(), overall, families: merged,
+    failures: failures.map((row) => row.family), runId, publicFreeze, unverifiedFamilies: unverified,
     unsupportedRegistryUnmatched: staleUnsupported,
   }, null, 2)}\n`;
-  await writeAtomic(path.join(directory, "result.json"), finalReport, runId);
-  await writeAtomic(matrixPath, finalReport, runId);
-  console.log(`\noverall: ${overall}${failures.length ? ` (${failures.map((row) => row.family).join(", ")})` : ""}`);
-  console.log(`provenance: ${provenance.mode}${provenance.mode === "family-refresh" ? ` (${provenance.refreshedFamilies.join(", ")}; base ${provenance.baseGeneratedAt})` : ""}`);
-  console.log(`matrix: ${path.relative(process.cwd(), matrixPath)}`);
+  const resultPath = path.join(directory, "result.json");
+  await writeAtomic(resultPath, finalReport, runId);
+  if (!scope) {
+    await mkdir(path.dirname(matrixPath), { recursive: true });
+    await writeAtomic(matrixPath, finalReport, runId);
+  }
+  console.log(`\n${scope ? `${scope.tier} gate` : "overall"}: ${overall}${failures.length ? ` (${failures.map((row) => row.family).join(", ")})` : ""}`);
+  if (scope) {
+    console.log(`Outside this gate: ${scope.omittedFamilies.join(", ")}`);
+  } else {
+    console.log(`provenance: ${provenance.mode}${provenance.mode === "family-refresh" ? ` (${provenance.refreshedFamilies.join(", ")}; base ${provenance.baseGeneratedAt})` : ""}`);
+  }
+  console.log(`result: ${path.relative(process.cwd(), scope ? resultPath : matrixPath)}`);
   if (overall !== "PASS") process.exitCode = 1;
 }
 if (import.meta.main) await main();

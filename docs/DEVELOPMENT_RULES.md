@@ -111,6 +111,13 @@ unobservable, retessellated, and truly changed geometry separate.
 
 - The benchmark ladder is the 13 family gates: assembly, gear, slider, l4, twin, vtwin,
   declaration, v8, planetary, planetary3, product, thread, cam.
+- Run `bun run bench:core` on the release candidate for routine releases.
+- Run `bun run bench:extended` when a release affects those mechanisms and during
+  periodic benchmark reviews.
+- Run `bun run bench:all` for major releases, periodic full reviews and updates to
+  the published full benchmark. A passing full gate covers both scoped gates.
+  Scoped gates archive their own evidence under
+  `.agentscad/bench-matrix-runs/`.
 - A new family or new capability needs:
   - at least one reference that must pass;
   - adversarial submissions that must be rejected;
