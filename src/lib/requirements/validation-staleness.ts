@@ -9,7 +9,7 @@ export function staleAssemblyValidation(serialized: string | null, contractSha25
     if (!value || typeof value !== "object" || value.rule_id !== "A001") return value;
     changed = true;
     const previous = value.staleAssemblyValidation ?? { status: value.status ?? null, passed: value.passed, message: value.message };
-    return { ...value, status: "NOT_RUN", passed: false,
+    return { ...value, assemblyDeliveryAdvisory: undefined, status: "NOT_RUN", passed: false,
       message: "Confirmed requirements changed. Assembly evidence is stale; run the checks again.",
       staleAssemblyValidation: previous, invalidatedByContractSha256: contractSha256 };
   });

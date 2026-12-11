@@ -94,13 +94,13 @@ describe("hole acceptance regressions", () => {
 test("structured hole targets override prose and validate untrusted numbers", () => {
   const data = { isWatertight: true, genus: 1 } as any;
   const target = { expected_bbox: [], required_feature_checks: ["one hole"], forbidden_failure_modes: [] };
-  expect(checkHoleTargets(data, { ...target, expected_through_holes: 4 }).status).toBe("FAIL");
-  expect(checkHoleTargets(data, { ...target, expected_through_holes: 1 }).status).toBe("PASS");
-  expect(checkHoleTargets(data, { ...target, expected_through_holes: 0 }).status).toBe("FAIL");
-  expect(checkHoleTargets({ ...data, genus: 0 }, { ...target, expected_through_holes: 0 }).status).toBe("PASS");
-  expect(checkHoleTargets({ ...data, genus: 5 }, { ...target, expected_through_holes: 4 }).status).toBe("FAIL");
+  expect(checkHoleTargets(data, { ...target, expected_through_holes: 4 })?.status).toBe("FAIL");
+  expect(checkHoleTargets(data, { ...target, expected_through_holes: 1 })?.status).toBe("PASS");
+  expect(checkHoleTargets(data, { ...target, expected_through_holes: 0 })?.status).toBe("FAIL");
+  expect(checkHoleTargets({ ...data, genus: 0 }, { ...target, expected_through_holes: 0 })?.status).toBe("PASS");
+  expect(checkHoleTargets({ ...data, genus: 5 }, { ...target, expected_through_holes: 4 })?.status).toBe("FAIL");
   for (const invalid of [null, "4", 1.5, -1, Infinity]) {
-    expect(checkHoleTargets(data, { ...target, expected_through_holes: invalid as any }).status).toBe("ERROR");
+    expect(checkHoleTargets(data, { ...target, expected_through_holes: invalid as any })?.status).toBe("ERROR");
   }
   expect(inferExpectedMinimumHoleCount(["四个盲孔和两个通孔"])).toBe(2);
 });

@@ -49,6 +49,7 @@ export async function validateAssemblyArtifact(input: {
       rule_name: "Assembly contract evidence",
       level: "ENGINEERING",
       status: "SKIP",
+      assemblyDeliveryAdvisory: true,
       passed: true,
       is_critical: false,
       message: "Not applicable to the CADAM visual profile; this profile does not claim functional assembly.",
@@ -56,16 +57,11 @@ export async function validateAssemblyArtifact(input: {
   }
   const extracted = extractEmbeddedAssemblySpec(input.scadSource);
   const derived = deriveRequirementContract({ request: input.inputRequest });
-  const requiresAssembly = derived.requirements.some(requirement =>
-    requirement.id === "assembly-path" || requirement.id === "disassembly-path"
-    || (requirement.id === "distinct-exported-parts" && requirement.expected.kind === "equals" && Number(requirement.expected.value) > 1));
-  if (extracted.status === "absent" && !requiresAssembly) return [];
   const row = (status: AssemblyValidationResult["status"], message: string): AssemblyValidationResult => ({
     rule_id: "A001", rule_name: "Assembly contract evidence", level: "ENGINEERING",
     status, passed: status === "PASS", is_critical: true, message,
   });
-  if (extracted.status !== "valid") {
-    if(extracted.status==="absent")return [row("FAIL","The requested assembly has no embedded assembly declaration. Preserve all required parts and provide complete selectors, placements, connections and operations.")];
+  if (extracted.status === "invalid") {
     try {
       const {report}=await diagnose({scadSource:input.scadSource,signal:input.signal});
       return [{...row("FAIL",`${extracted.reason}\n${summarizeAssemblySourceDiagnostics(report)}`),assemblyDiagnostics:report}];
@@ -79,8 +75,29 @@ export async function validateAssemblyArtifact(input: {
     const benchmarkGeometryOnly = process.env.AGENTSCAD_BENCHMARK_GEOMETRY_ONLY === "1";
     const contract = benchmarkGeometryOnly ? derived : (record?.contract ?? derived);
     const confirmed = benchmarkGeometryOnly ? true : record?.evidenceCurrent === true;
+    const explicitRequirements = requirementsInScope(contract).filter(requirement =>
+      requirement.layer !== "intent" && requirement.required && requirement.applicable && requirement.provenance !== "default");
+    const unresolvedRequirements = benchmarkGeometryOnly ? [] : unknownsInScope(withDerivedUnknowns(contract, derived));
+    // A stated clearance without a usable band is still a requested fit check.
+    // Generic hinge-fit, retention and other inferred questions remain visible.
+    const missingRequestedInput = unresolvedRequirements.some(unknown => unknown.id === "clearance-tolerance" || unknown.id === "units");
+    if (extracted.status === "absent") {
+      const requiresAssembly = (contract.intent.kind !== "single-part"
+        && unresolvedRequirements.some(unknown => unknown.id === "clearance-tolerance"))
+        || explicitRequirements.some(requirement =>
+          ["assembly-path", "disassembly-path"].includes(requirement.id)
+          || (!benchmarkGeometryOnly && (requirement.layer === "motion" || requirement.layer === "assembly")
+            && (contract.intent.kind !== "single-part" || requirement.provenance === "confirmed"))
+          || (requirement.id === "distinct-exported-parts" && requirement.expected.kind === "equals" && Number(requirement.expected.value) > 1));
+      return requiresAssembly
+        ? [row("FAIL", "The requested assembly has no embedded assembly declaration. Preserve all required parts and provide complete selectors, placements, connections and operations.")]
+        : [];
+    }
     const spec = extracted.spec;
-    if (spec.instances.length > 8) return [row("NOT_RUN", "Automatic assembly verification is bounded to eight instances. Use explicit verification for this assembly.")];
+    if (spec.instances.length > 8) return [{
+      ...row("NOT_RUN", "Automatic assembly verification is bounded to eight instances. Use explicit verification for this assembly."),
+      ...(!explicitRequirements.length && !missingRequestedInput ? { assemblyDeliveryAdvisory: true } : {}),
+    }];
     const hinge = spec.connections.length === 1 && spec.connections[0].type === "revolute"
       && spec.connections[0].boreInstanceId && contract.intent.kind === "revolute-hinge";
     const clearance = contract.requirements.some(requirement => requirement.id === "diametral-clearance" && requirement.required && requirement.applicable);
@@ -93,17 +110,20 @@ export async function validateAssemblyArtifact(input: {
       options: { signal: input.signal },
     });
     const layers = new Set(["identity", "reconstruction", "assembly"]);
+    const layerForRequirement = new Map<string, "assemblyPath" | "disassembly" | "motion">([
+      ["assembly-path", "assemblyPath"],
+      ["disassembly-path", "disassembly"],
+      ["sampled-motion", "motion"],
+    ] as const);
     for (const requirement of contract.requirements.filter(item => item.required && item.applicable)) {
-      if (requirement.id === "assembly-path") layers.add("assemblyPath");
-      if (requirement.id === "disassembly-path") layers.add("disassembly");
-      if (requirement.id === "sampled-motion") layers.add("motion");
+      const layer = layerForRequirement.get(requirement.id);
+      if (layer) layers.add(layer);
     }
     if (spec.connections.some(connection => connection.type === "revolute")) layers.add("jointFrames");
     const evidence = prepared.manifest.evidence;
     const selected = Object.entries(evidence).filter(([layer]) => layers.has(layer));
     const disconnected = prepared.manifest.partConnectivity.filter(part => part.status === "FAIL");
     const unresolvedParts = prepared.manifest.partConnectivity.filter(part => part.status !== "PASS");
-    const unresolvedRequirements = benchmarkGeometryOnly ? [] : unknownsInScope(withDerivedUnknowns(contract, derived));
     const uncheckedRequirements = benchmarkGeometryOnly ? [] : unverifiedAssemblyRequirements(contract);
     const benchmarkIgnored = benchmarkGeometryOnly
       ? [
@@ -111,7 +131,24 @@ export async function validateAssemblyArtifact(input: {
           ...unverifiedAssemblyRequirements(contract).map(requirement => `requirement ${requirement.id} ignored for benchmark: no automatic assertion is implemented.`),
         ]
       : [];
-    const assertions = assessAssemblyRequirements(contract, spec, prepared);
+    const assertions = assessAssemblyRequirements(contract, spec, prepared, {
+      useMeasuredIdentityForRequestedCount: !benchmarkGeometryOnly,
+    });
+    const assertionById = new Map(assertions.map(assertion => [assertion.id, assertion]));
+    const unsupportedIds = new Set(uncheckedRequirements.map(requirement => requirement.id));
+    const missingRequestedChecks = explicitRequirements.filter(requirement => {
+      if (unsupportedIds.has(requirement.id)) return true;
+      const layer = layerForRequirement.get(requirement.id);
+      if (layer) return evidence[layer]?.status !== "PASS";
+      if (assertionById.get(requirement.id)?.status !== "PASS") return true;
+      if (requirement.id !== "diametral-clearance") return false;
+      // The sampled clearance must be tied to the named bore on each declared
+      // fit connection. Unrelated reconstruction or joint gaps stay advisory.
+      return spec.connections.some(connection =>
+        (connection.type === "revolute" || connection.type === "prismatic") && connection.boreInstanceId
+        && !prepared.fits.some(fit => fit.connectionId === connection.id
+          && fit.status === "PASS" && fit.boreIdentity.status === "BOUND"));
+    });
     const status = composeAssemblyStatus({
       selectedStatuses: selected.map(([, item]) => item.status),
       expectedLayerCount: layers.size,
@@ -119,7 +156,10 @@ export async function validateAssemblyArtifact(input: {
       unresolvedPartCount: unresolvedParts.length,
       unresolvedRequirementCount: unresolvedRequirements.length,
       uncheckedRequirementCount: uncheckedRequirements.length,
-      assertionStatuses: assertions.map((item) => item.status),
+      assertionStatuses: [
+        ...assertions.map(item => item.status),
+        ...unresolvedParts.filter(part => part.status === "ERROR").map(part => part.status),
+      ],
     });
     const findings = collectAssemblyFindings({ manifest: prepared.manifest, kinematics: prepared.kinematics });
     const details = selected.map(([layer, item]) => `${layer} ${item.status}: ${item.reason}`);
@@ -130,7 +170,12 @@ export async function validateAssemblyArtifact(input: {
     details.push(...assertions.map(assertion => `requirement ${assertion.id} ${assertion.status}: ${assertion.reason}`));
     if (benchmarkGeometryOnly) details.push("Benchmark geometry-only: contract confirmation and unimplemented requirements are ignored for this verdict.");
     details.push("Digital evidence only: this verdict does not establish physical function, manufacturing tolerance or user acceptance.");
+    if (!benchmarkGeometryOnly && missingRequestedChecks.length) {
+      details.push(`Delivery needs evidence for: ${missingRequestedChecks.map(requirement => requirement.id).join(", ")}.`);
+    }
+    const advisory = status === "NOT_RUN" && !missingRequestedInput && missingRequestedChecks.length === 0;
     return [{ ...row(status, [...details, ...findings.map(finding => finding.message)].join("\n")),
+      ...(advisory ? { assemblyDeliveryAdvisory: true } : {}),
       assemblyEvidence: { sourceSha256: createHash("sha256").update(input.scadSource).digest("hex"), manifest: prepared.manifest, requirements: assertions } }];
   } catch (error) {
     input.signal?.throwIfAborted();

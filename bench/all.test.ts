@@ -1,8 +1,36 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { FAMILIES, formatMatrix, mergeFamilyRows, reportFreezeProblem, summarizeReport, unboundFamilies, type FamilyRow } from "./all";
+import { FAMILIES, formatMatrix, mergeFamilyRows, planBenchmarkRun, reportFreezeProblem, summarizeReport, unboundFamilies, type FamilyRow } from "./all";
 import { evaluateSelfCheck, unmatchedUnsupportedCases } from "./self-check";
+
+describe("benchmark gate selection", () => {
+  test("selects independent tiers and keeps the remaining families in the full gate", () => {
+    const core = planBenchmarkRun(["--tier", "core", "--dry-run"]);
+    const extended = planBenchmarkRun(["--tier", "extended"]);
+    const full = planBenchmarkRun([]);
+    expect(core.dryRun).toBe(true);
+    expect(core.scope?.selectedFamilies).toEqual(["assembly", "slider", "v8", "product"]);
+    expect(extended.scope?.selectedFamilies).toEqual(["gear", "l4", "planetary", "thread", "cam"]);
+    expect(full.planned.map(({ family }) => family)).toEqual(FAMILIES.map(({ family }) => family));
+    expect(full.scope).toBeNull();
+    expect(core.refreshing).toBe(false);
+    expect(extended.refreshing).toBe(false);
+    expect(core.scope?.omittedFamilies).toContain("twin");
+    expect(extended.scope?.omittedFamilies).toContain("v8");
+  });
+
+  test("preserves family refresh and rejects mistyped or ambiguous gate arguments", () => {
+    const refresh = planBenchmarkRun(["--family", "slider", "--family", "gear"]);
+    expect(refresh.refreshing).toBe(true);
+    expect(refresh.scope).toBeNull();
+    expect(refresh.planned.map(({ family }) => family)).toEqual(["gear", "slider"]);
+    for (const args of [
+      ["--tier", "extra"], ["--tier"], ["--family"], ["--family", "missing"], ["--famliy", "gear"],
+      ["--tier", "core", "--tier", "extended"], ["--tier", "core", "--family", "gear"],
+    ]) expect(() => planBenchmarkRun(args)).toThrow();
+  });
+});
 
 describe("bench matrix", () => {
   test("counts references, adversarial and layer coverage from cases", () => {

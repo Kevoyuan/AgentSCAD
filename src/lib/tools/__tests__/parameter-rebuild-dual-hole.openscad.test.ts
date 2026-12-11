@@ -92,22 +92,25 @@ if (!process.env.AGENTSCAD_REBUILD_TEST_DIR) {
       const saved = await db.job.findUniqueOrThrow({ where: { id: job.id } });
       const savedSource = await readFile(getJobArtifactPaths(job.id).scadFilePath, "utf8");
       expect(saved.scadSource).toBe(savedSource);
-      // The fixture request does not state a hinge-fit tolerance, so A001 stays
-      // NOT_RUN and the unified delivery gate pauses the rebuilt job for review.
-      expect(saved.state, row.name).toBe("HUMAN_REVIEW");
-      expect(saved.completedAt, row.name).toBeNull();
+      expect(saved.state, row.name).toBe("DELIVERED");
+      expect(saved.completedAt, row.name).not.toBeNull();
+      const validation = JSON.parse(saved.validationResults ?? "[]");
+      expect(validation.find((rule: { rule_id: string }) => rule.rule_id === "A001")).toMatchObject({
+        status: "NOT_RUN",
+        assemblyDeliveryAdvisory: true,
+        message: expect.stringContaining("hinge-fit NOT_RUN"),
+      });
+      expect(validation.map((rule: { rule_id: string }) => rule.rule_id))
+        .not.toContain("C002");
+      for (const id of ["B001", "H001", "S001", "S002"]) {
+        expect(validation.map((rule: { rule_id: string }) => rule.rule_id)).not.toContain(id);
+      }
       const sourceSha256 = hash(savedSource);
       const fetchPartUrl = `${url}/assembly/parts/`;
       const fetchPartWithCookie = async (partId: string) => downloadPart(new NextRequest(
         `${fetchPartUrl}${partId}?sourceSha256=${sourceSha256}&specSha256=${specSha256}&download=1`,
         { headers: { cookie } },
       ), { params: Promise.resolve({ id: job.id, partId }) });
-      const blockedExport = await fetchPartWithCookie("shaft");
-      expect(blockedExport.status, row.name).toBe(409);
-      // A reviewer accepting the job is the only way past that pause. The checks
-      // below inspect the rebuilt geometry; the gate itself is covered by the
-      // delivery-decision and update-job-parameters tests.
-      await db.job.update({ where: { id: job.id }, data: { state: "DELIVERED", completedAt: new Date() } });
       const fetchPart = async (partId: string) => {
         const response = await fetchPartWithCookie(partId);
         expect(response.status, response.ok ? row.name : `${row.name}: ${await response.text()}`).toBe(200);

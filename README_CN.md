@@ -128,6 +128,8 @@ bun run bench:test
 bun run cad:eval:render
 bun run bench:assembly:check
 
+bun run bench:core            # 默认发布门禁
+bun run bench:extended        # 扩展机构门禁
 # 完整原生门禁（13 个家族串联渲染，需本机安装原生 OpenSCAD）
 bun run bench:all
 bun run test:openscad
@@ -171,6 +173,8 @@ bun run test
 | 生产构建 | `bun run build` |
 | 单元测试 | `bun run test` |
 | 评测 schema 与框架测试 | `bun run bench:test` |
+| 默认发布门禁 | `bun run bench:core` |
+| 扩展机构门禁 | `bun run bench:extended` |
 | 完整 13 族原生门禁 | `bun run bench:all` |
 | 只刷新单个评测家族 | `bun run bench:refresh --family v8` |
 | 原生 OpenSCAD 测试套件 | `bun run test:openscad` |

@@ -13,3 +13,11 @@ export const FAMILIES = [
   { family: "thread", script: "bench/thread/run.ts", report: "bench/thread/report.json" },
   { family: "cam", script: "bench/cam/run.ts", report: "bench/cam/report.json" },
 ] as const;
+
+
+type Family = (typeof FAMILIES)[number]["family"];
+
+export const BENCHMARK_TIERS = {
+  core: ["assembly", "slider", "v8", "product"],
+  extended: ["gear", "l4", "planetary", "thread", "cam"],
+} as const satisfies Record<string, readonly Family[]>;

@@ -128,6 +128,8 @@ bun run bench:test
 bun run cad:eval:render
 bun run bench:assembly:check
 
+bun run bench:core            # default release gate
+bun run bench:extended        # additional mechanism checks
 # Full native gate (CPU-bound across all 13 families, requires native OpenSCAD)
 bun run bench:all
 bun run test:openscad
@@ -171,6 +173,8 @@ A `PASS` means the declared deterministic check succeeded on the recorded geomet
 | Production build | `bun run build` |
 | Unit tests | `bun run test` |
 | Bench schema & harness tests | `bun run bench:test` |
+| Default release gate | `bun run bench:core` |
+| Extended mechanism gate | `bun run bench:extended` |
 | Full 13-family native gate | `bun run bench:all` |
 | Refresh one benchmark family | `bun run bench:refresh --family v8` |
 | Native OpenSCAD suite | `bun run test:openscad` |

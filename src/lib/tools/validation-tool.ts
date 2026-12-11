@@ -98,13 +98,15 @@ async function runRenderedValidation(
   // Mesh-derived checks (B001, C002, H001)
   const meshData = getLastMeshData(input.jobId ?? "__last__");
   if (meshData) {
-    additionalChecks.push(
-      checkBoundingBox(meshData, input.validationTargets?.expected_bbox)
-    );
-    additionalChecks.push(checkComponents(meshData, input.validationTargets, extractEmbeddedAssemblySpec(input.scadSource).status === "valid"));
+    const expectedBbox = input.validationTargets?.expected_bbox;
+    if (expectedBbox && expectedBbox.length >= 3) additionalChecks.push(checkBoundingBox(meshData, expectedBbox));
+
+    const components = checkComponents(meshData, input.validationTargets, extractEmbeddedAssemblySpec(input.scadSource).status === "valid");
+    if (components.status !== "NOT_RUN") additionalChecks.push(components);
     additionalChecks.push(checkDegenerateGeometry(meshData));
 
-    additionalChecks.push(checkHoleTargets(meshData, input.validationTargets));
+    const holes = checkHoleTargets(meshData, input.validationTargets);
+    if (holes) additionalChecks.push(holes);
   }
 
   // Convert ValidationCheck → ValidationResult for backward compat

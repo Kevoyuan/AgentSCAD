@@ -79,6 +79,9 @@ Evidence statuses are `PASS`, `FAIL`, `SKIP`, `ERROR`, and `NOT_RUN`.
 - Measured geometry, source-driven poses, rigid-pose collision samples, fit, connectivity,
   assembly paths, manufacturing measurements, and physical function are separate evidence
   layers. Do not collapse them into one aggregate PASS.
+- Product A001 delivery blocks on failures, errors and missing evidence for
+  required, applicable checks from the request or confirmed contract. Keep
+  inferred gaps visible as `NOT_RUN` even when delivery can proceed.
 - Changing evidence semantics requires bumping the relevant checker/evidence version and
   treating old snapshots as historical, not current.
 - A repair proposal does not become a delivered or accepted design without the normal
@@ -108,6 +111,13 @@ unobservable, retessellated, and truly changed geometry separate.
 
 - The benchmark ladder is the 13 family gates: assembly, gear, slider, l4, twin, vtwin,
   declaration, v8, planetary, planetary3, product, thread, cam.
+- Run `bun run bench:core` on the release candidate for routine releases.
+- Run `bun run bench:extended` when a release affects those mechanisms and during
+  periodic benchmark reviews.
+- Run `bun run bench:all` for major releases, periodic full reviews and updates to
+  the published full benchmark. A passing full gate covers both scoped gates.
+  Scoped gates archive their own evidence under
+  `.agentscad/bench-matrix-runs/`.
 - A new family or new capability needs:
   - at least one reference that must pass;
   - adversarial submissions that must be rejected;
