@@ -57,6 +57,15 @@ describe("evaluateDeliveryDecision", () => {
     }
   });
 
+  test("allows scoped advisory gaps while preserving measured blockers", () => {
+    for (const status of ["NOT_RUN", "SKIP", "FAIL", "ERROR"] as const) {
+      const decision = evaluateDeliveryDecision({
+        validationResults: [rule("A001", status, { assemblyDeliveryAdvisory: true, is_critical: false })],
+      });
+      expect(decision.deliverable).toBe(status === "NOT_RUN" || status === "SKIP");
+    }
+  });
+
   test("ignores unconfirmed A001 NOT_RUN/SKIP in benchmark geometry-only mode while still blocking on FAIL/ERROR", () => {
     for (const status of ["NOT_RUN", "SKIP"] as const) {
       const decision = evaluateDeliveryDecision({

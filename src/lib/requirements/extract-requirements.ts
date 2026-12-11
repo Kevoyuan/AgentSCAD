@@ -196,7 +196,10 @@ export function deriveRequirementContract(input: {
     /(?:直径|径向)?\s*间隙\s*(?:为|是|:|：)?\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*(?:到|至|~|～|-)\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)/,
     /clearance[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(?:to|-|~)\s*(\d+(?:\.\d+)?)\s*mm/i,
   ]);
-  const toleranceMatch = firstMatch(normalized, [/(\d+(?:\.\d+)?)\s*±\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)/]);
+  const toleranceMatch = firstMatch(normalized, [
+    /(?:间隙|clearance)\s*(?:为|是|of|is|:|：)?\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*±\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)/i,
+    /(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*±\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)\s*(?:(?:diametral|radial)\s+clearance|clearance|(?:直径|径向)?间隙)/i,
+  ]);
   const singleClearance = firstMatch(normalized, [
     /(?:直径|径向)?\s*间隙\s*(?:为|是|:|：)?\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)/,
     /clearance[^0-9]{0,12}(\d+(?:\.\d+)?)\s*mm/i,

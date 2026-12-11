@@ -209,7 +209,9 @@ function assessAxialRetention(requirement: ContractRequirement, spec: AssemblySp
 }
 
 /** Compare only observations produced for this candidate with the frozen requirement. */
-export function assessAssemblyRequirements(contract: RequirementContract, spec: AssemblySpec, prepared: Prepared): AssemblyRequirementAssertion[] {
+export function assessAssemblyRequirements(contract: RequirementContract, spec: AssemblySpec, prepared: Prepared,
+  options?: { useMeasuredIdentityForRequestedCount: boolean },
+): AssemblyRequirementAssertion[] {
   const evidence = prepared.manifest.evidence;
   const compare = (requirement: ContractRequirement): AssemblyRequirementAssertion => {
     const result = (status: AssemblyRequirementAssertion["status"], reason: string) => ({ id: requirement.id, status, reason });
@@ -223,7 +225,11 @@ export function assessAssemblyRequirements(contract: RequirementContract, spec: 
       if (!Array.isArray(prepared.parts)) return result("NOT_RUN", "Part exports were not captured.");
       const count = prepared.parts.length, expected = requirement.expected.value;
       if (count < expected) return result("FAIL", `Only ${count} generated part designs were exported; ${expected} distinct exports were requested.`);
-      if (evidence.identity.status !== "PASS") return result("NOT_RUN", `Cannot establish ${count} distinct exported designs: ${evidence.identity.reason}`);
+      // Counting exported designs from the request is a source-bound observation.
+      const identity = options?.useMeasuredIdentityForRequestedCount && requirement.provenance === "request"
+        ? prepared.identity ?? evidence.identity
+        : evidence.identity;
+      if (identity.status !== "PASS") return result("NOT_RUN", `Cannot establish ${count} distinct exported designs: ${identity.reason}`);
       if (count !== expected) return result("FAIL", `${count} distinct part designs were exported; the frozen requirement is ${expected}.`);
       return result("PASS", `${count} selected part designs produced distinct contained meshes. Their intended identity and manufacturing quality remain unverified.`);
     }

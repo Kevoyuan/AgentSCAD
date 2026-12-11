@@ -37,6 +37,8 @@ export interface ValidationResult {
   is_critical: boolean;
   message: string;
   details?: Record<string, unknown>;
+  /** Explicitly advisory A001 gaps may be delivered with their evidence status intact. */
+  assemblyDeliveryAdvisory?: true;
   status?: import("@/lib/validation/evidence-status").ValidationEvidenceStatus;
 }
 
@@ -96,8 +98,6 @@ const RULE_META: Record<
   R001: { level: "ENGINEERING", is_critical: true },
   R002: { level: "MANUFACTURING", is_critical: false },
   R003: { level: "ENGINEERING", is_critical: true },
-  S001: { level: "ENGINEERING", is_critical: true },
-  S002: { level: "ENGINEERING", is_critical: false },
 };
 
 // ---------------------------------------------------------------------------
@@ -126,27 +126,6 @@ function transformPythonResults(pyOutput: PythonOutput, jobId?: string): Validat
       ...(rule.id === "R001" ? { details: rule.details } : {}),
     });
   }
-
-  // S001 and S002 require LLM reasoning — mark as info/skipped for now
-  results.push({
-    rule_id: "S001",
-    rule_name: "Semantic Geometry Match",
-    level: "ENGINEERING",
-    passed: true,
-    status: "SKIP",
-    is_critical: true,
-    message: "Skipped — requires LLM reasoning (not yet implemented)",
-  });
-
-  results.push({
-    rule_id: "S002",
-    rule_name: "Design Intent Preservation",
-    level: "ENGINEERING",
-    passed: true,
-    status: "SKIP",
-    is_critical: false,
-    message: "Skipped — requires LLM reasoning (not yet implemented)",
-  });
 
   // Cache raw mesh data from the Python output
   extractAndCacheMeshData(pyOutput, jobId ?? "__last__");
@@ -234,24 +213,6 @@ function generateSkippedValidationResults(reason: string): ValidationResult[] {
       status: "SKIP",
       is_critical: false,
       message: `Skipped — mesh validator unavailable: ${reason}`,
-    },
-    {
-      rule_id: "S001",
-      rule_name: "Semantic Geometry Match",
-      level: "ENGINEERING",
-      passed: true,
-      status: "SKIP",
-      is_critical: false,
-      message: "Skipped — semantic mesh validator is not implemented; visual validation handles design intent",
-    },
-    {
-      rule_id: "S002",
-      rule_name: "Design Intent Preservation",
-      level: "ENGINEERING",
-      passed: true,
-      status: "SKIP",
-      is_critical: false,
-      message: "Skipped — semantic mesh validator is not implemented; visual validation handles design intent",
     },
   ];
 }

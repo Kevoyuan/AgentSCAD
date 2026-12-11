@@ -5787,3 +5787,10 @@ acceptance.
   - `db:push` against a fresh temporary SQLite database is required before the gate; running `test:openscad` without `DATABASE_URL` fails the A001 contract test at Prisma initialization and is not a product failure.
 - **Measurement scope**:
   - These results verify the delivery state machine, blocked export path, repair-candidate ordering, and sampled digital mesh geometry. They do not establish physical fit, manufacturing tolerance, print behavior, or user acceptance.
+
+## 2026-12-11 — Required assembly evidence in product delivery
+
+- The dual-hole parameter PATCH regression delivered four variants and downloaded both generated parts with source, specification and part hashes. A001 retained `NOT_RUN` for the unspecified hinge fit. The report omitted S001/S002, the untargeted B001/H001 checks and the C002 row delegated to A001.
+- The native test measured shaft and bore sections at 2 mm and 4 mm using independently rendered part STLs. The edited variant used nominal diameters of 8.0 mm for the shaft, 8.3 mm for the target bore and 6.3 mm for the locator bore. The hardcoded-target and wrong-hole controls failed the independent geometry expectations for the target bore.
+- `bun run cad:assembly:verify` passed on a generated single-part ZIP. The offline check covered archive consistency, source binding and STL integrity. The parameter regression covered the two sampled sections and source-bound exports. Physical fit, manufacturing tolerance and complete motion coverage remain unmeasured.
+- On the working tree based on `5f91af9`, `bun run merge:check` exited 0 with a fresh SQLite database and the managed Python environment. Unit tests had 1595 passes and 1 skip. Native OpenSCAD had 85 passes and 3 daemon skips. TypeScript, the production build and `bun run lint` passed. The local gate log is `/tmp/agentscad-phase12-merge-final.log`.

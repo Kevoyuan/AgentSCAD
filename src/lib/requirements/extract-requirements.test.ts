@@ -71,6 +71,12 @@ describe("requirement extraction from a hinge request", () => {
     expect(clearance.expected.max).toBeCloseTo(0.25, 6);
   });
 
+  test("a shaft dimension tolerance leaves hinge fit unknown", () => {
+    const contract = derive("A two-part hinge with an 8 ± 0.02 mm shaft");
+    expect(contract.requirements.some(item => item.id === "diametral-clearance")).toBe(false);
+    expect(contract.unknowns.map(item => item.id)).toContain("hinge-fit");
+  });
+
   test("a single clearance value is a question, not an acceptance range", () => {
     const contract = derive("铰链，间隙 0.2 mm");
     expect(contract.requirements.some((item) => item.id === "diametral-clearance")).toBe(false);

@@ -55,6 +55,21 @@ The aggregate 13-family gate applies one contract:
 
 The unsupported list is a triage record. Remove an entry when the checker can measure the missing feature or refusal as `FAIL`.
 
+## Product delivery
+
+A001 keeps its evidence verdict. Product delivery blocks on an A001 `FAIL` or
+`ERROR`, or when a required, applicable check from the request or confirmed
+contract is missing. This includes requested paths, motion, and fit. A requested
+clearance without a usable band also needs review. A shaft dimension tolerance
+alone supplies no fit criterion.
+
+When the remaining gaps come from inferred questions such as unspecified hinge
+fit, the report keeps `NOT_RUN` and the job can be delivered. Legacy rows without
+a scoped decision still require review until rechecked. A requested count of
+distinct exported designs can use the current source-bound part identity check.
+Contract-gated fit, path and motion measurements retain their confirmation
+requirements. Delivery does not establish physical function or user acceptance.
+
 ## Validation profiles
 
 `AGENTSCAD_VALIDATION_PROFILE` selects which questions a run is asking. It does
@@ -63,10 +78,10 @@ row but is reported as `SKIP`.
 
 | Profile | Behaviour |
 |---|---|
-| `standard` (default) | Every implemented rule is reported. |
+| `standard` (default) | Applicable rules are reported, including applicable checks that could not run. |
 | `printable` | Recognised, currently the same as `standard`. |
 | `functional` | Recognised, currently the same as `standard`. |
-| `cadam-visual` | A CADAM-style visual/concept profile: R001, R002, A001, M001 and M002 are `SKIP`; C001, R003, B001, B002, C002, H001, S001/S002 and V001 remain. A001 keeps an explicit `SKIP` row instead of disappearing. |
+| `cadam-visual` | A CADAM-style visual/concept profile: R001, R002, A001, M001 and M002 are `SKIP`; C001, R003, B001, B002, C002, H001 and V001 remain when applicable. A001 keeps an explicit `SKIP` row instead of disappearing. |
 
 A measured OpenSCAD warning that says the mesh is not closed or that CGAL could
 not convert it is promoted to a critical `C001 FAIL`. It is a measured geometry

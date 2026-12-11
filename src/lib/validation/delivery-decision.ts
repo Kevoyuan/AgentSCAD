@@ -1,5 +1,5 @@
 import type { ValidationResult } from "@/lib/mesh-validator";
-import { getValidationEvidenceStatus, hasUnresolvedAssemblyEvidence } from "./evidence-status";
+import { getValidationEvidenceStatus } from "./evidence-status";
 
 export function isCriticalValidationFailure(rule: ValidationResult): boolean {
   return (rule.status === "FAIL" || (!rule.status && !rule.passed)) && rule.is_critical;
@@ -43,10 +43,14 @@ export function evaluateDeliveryDecision(input: DeliveryDecisionInput): Delivery
   const benchmarkGeometryOnly = input.benchmarkGeometryOnly === true;
   const rawCritical = input.criticalFailuresOverride ?? input.validationResults.filter(isCriticalValidationFailure);
   const criticalFailures = rawCritical.filter((rule) => isBenchmarkModelBlocker(rule, benchmarkGeometryOnly));
-  const benchmarkAssemblyError = benchmarkGeometryOnly
-    && input.validationResults.some((rule) => rule.rule_id === "A001" && getValidationEvidenceStatus(rule) === "ERROR");
-  const unresolvedAssembly = (!benchmarkGeometryOnly && hasUnresolvedAssemblyEvidence(input.validationResults))
-    || benchmarkAssemblyError;
+  const unresolvedAssembly = input.validationResults.some((rule) => {
+    if (rule.rule_id !== "A001") return false;
+    const status = getValidationEvidenceStatus(rule);
+    if (status === "FAIL" || status === "ERROR") return true;
+    if (benchmarkGeometryOnly || status === "PASS") return false;
+    // Older rows and unavailable validation have no scoped verdict.
+    return !((status === "NOT_RUN" || status === "SKIP") && rule.assemblyDeliveryAdvisory === true);
+  });
   const visualEvaluationErrored = input.visualStatus === "ERROR";
   const reviewReasons = [
     ...criticalFailures.map((rule) => rule.rule_id),

@@ -175,8 +175,9 @@ export function inferExpectedMinimumHoleCount(checks: string[] | undefined): num
 }
 
 /** Explicit targets take precedence over the legacy prose lower bound. */
-export function checkHoleTargets(meshData: RawMeshData, targets?: CadValidationTargets): ValidationCheck {
+export function checkHoleTargets(meshData: RawMeshData, targets?: CadValidationTargets): ValidationCheck | undefined {
   const exact = targets?.expected_through_holes;
   const minimum = exact !== undefined ? exact : inferExpectedMinimumHoleCount(targets?.required_feature_checks);
+  if (minimum === undefined) return undefined;
   return checkHoleCount(meshData, minimum, exact !== undefined ? exact : (minimum === 0 ? 0 : undefined));
 }
