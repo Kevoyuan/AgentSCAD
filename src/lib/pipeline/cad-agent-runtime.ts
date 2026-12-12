@@ -126,3 +126,34 @@ export function planRepair(previous: string[], current: string[]) {
     ].join(" "),
   };
 }
+
+export function createCadRuntime(
+  registry: typeof import("./cad-tool-registry").cadTools,
+  assertActive: () => Promise<void>,
+  emit: (event: Record<string, unknown>) => void,
+) {
+  type Registry = typeof registry;
+  const calls = new Map<keyof Registry, number>();
+  async function invoke<K extends keyof Registry>(name: K, ...args: Parameters<Registry[K]>): Promise<Awaited<ReturnType<Registry[K]>>> {
+    await assertActive();
+    const count = (calls.get(name) ?? 0) + 1;
+    if (count > 1 && ["research", "intake", "generate", "visual"].includes(name)) {
+      throw new CadToolError(`Repeated tool request: ${name}`);
+    }
+    calls.set(name, count);
+    const started = Date.now();
+    const report = (status: string) => emit({ tool: name, attempt: count, toolStatus: status, elapsedMs: Date.now() - started });
+    report("running");
+    try {
+      const tool = registry[name] as unknown as (...input: Parameters<Registry[K]>) => ReturnType<Registry[K]>;
+      const result = await tool(...args);
+      await assertActive();
+      report("completed");
+      return result;
+    } catch (error) {
+      report(error instanceof ClarificationRequired ? "paused" : "failed");
+      throw error;
+    }
+  }
+  return { invoke, route: routeCadRequest, planRepair };
+}

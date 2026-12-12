@@ -14,13 +14,10 @@ import {
   detectPartFamily,
   generateMockScadCode,
   getParameterSchema,
-  runScadGenerationSkill,
 } from "@/lib/harness/skill-runner";
 import { GeneratedScadCompileError } from "@/lib/harness/generation-errors";
 import {
   buildRenderFailureLog,
-  renderScadArtifacts,
-  validateGeneratedScadSource,
 } from "@/lib/tools/scad-renderer";
 import { isRepairableScadCompileError } from "@/lib/tools/scad-compile-error";
 import {
@@ -30,19 +27,16 @@ import {
 import {
   clearValidationCache,
   getCriticalValidationFailures,
-  validateRenderedArtifacts,
   type ValidationResult,
 } from "@/lib/tools/validation-tool";
-import { runRepair } from "@/lib/repair/repair-controller";
 import {
   buildVisualFeedbackMessage,
-  runVisualProbe,
   visualRepairReportToValidationResult,
 } from "@/lib/repair/visual-repair-controller";
 import { readFile } from "node:fs/promises";
 import { readRequirementContract } from "@/lib/requirements/requirement-contract-record";
 import { confirmedRequirementContext } from "@/lib/requirements/confirmed-context";
-import { deriveExpectedBBox, formatResearchEvidence, runRequestResearch } from "@/lib/research/request-research";
+import { deriveExpectedBBox, formatResearchEvidence } from "@/lib/research/request-research";
 import type { ResearchResultV1 } from "@/lib/research/request-research";
 import { buildJobQuality } from "@/lib/validation/job-quality";
 import { isValidationActionable } from "@/lib/validation/evidence-status";
@@ -50,9 +44,10 @@ import { evaluateMotionContract, unmeasuredMotionEvidence } from "@/lib/validati
 import { toPublicJobOrNull } from "@/lib/public-job";
 import { restoreJobEffort, withLlmCallMeter, llmCallsThisRun } from "@/lib/model-runtime";
 import { detectSearchBackend } from "@/lib/research/web-search";
-import { routeCadRequest, CadToolError, ClarificationRequired, planRepair } from "./cad-agent-runtime";
+import { resolveCaseSkill } from "@/lib/skill-resolver";
+import { cadTools } from "./cad-tool-registry";
+import { createCadRuntime, CadToolError, ClarificationRequired } from "./cad-agent-runtime";
 import { analyzeCadRequest } from "@/lib/intake/request-intelligence";
-import { runModelCadIntake } from "@/lib/intake/model-intake";
 import {
   applyResearchDisambiguation,
   resolveAmbiguityFromResearch,
@@ -287,6 +282,7 @@ async function runCadJob(
     if (executionAbort.signal.aborted) throw new JobExecutionStopped();
     await claimedExecution?.assertActive();
   };
+  const runtime = createCadRuntime(cadTools, assertExecution, sendRawEvent);
   const updateJob = async (args: {
     where: { id: string };
     data: Prisma.JobUpdateManyMutationInput;
@@ -327,7 +323,7 @@ async function runCadJob(
     const restoredPersistedIntelligence = restoreApprovedRequestIntelligence(inputRequest, job.intentResult)
       ?? restorePersistedRequestIntelligence(inputRequest, job.intentResult);
     const local = restoredPersistedIntelligence ?? analyzeCadRequest(inputRequest);
-    const route = routeCadRequest(local, Object.keys(paramValues).length > 0);
+    const route = runtime.route(local, Object.keys(paramValues).length > 0);
     const direct = route.primitive;
     let requestIntelligence = direct?.intelligence ?? local;
 
@@ -343,7 +339,7 @@ async function runCadJob(
       currentStage = "research";
       sendEvent({ state: "NEW", step: "researching", message: "Checking external references for this request..." });
       try {
-        const requestResearch = await runRequestResearch({ request: inputRequest, model: job.modelId, signal: executionAbort.signal });
+        const requestResearch = await runtime.invoke("research", { request: inputRequest, model: job.modelId, signal: executionAbort.signal });
         const researched = requestResearch.status === "OK" || requestResearch.status === "PARTIAL";
         await updateJob({
           where: { id: jobId },
@@ -391,7 +387,7 @@ async function runCadJob(
         message: "Building a structured CAD brief before geometry generation...",
       });
       try {
-        const modelIntelligence = await runModelCadIntake(
+        const modelIntelligence = await runtime.invoke("intake",
           inputRequest,
           job.modelId,
           formatResearchEvidence(requestResearch),
@@ -586,7 +582,7 @@ async function runCadJob(
         executionLogs: generationExecutionLogs,
         message: `Generating SCAD code via ${job.modelId || process.env.MIMO_MODEL || MIMO_DEFAULT_MODEL}...`,
       });
-      generationResult = await runScadGenerationSkill(
+      generationResult = await runtime.invoke("generate",
         generationRequest,
         paramValues,
         job.modelId,
@@ -632,6 +628,7 @@ async function runCadJob(
             return evidence ? `<external_research>\n${evidence}\n</external_research>` : "No external evidence was available.";
           } : undefined,
         } : undefined,
+        resolveCaseSkill(job.executionLogs),
       );
       usedLLM = true;
     } catch (llmError) {
@@ -758,7 +755,7 @@ async function runCadJob(
 
         let repairValidationStarted = false;
         try {
-          const repairResult = await runRepair({
+          const repairResult = await runtime.invoke("repair", {
             originalRequest: inputRequest,
             confirmedRequirementsContext: confirmedRequirements?.text,
             partFamily,
@@ -779,7 +776,7 @@ async function runCadJob(
           repairValidationStarted = true;
           await updateJob({ where: { id: jobId }, data: { scadSource: failedScad } });
           sendEvent({ step: "compiling_scad", message: "Compiling the saved repaired source" });
-          await validateGeneratedScadSource(failedScad, renderOptions);
+          await runtime.invoke("compile", failedScad, renderOptions);
           const repairedParameters = mergeExtractedParameters(
             extractParameterDefsFromScad(failedScad),
             repairResult.generationResult.parameters.length > 0
@@ -1034,7 +1031,7 @@ async function runCadJob(
     try {
       sendEvent({ state: "SCAD_GENERATED", step: "rendering", message: "Generating STL..." });
 
-      renderedArtifacts = await renderScadArtifacts(jobId, scadCode, undefined, assertExecution, renderOptions);
+      renderedArtifacts = await runtime.invoke("render", jobId, scadCode, undefined, assertExecution, renderOptions);
       clearValidationCache();
     } catch (execError) {
       await assertExecution();
@@ -1119,7 +1116,7 @@ async function runCadJob(
     });
     await demoDelay();
 
-    let validationResults = await validateRenderedArtifacts({
+    let validationResults = await runtime.invoke("validate", {
       signal: executionAbort.signal,
       jobId,
       inputRequest,
@@ -1151,7 +1148,7 @@ async function runCadJob(
     if (autoVisualRepair) {
       try {
         const stl = await readFile(renderedArtifacts.stlFilePath);
-        const probe = await runVisualProbe({
+        const probe = await runtime.invoke("visual", {
           originalRequest: inputRequest,
           partFamily,
           scadSource: scadCode,
@@ -1217,13 +1214,13 @@ async function runCadJob(
       const maxAutoRepairs = resolveMaxAutoRepairs();
       let repairedSuccessfully = false;
       let latestQuality = validationQuality;
-      let repairConversation: Parameters<typeof runRepair>[0]["conversation"];
+      let repairConversation: Parameters<typeof cadTools.repair>[0]["conversation"];
 
       let previousFailures: string[] = [];
       while (currentRetryCount < maxAutoRepairs) {
         const failedIds = getCriticalValidationFailures(validationResults)
           .filter(rule => isBenchmarkModelBlocker(rule, benchmarkGeometryOnly)).map(rule => rule.rule_id);
-        const strategy = planRepair(previousFailures, failedIds);
+        const strategy = runtime.planRepair(previousFailures, failedIds);
         previousFailures = failedIds;
         if (strategy.instruction) {
           sendEvent({ state: "REPAIRING", step: "replanning", message: strategy.instruction });
@@ -1261,7 +1258,7 @@ async function runCadJob(
           await updateJob({ where: { id: jobId }, data: { retryCount: { increment: 1 } } });
           currentRetryCount += 1;
 
-          const repairResult = await runRepair({
+          const repairResult = await runtime.invoke("repair", {
             originalRequest: inputRequest,
             confirmedRequirementsContext: confirmedRequirements?.text,
             partFamily: partFamily ?? "unknown",
@@ -1315,8 +1312,8 @@ async function runCadJob(
             // Compile first: a repaired source that does not even parse used to be
             // persisted and only failed later inside the renderer, which parked the
             // job in HUMAN_REVIEW with a syntax-error artifact.
-            await validateGeneratedScadSource(repairedScad, renderOptions);
-            repairedArtifacts = await renderScadArtifacts(jobId, repairedScad, undefined, assertExecution, renderOptions);
+            await runtime.invoke("compile", repairedScad, renderOptions);
+            repairedArtifacts = await runtime.invoke("render", jobId, repairedScad, undefined, assertExecution, renderOptions);
           } catch (reRenderError) {
             await assertExecution();
             const msg = reRenderError instanceof Error ? reRenderError.message : "Unknown";
@@ -1352,7 +1349,7 @@ async function runCadJob(
 
           // Re-validate
           if (repairedArtifacts) {
-            const revalidationResults = await validateRenderedArtifacts({
+            const revalidationResults = await runtime.invoke("validate", {
               signal: executionAbort.signal,
               jobId,
               inputRequest,

@@ -25,7 +25,7 @@ function parseJson<T>(raw: string | null, fallback: T): T {
 
 const EDITABLE_STATES = ["NEW", "CANCELLED", "DELIVERED", "HUMAN_REVIEW", "GEOMETRY_FAILED", "RENDER_FAILED", "VALIDATION_FAILED"];
 
-export async function updateJobParameters(job: Job, parameters: Record<string, unknown>) {
+export async function updateJobParameters(job: Job, parameters: Record<string, unknown>, recheck = false) {
   if (!EDITABLE_STATES.includes(job.state)) throw new JobExecutionConflict();
   const parsed = parseJson<Record<string, unknown> | Record<string, unknown>[]>(job.parameterSchema, []);
   const storedSchema = Array.isArray(parsed) ? parsed : Array.isArray(parsed.parameters) ? parsed.parameters as Record<string, unknown>[] : [];
@@ -80,36 +80,45 @@ export async function updateJobParameters(job: Job, parameters: Record<string, u
       check === oldConstraint ? `XYZ extents in mm: ${revised.join(" × ")}` : check);
     targets.expected_bbox = revised;
   }
-  const source = job.scadSource ? writeScadParameters(job.scadSource, values) : null;
+  const source = recheck ? job.scadSource : job.scadSource ? writeScadParameters(job.scadSource, values) : null;
   const execution = await claimJobExecution(job, "DEBUGGING");
   let stage: "save" | "render" | "validate" = "save";
   try {
-    await execution.update({ data: {
-      scadSource: source,
-      ...(revised ? { validationTargetsJson: JSON.stringify(targets) } : {}),
-      parameterValues: JSON.stringify(values),
-      // Schema values remain reset defaults; current values live in SCAD and parameterValues.
-      parameterSchema: !storedSchema.length || (schema.length === storedSchema.length && schema.every((entry, index) => entry === storedSchema[index]))
-        ? job.parameterSchema : JSON.stringify(Array.isArray(parsed) ? schema : { ...parsed, parameters: schema }),
-      stlPath: null, pngPath: null, renderLog: null, reportPath: null,
-      validationResults: null, validationReportJson: null, qualityScore: null,
-      visualRepairReportJson: null,
-      executionLogs: appendLog(job.executionLogs, "PARAMETERS_UPDATED", `Updated parameters: ${Object.keys(parameters).join(", ")}`),
-    } });
-    await trackVersion(job.id, "parameters", job.parameterValues, JSON.stringify(values));
-    await trackVersion(job.id, "scadSource", job.scadSource, source);
-    // A user-authored parameter change is an outcome event: the first result was not
-    // final. It is not a decision, so it never counts as success or failure.
-    await recordJobOutcomeSafe({
-      jobId: job.id,
-      kind: "user_edited",
-      source: "user",
-      detail: { field: "parameters", keys: Object.keys(parameters) },
-    });
-    if (!source || job.state === "NEW" || job.state === "CANCELLED") {
-      const updated = await execution.update({ data: { state: job.state } });
-      return { job: updated, rendered: false, parameterValues: values };
+    if (recheck) {
+      await execution.update({ data: {
+        executionLogs: appendLog(job.executionLogs, "RECHECK", "Rechecking current OpenSCAD source"),
+        validationResults: null, validationReportJson: null, qualityScore: null, completedAt: null,
+        visualRepairReportJson: null, reportPath: null, stlPath: null, pngPath: null, renderLog: null,
+      } });
+    } else {
+      await execution.update({ data: {
+        scadSource: source,
+        ...(revised ? { validationTargetsJson: JSON.stringify(targets) } : {}),
+        parameterValues: JSON.stringify(values),
+        // Schema values remain reset defaults; current values live in SCAD and parameterValues.
+        parameterSchema: !storedSchema.length || (schema.length === storedSchema.length && schema.every((entry, index) => entry === storedSchema[index]))
+          ? job.parameterSchema : JSON.stringify(Array.isArray(parsed) ? schema : { ...parsed, parameters: schema }),
+        stlPath: null, pngPath: null, renderLog: null, reportPath: null,
+        validationResults: null, validationReportJson: null, qualityScore: null,
+        visualRepairReportJson: null,
+        executionLogs: appendLog(job.executionLogs, "PARAMETERS_UPDATED", `Updated parameters: ${Object.keys(parameters).join(", ")}`),
+      } });
+      await trackVersion(job.id, "parameters", job.parameterValues, JSON.stringify(values));
+      await trackVersion(job.id, "scadSource", job.scadSource, source);
+      // A user-authored parameter change is an outcome event: the first result was not
+      // final. It is not a decision, so it never counts as success or failure.
+      await recordJobOutcomeSafe({
+        jobId: job.id,
+        kind: "user_edited",
+        source: "user",
+        detail: { field: "parameters", keys: Object.keys(parameters) },
+      });
+      if (!source || job.state === "NEW" || job.state === "CANCELLED") {
+        const updated = await execution.update({ data: { state: job.state } });
+        return { job: updated, rendered: false, parameterValues: values };
+      }
     }
+    if (!source) throw new ParameterValidationError(["Recheck requires existing source"]);
     stage = "render";
     const artifacts = await renderScadArtifacts(job.id, source, undefined, execution.assertActive);
     clearValidationCache();

@@ -147,7 +147,12 @@ export async function POST(request: NextRequest) {
         ? modelId.trim()
         : process.env.MIMO_MODEL || "mimo-v2.5-pro";
 
-    const { reasoningEffort } = body;
+    const { reasoningEffort, designReference } = body;
+    if (designReference !== undefined && (typeof designReference?.name !== "string" ||
+      typeof designReference.example !== "string" || designReference.name.length > 100 ||
+      designReference.example.length > 5000)) {
+      return NextResponse.json({ error: "Invalid design reference" }, { status: 400 });
+    }
     if (reasoningEffort !== undefined) {
       const parsed = parseProviderModelId(selectedModelId);
       const providers = [...await readProviderSettings(request.headers.get("cookie")), ...getEnvProviderConnections()];
@@ -169,6 +174,7 @@ export async function POST(request: NextRequest) {
           {
             timestamp: new Date().toISOString(),
             event: "JOB_CREATED",
+            ...(designReference ? { designReference: { name: designReference.name, example: designReference.example } } : {}),
             ...(reasoningEffort ? { reasoningEffort, modelId: selectedModelId } : {}),
             message: `Job created with input: ${inputRequest.trim().substring(0, 100)} (model: ${selectedModelId})`,
           },

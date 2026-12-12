@@ -1,5 +1,8 @@
 'use client'
 
+import { matchReference, rememberRebuild } from './design-memory'
+import { AgentTrace } from './AgentTrace'
+import { composerIntent } from './composer-intent'
 import { CaseMemory } from '../case-memory'
 import { downloadArtifact } from './artifacts'
 import { useI18n } from '@/components/i18n-provider'
@@ -67,7 +70,7 @@ import { ChecksModule, checksModuleHint } from './ChecksModule'
 import { DecisionModule, readInterpretations } from './DecisionModule'
 import { ReadoutModule } from './ReadoutModule'
 import { resolveParameterSchema, effectiveParameterValues, builtParameterValues, parameterBoundingBox, parameterWallThickness } from './parameter-schema'
-import { updateParameters, fetchJobVersions, fetchModels, type ModelDirectoryStatus, type ModelInfo } from '@/components/cad/api'
+import { sendChatMessage, updateParameters, fetchJobVersions, fetchModels, type ModelDirectoryStatus, type ModelInfo } from '@/components/cad/api'
 import { getJobStateUi, getJobStateLabel, STATE_TONE_CLASS, STATE_TONE_DOT_CLASS } from '@/components/cad/types'
 
 export type DensityPreset = 'full' | 'tuning' | 'model-only'
@@ -324,7 +327,8 @@ export function MainWorkspace() {
     if (!job || !values || Object.keys(values).length === 0) return true
     setIsSaving(true)
     try {
-      await updateParameters(job.id, values)
+      const rebuilt = await updateParameters(job.id, values)
+      rememberRebuild(rebuilt, values)
       setParamDraft(null)
       await state.loadJobs()
       return true
@@ -341,11 +345,39 @@ export function MainWorkspace() {
   const choice = choices[state.newJobModelId]
   const effort = choice && levels?.includes(choice) ? choice : undefined
   const hasBrief = Boolean(floatingPrompt.trim())
-  const edit = state.selectedJob?.scadSource ? composerEdit(floatingPrompt, resolvedSchema?.parameters ?? []) : null
+  const intent = composerIntent(floatingPrompt)
+  const [asking, setAsking] = useState(false)
+  const [answer, setAnswer] = useState<{ id: string | null; text: string }>()
+  const edit = intent === 'design' && state.selectedJob?.scadSource ? composerEdit(floatingPrompt, resolvedSchema?.parameters ?? []) : null
   const editError = edit && (edit.error || (hasDraftChanges ? 'Apply or reset pending edits first' : null))
-  const needsModel = !edit && (hasBrief || !state.selectedJob) && !state.newJobModelId
+  const [referenceRequest, setReferenceRequest] = useState('')
+  const reference = intent === 'design' && !edit && hasBrief ? matchReference(floatingPrompt) : undefined
+  const attached = reference && referenceRequest === JSON.stringify([floatingPrompt, reference])
+  const needsModel = (intent === "design" || intent === "ask") && !edit && (hasBrief || !state.selectedJob) && !state.newJobModelId
   const handleComposerSubmit = () => {
     if (isSaving || state.isProcessing || state.isCreating || state.isAiEnhancing) return
+    if (asking) return
+    if (intent === 'check' || intent === 'repair') {
+      if (!state.selectedJob) return
+      if (intent === 'check') {
+        setIsSpaceHidden(false)
+        setDensity('full')
+        setChecksCollapseTouched(true)
+        handleCollapseChange('checks', false)
+        if (isNarrow) setActiveSheet('checks')
+        if (state.selectedJob.scadSource && !/查看|view/i.test(floatingPrompt)) {
+          setIsSaving(true)
+          const jobId = state.selectedJob.id
+          void updateParameters(jobId, {}, true).then(updated => {
+            state.setSelectedJob(prev => prev?.id === jobId ? updated : prev)
+          }).catch(error => toast.error(error.message)).finally(() => setIsSaving(false))
+        }
+      } else {
+        void state.handleRepair(state.selectedJob)
+      }
+      state.setNewJobText('')
+      return
+    }
     if (edit) {
       if (editError || !edit.key || hasPendingDecision) return
       void commitParameters({ [edit.key]: edit.value }).then(saved => {
@@ -362,8 +394,17 @@ export function MainWorkspace() {
       }
       return
     }
+    if (intent === 'ask') {
+      setAsking(true)
+      void sendChatMessage([{ role: 'user', content: floatingPrompt.trim().replace(/^\/ask\s+/i, '') }],
+        selectedJobId ?? undefined, state.newJobModelId).then(text => {
+        setAnswer({ id: selectedJobId, text })
+        state.setNewJobText(previous => previous === floatingPrompt ? '' : previous)
+      }).catch(() => toast.error(t('Chat request failed'))).finally(() => setAsking(false))
+      return
+    }
     if (hasBrief) {
-      void state.handleCreate(effort)
+      void state.handleCreate(effort, attached ? reference : undefined).then(saved => { if (saved) setReferenceRequest('') })
       return
     }
     const job = state.selectedJob
@@ -772,13 +813,16 @@ export function MainWorkspace() {
   const unchanged = Boolean(state.selectedJob?.stlPath && !hasBrief && !hasPendingDecision && !hasDraftChanges)
   const actionLabel = state.isProcessing ? t("Stop")
     : needsModel ? (isLoadingModels ? t("Loading...") : modelLoadFailed ? t("Retry") : t("Connect model"))
+    : intent === 'ask' ? t('Ask')
+    : intent === 'check' ? t('Checks')
+    : intent === 'repair' ? t('Repair')
     : edit ? t("Rebuild")
     : hasBrief && state.selectedJob ? t("Generate new part")
     : hasBrief ? t("Generate")
     : hasPendingDecision ? t("Confirm and generate")
     : hasDraftChanges ? t("Rebuild")
     : unchanged ? t("No rebuild needed") : t("Generate")
-  const actionDisabled = isSaving || state.isCreating || state.isAiEnhancing ||
+  const actionDisabled = asking || (!state.selectedJob && (intent === "check" || intent === "repair")) || isSaving || state.isCreating || state.isAiEnhancing ||
     (!state.isProcessing && (Boolean(editError || (edit && hasPendingDecision)) || unchanged || (needsModel ? isLoadingModels : !hasBrief && !state.selectedJob)))
   const isActionArmed =
     state.isProcessing ||
@@ -1654,6 +1698,16 @@ export function MainWorkspace() {
                 : 'bottom-4 left-1/2 -translate-x-1/2 w-[min(620px,max(320px,calc(100vw-536px)))] max-w-[calc(100vw-32px)]'
             )}
           >
+            {state.selectedJob && !state.showComposer && <AgentTrace
+              key={selectedJobId + String(state.isProcessing)}
+              job={state.selectedJob}
+              running={state.processingJobId === selectedJobId}
+              events={state.traceJobId === selectedJobId && (!state.isProcessing || state.processingJobId === selectedJobId) ? state.pipelineEvents : []}
+            />}
+            {answer?.id === selectedJobId && <div className="mb-1 max-h-[30dvh] overflow-auto overscroll-contain rounded-md bg-[var(--shell-module-solid)] p-3 text-xs select-text whitespace-pre-wrap break-words">
+              <button className="float-right px-2" aria-label={t('Close')} onClick={() => setAnswer(undefined)}>×</button>
+              {answer.text}
+            </div>}
             <div
               className="mod p-1.5"
               style={{
@@ -1665,6 +1719,12 @@ export function MainWorkspace() {
                 WebkitBackdropFilter: 'blur(16px) saturate(1.15)',
               }}
             >
+              {reference && <div className="flex items-center gap-2 px-2 py-1 text-[11px]">
+                <button type="button" className="linear-focus-ring truncate" aria-pressed={Boolean(attached)}
+                  title={reference.example} onClick={() => setReferenceRequest(attached ? '' : JSON.stringify([floatingPrompt, reference]))}>
+                  {attached ? t('Reference added') : t('Use reference')} · {reference.name}
+                </button>
+              </div>}
               {/* Inner top highlight */}
               <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-[var(--shell-hairline)] z-10" />
 
@@ -1699,7 +1759,7 @@ export function MainWorkspace() {
               )}
               {state.selectedJob && (
                 <div className="flex min-h-6 max-[959px]:min-h-9 items-center justify-between gap-2 px-1 text-[11px] text-[var(--shell-text-muted)]">
-                  {edit ? <span role="status">{editError ? t(editError) : hasPendingDecision ? t("Confirm and generate")
+                  {intent !== "design" ? <span>{actionLabel}</span> : edit ? <span role="status">{editError ? t(editError) : hasPendingDecision ? t("Confirm and generate")
                     : `${edit.key} · ${baselineValues[edit.key!]} → ${edit.value} ${edit.unit}`}</span> :
                     hasBrief ? <span>{t("New part · original unchanged")}</span> :
                     <button type="button" className="linear-focus-ring hover:underline" onClick={() => focusComposer(state.selectedJob?.inputRequest)}>
@@ -1719,7 +1779,7 @@ export function MainWorkspace() {
                   data-composer-textarea
                   rows={1}
                   maxLength={5000}
-                  readOnly={isSaving || state.isCreating || state.isAiEnhancing}
+                  readOnly={asking || isSaving || state.isCreating || state.isAiEnhancing}
                   placeholder={isNarrow ? t("Part description") : state.selectedJob ? t("Describe a new part") : t("e.g. “Camera bracket for a 35 mm DIN rail”")}
                   value={floatingPrompt}
                   onChange={(e) => state.setNewJobText(e.target.value)}
@@ -1781,7 +1841,7 @@ export function MainWorkspace() {
                       : 'bg-[var(--shell-hairline)] text-[var(--shell-text-label)] hover:bg-[var(--shell-border)] hover:text-[var(--shell-text)]'
                   )}
                 >
-                  {(isNarrow || needsModel || hasBrief && state.selectedJob) && !unchanged ? (!edit && hasBrief && state.selectedJob && !needsModel && !isActionBusy ? t("Generate") : actionLabel) : isActionBusy ? (
+                  {(isNarrow || needsModel || hasBrief && state.selectedJob) && !unchanged ? (intent === "design" && !edit && hasBrief && state.selectedJob && !needsModel && !isActionBusy ? t("Generate") : actionLabel) : isActionBusy ? (
                     <span className="w-3 h-3 bg-current rounded-[3px]" />
                   ) : (
                     <svg className="w-4 h-4 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">

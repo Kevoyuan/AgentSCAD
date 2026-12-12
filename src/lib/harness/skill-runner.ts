@@ -431,6 +431,7 @@ export async function runScadGenerationSkill(
   onSourceReady?: (result: StructuredGenerationResult) => Promise<void>,
   onDiagnostic?: (message: string) => void,
   tools?: CodingTools,
+  caseSkill?: string,
 ): Promise<StructuredGenerationResult> {
   const partFamily = familyOverride ?? detectPartFamily(inputRequest);
   const paramSchema = await getParameterSchema(partFamily, parameterValues);
@@ -475,7 +476,7 @@ export async function runScadGenerationSkill(
   );
 
   const baseSystem = prompt.systemPrompt;
-  const baseUser = prompt.userPrompt;
+  const baseUser = [caseSkill, prompt.userPrompt].filter(Boolean).join("\n\n");
   const complete = (instructions = "", evidence = "") => {
     prompt.systemPrompt = [baseSystem, instructions].filter(Boolean).join("\n\n");
     prompt.userPrompt = [baseUser, evidence].filter(Boolean).join("\n\n");

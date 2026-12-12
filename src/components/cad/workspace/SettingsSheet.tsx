@@ -1,5 +1,7 @@
 'use client'
 
+import { forgetRebuilds } from './design-memory'
+import { toast } from 'sonner'
 import { useI18n } from '@/components/i18n-provider'
 
 import * as React from 'react'
@@ -194,6 +196,13 @@ export function SettingsSheet({
                     <Download aria-hidden="true" strokeWidth={1.5} className="h-[13px] w-[13px]" />
                     {t("Export all workspace data")}
                   </button>
+                  <button type="button" className="linear-focus-ring mt-3 block text-xs text-[var(--shell-text-muted)]"
+                    onClick={() => {
+                      try {
+                        forgetRebuilds()
+                        toast.success(t('Rebuild memory cleared'))
+                      } catch { toast.error(t('Failed')) }
+                    }}>{t('Clear rebuild memory')}</button>
                 </div>
               </TabsContent>
             )}
