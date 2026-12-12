@@ -96,6 +96,9 @@ export function ModelPicker({
   models,
   value,
   isLoading,
+  loadFailed,
+  onRefresh,
+  fieldLabel,
   partSelected = false,
   onChange,
   onManage,
@@ -103,14 +106,24 @@ export function ModelPicker({
   models: ModelInfo[]
   value: string
   isLoading?: boolean
+  loadFailed?: boolean
+  onRefresh?: () => void
+  fieldLabel?: string
   /** A part is open, so the field describes a change rather than a new brief. */
   partSelected?: boolean
   onChange: (modelId: string) => void
-  onManage: () => void
+  onManage?: () => void
 }) {
   const { t } = useI18n()
   const [open, setOpen] = React.useState(false)
+  const [query, setQuery] = React.useState('')
+  const listRef = React.useRef<HTMLDivElement>(null)
+  const searchRef = React.useRef<HTMLInputElement>(null)
   const options = modelOptions(models, t)
+  const search = query.trim().toLowerCase()
+  const visibleOptions = search ? options.filter(({ model, subtitle }) =>
+    `${model.name} ${subtitle} ${model.id.startsWith('provider:') ? model.id.split(':').slice(2).join(':') : model.id}`.toLowerCase().includes(search),
+  ) : options
   const current = options.find(option => option.model.id === value)
   const label = shortLabel(current?.model) || (isLoading ? t('Loading...') : t('Choose model'))
   const subtitle = current?.subtitle ?? ''
@@ -133,12 +146,15 @@ export function ModelPicker({
     : t('Choose a model engine')
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={value => {
+      if (value) setQuery('')
+      setOpen(value)
+    }}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          data-testid="model-picker"
-          aria-label={description}
+          data-testid={fieldLabel ? undefined : "model-picker"}
+          aria-label={fieldLabel || description}
           aria-haspopup="dialog"
           aria-expanded={open}
           title={tooltip}
@@ -147,34 +163,85 @@ export function ModelPicker({
            * its label and keeps the glyph: the engine still has to be reachable on a
            * phone (that is the whole point - no trip to Settings), but a 92px word
            * would take a fifth of the 254px input and truncate the placeholder to
-           * nothing. Icon-only at 36x44 keeps the touch target usable.
+           * nothing. Icon-only at 44x44 keeps the touch target usable.
            */
-          className="linear-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[4px] border border-transparent px-1.5 font-mono text-[10px] text-[var(--shell-text-muted)] transition-colors hover:border-[var(--shell-border)] hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)] max-[959px]:h-11 max-[959px]:w-9 max-[959px]:justify-center max-[959px]:px-0"
+          className={fieldLabel ? "linear-focus-ring flex min-h-9 w-full min-w-0 items-center gap-2 rounded-[4px] border border-[var(--shell-border)] bg-[var(--shell-module-solid)] px-2 text-left text-[13px] text-[var(--shell-text)] hover:bg-[var(--shell-hover)] max-[959px]:min-h-11" : "linear-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[4px] border border-transparent px-1.5 font-mono text-[10px] text-[var(--shell-text-muted)] transition-colors hover:border-[var(--shell-border)] hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)] max-[959px]:h-11 max-[959px]:w-11 max-[959px]:justify-center max-[959px]:px-0"}
         >
           <Cpu aria-hidden="true" className="h-3 w-3 shrink-0 opacity-70" />
-          <span className="hidden max-w-[104px] truncate min-[960px]:inline">{label}</span>
-          <ChevronDown aria-hidden="true" className="hidden h-2.5 w-2.5 shrink-0 opacity-60 min-[960px]:block" />
+          <span className={fieldLabel ? "min-w-0 flex-1 truncate" : "hidden max-w-[104px] truncate min-[960px]:inline"}>{fieldLabel && current ? current.model.name : label}</span>
+          <ChevronDown aria-hidden="true" className={fieldLabel ? "size-3.5 shrink-0 opacity-70" : "hidden h-2.5 w-2.5 shrink-0 opacity-60 min-[960px]:block"} />
         </button>
       </PopoverTrigger>
 
       <PopoverContent
-        align="end"
-        side="top"
+        align={fieldLabel ? "start" : "end"}
+        side={fieldLabel ? "bottom" : "top"}
         sideOffset={8}
-        className="w-[268px] rounded-[9px] border border-[var(--shell-border-strong)] p-1.5 backdrop-blur-xl"
+        onOpenAutoFocus={event => {
+          if (!window.matchMedia('(pointer: coarse)').matches) return
+          const option = listRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+            ?? listRef.current?.querySelector<HTMLButtonElement>('[role="option"]')
+          if (option) {
+            event.preventDefault()
+            option.focus()
+          }
+        }}
+        className="w-[268px] max-w-[calc(100vw-16px)] rounded-[9px] border border-[var(--shell-border-strong)] p-1.5 backdrop-blur-xl"
         style={{ background: 'var(--shell-module-solid)', boxShadow: 'var(--shell-shadow)' }}
       >
         <p className="px-1.5 pb-1 pt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--shell-text-dim)]">
-          {t('Model engine')}
+          {fieldLabel || t('Model engine')}
         </p>
 
-        {models.length === 0 ? (
+        {(models.length > 9 || (fieldLabel && models.length > 1)) && (
+          <input
+            ref={searchRef}
+            type="search"
+            aria-label={t('Search models')}
+            placeholder={t('Search models')}
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== 'ArrowDown') return
+              event.preventDefault()
+              listRef.current?.querySelector<HTMLButtonElement>('[role="option"]')?.focus()
+            }}
+            className="linear-focus-ring my-1 w-full rounded-[4px] border border-[var(--shell-border)] bg-[var(--shell-well)] px-2 py-1.5 text-[13px] text-[var(--shell-text)] max-[959px]:text-[16px]"
+          />
+        )}
+
+        {loadFailed && (
+          <div className="flex items-center justify-between gap-2 px-1.5 py-2 text-[11px] text-[var(--shell-text-muted)]">
+            <p role="status">{t('Could not load models. Try refreshing.')}</p>
+            {onRefresh && <button type="button" className="linear-focus-ring shrink-0 underline" onClick={onRefresh}>{t('Retry')}</button>}
+          </div>
+        )}
+
+        {visibleOptions.length === 0 ? (
           <p className="px-1.5 py-2 text-[11px] leading-4 text-[var(--shell-text-muted)]">
-            {isLoading ? t('Loading...') : t('No model configured')}
+            {isLoading ? t('Loading...') : search ? t('No matching models') : !loadFailed && t('No model configured')}
           </p>
         ) : (
-          <div role="listbox" aria-label={t('Model engine')} className="max-h-[248px] overflow-y-auto">
-            {options.map(({ model, subtitle: sub }) => {
+          <div
+            ref={listRef}
+            role="listbox"
+            aria-label={fieldLabel || t('Model engine')}
+            className="max-h-[min(248px,38vh)] overflow-y-auto"
+            onKeyDown={event => {
+              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+              const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+              const index = rows.indexOf(document.activeElement as HTMLButtonElement)
+              event.preventDefault()
+              if (event.key === 'ArrowUp' && index === 0 && searchRef.current) {
+                searchRef.current.focus()
+                return
+              }
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
+                : Math.max(0, Math.min(rows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))
+              rows[next]?.focus()
+            }}
+          >
+            {visibleOptions.map(({ model, subtitle: sub }) => {
               const selected = model.id === value
               return (
                 <button
@@ -186,7 +253,7 @@ export function ModelPicker({
                     onChange(model.id)
                     setOpen(false)
                   }}
-                  className={`flex w-full items-start gap-1.5 rounded-[4px] px-1.5 py-1 text-left transition-colors ${
+                  className={`linear-focus-ring flex w-full items-start gap-1.5 rounded-[4px] px-1.5 py-1 text-left transition-colors max-[959px]:min-h-11 ${
                     selected
                       ? 'bg-[var(--shell-well)] text-[var(--shell-text)]'
                       : 'text-[var(--shell-text-muted)] hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)]'
@@ -200,6 +267,8 @@ export function ModelPicker({
                     <span className="block truncate text-[12px] leading-4">{model.name}</span>
                     <span className="block truncate font-mono text-[10px] leading-[1.4] text-[var(--shell-text-dim)]">
                       {sub}
+                      {model.availability === 'deprecated' && ` · ${t('Deprecated')}`}
+                      {model.availability === 'not-listed' && ` · ${t('Not in provider directory')}`}
                     </span>
                   </span>
                 </button>
@@ -208,18 +277,20 @@ export function ModelPicker({
           </div>
         )}
 
-        <div className="my-1 h-px bg-[var(--shell-hairline)]" />
-        <button
-          type="button"
-          onClick={() => {
-            setOpen(false)
-            onManage()
-          }}
-          className="flex w-full items-center gap-1.5 rounded-[4px] px-1.5 py-1 text-left text-[11px] text-[var(--shell-text-muted)] transition-colors hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)]"
-        >
-          <Settings2 aria-hidden="true" className="h-3 w-3 shrink-0 opacity-70" />
-          {t('Manage providers…')}
-        </button>
+        {onManage && <>
+          <div className="my-1 h-px bg-[var(--shell-hairline)]" />
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              onManage()
+            }}
+            className="flex w-full items-center gap-1.5 rounded-[4px] px-1.5 py-1 text-left text-[11px] text-[var(--shell-text-muted)] transition-colors hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)]"
+          >
+            <Settings2 aria-hidden="true" className="h-3 w-3 shrink-0 opacity-70" />
+            {t('Manage providers…')}
+          </button>
+        </>}
       </PopoverContent>
     </Popover>
   )

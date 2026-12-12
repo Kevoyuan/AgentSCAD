@@ -1,5 +1,7 @@
 'use client'
 
+import { CadSelect } from './CadSelect'
+
 import * as React from 'react'
 import { useI18n } from '@/components/i18n-provider'
 import {
@@ -246,15 +248,16 @@ export function JobRequirementContract({ jobId, revision, onConfirmed }: { jobId
     <RequirementContractSummary record={view} />
     {editable ? <section aria-label={t('Edit requirement contract')} className="pb-3 text-xs">
       <label htmlFor="contract-target-level" className="block">{t('Acceptance level')}</label>
-      <select
+      <CadSelect
         id="contract-target-level"
-        className="mt-1 rounded border border-[color:var(--shell-hairline)] bg-transparent px-2 py-1"
+        label={t('Acceptance level')}
         value={working.targetLevel}
-        onChange={(event) => setDraft(withTargetLevel(working, event.target.value as RequirementContract['targetLevel']))}
-      >
-        <option value="digital">{t('Digital evidence only')}</option>
-        <option value="physical">{t('Includes physical testing')}</option>
-      </select>
+        onChange={value => setDraft(withTargetLevel(working, value as RequirementContract['targetLevel']))}
+        options={[
+          { value: 'digital', label: t('Digital evidence only') },
+          { value: 'physical', label: t('Includes physical testing') },
+        ]}
+      />
       <ul className="mt-2 space-y-1">
         {working.requirements.map((requirement) => <li key={requirement.id}>
           <label className="flex items-baseline gap-2">

@@ -37,6 +37,7 @@ export function KeyboardShortcuts({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement
+      if (target.closest?.('[data-case-skill]')) return
       const isInputFocused = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
 
       // Ctrl+Shift+N: New job with focus on textarea
@@ -61,7 +62,7 @@ export function KeyboardShortcuts({
         onShowComposer(true)
         return
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         onCloseAll()
       }
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !isInputFocused) {

@@ -173,7 +173,7 @@ describe('the outcome ledger can finally be written by the product', () => {
     // by anything: the ledger only held edits and exports, both of which are
     // process signals rather than proof that the part was right.
     const html = renderChecks(deliveredJob)
-    expect(html).toContain('Delivery verdict')
+    expect(html).toContain('Your assessment')
     expect(html).toContain('Accept this part')
     expect(html).toContain('This part is not right')
   })
@@ -187,7 +187,7 @@ describe('the outcome ledger can finally be written by the product', () => {
         { rule_id: 'B001', rule_name: 'Bounding Box Match', level: 'ENGINEERING', passed: false, is_critical: true, status: 'FAIL', message: 'Bbox mismatch' },
       ]),
     } as Job)
-    expect(html).not.toContain('Delivery verdict')
+    expect(html).not.toContain('Your assessment')
   })
 
   test('the client can post a decision and read the summary back', () => {
@@ -351,6 +351,8 @@ describe('motion stops when the system is asked to reduce it', () => {
     // words. If it is motion-only, freezing it removes the only signal there was.
     const composer = read('src/components/cad/workspace/JobComposer.tsx')
     expect(composer).toContain('t("Refining…")')
-    expect(composer).toContain('t("Loading models…")')
+    expect(read('src/components/cad/workspace/MainWorkspace.tsx')).toContain('isLoading={isLoadingModels}')
+    const picker = read('src/components/cad/workspace/ModelPicker.tsx')
+    expect(picker).toContain("t('Loading...')")
   })
 })

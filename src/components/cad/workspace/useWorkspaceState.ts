@@ -260,25 +260,9 @@ export function useWorkspaceState() {
 
   // ── Job Actions ───────────────────────────────────────────────────────────
 
-  /*
-   * `text` lets the inline composer create a part without going through the
-   * New-part dialog. DESIGN.md section 7 makes the composer the agent surface and
-   * section 10 makes 生成 its action, so a submitted brief must be able to create a
-   * job directly; the dialog stays for templates, case memory and an explicit model
-   * choice. Passing the text in avoids a state round-trip, because `newJobText` is
-   * React state and would still hold the old value in the same tick.
-   */
-  const handleCreate = async (text?: string): Promise<boolean> => {
-    const request = (text ?? newJobText).trim()
-    if (!request || activeOperationRef.current) return false
-    /*
-     * The dialog already refuses to submit without an engine
-     * (`generateDisabledReason` in JobComposer), and the inline path must not be the
-     * weaker one: without this guard the request goes out with an empty modelId, the
-     * server substitutes MIMO_MODEL, and the failure surfaces later inside the
-     * pipeline instead of here. The engine chip sits in the same field, so the fix
-     * is one click away - say so instead of spending a generation to find out.
-     */
+  const handleCreate = async (): Promise<boolean> => {
+    const request = newJobText.trim()
+    if (!request || activeOperationRef.current || isCreating) return false
     if (!newJobModelId) {
       toast.error(t("Choose a model engine"), {
         description: t("Pick an engine in the composer, or add a provider in Settings."),

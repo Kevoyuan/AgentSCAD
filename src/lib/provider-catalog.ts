@@ -55,7 +55,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     apiKeyEnv: "OPENAI_API_KEY",
     requiresApiKey: true,
     category: "official",
-    description: "Official OpenAI API. GPT-5.6 Sol is recommended for CAD reasoning and code generation.",
+    description: "Official OpenAI API.",
     docsUrl: "https://developers.openai.com/api/docs/models",
     recommendedModels: [
       model("gpt-5.6", "GPT-5.6 Sol", "Best quality for complex CAD reasoning and OpenSCAD generation.", "flagship", true),
@@ -72,7 +72,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     apiKeyEnv: "ANTHROPIC_API_KEY",
     requiresApiKey: true,
     category: "official",
-    description: "Claude OpenAI compatibility endpoint. Native Claude API is recommended for advanced features.",
+    description: "Claude API through its OpenAI-compatible endpoint.",
     docsUrl: "https://platform.claude.com/docs/en/about-claude/models/overview",
     recommendedModels: [
       model("claude-fable-5", "Claude Fable 5", "Highest-capability Claude model for autonomous knowledge work and coding.", "flagship", true),

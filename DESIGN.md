@@ -432,7 +432,7 @@ It does not stretch arbitrarily with the window and it cannot be dragged. Cappin
 
 ```text
 ┌──────────────────────────────────────────────────────────────┐
-│ ›  说一句话改这个零件，比如「壁厚加到 2.4」              ( ↑ ) │
+│ ›  描述新零件，或沿用原描述              ( ↑ ) │
 ├──────────────────────────────────────────────────────────────┤
 │ ⌘ ⏎ 生成   空格 隐藏面板   ⌘ K 指令        无需重建            │
 └──────────────────────────────────────────────────────────────┘
@@ -440,7 +440,7 @@ It does not stretch arbitrarily with the window and it cannot be dragged. Cappin
 
 ### The action is a circular button inside the field
 
-- A 34px circle at the right end of the input, not a separate module and not a large keycap.
+- A 28px circle at the right edge of the input expands horizontally for a text label. Touch devices retain a 44px hit area.
 - Symbol states: **↑** = generate / submit; **■** = stop while running.
 - The label is available as the accessible name and tooltip (`生成` / `重建` / `停止` /
   `确认并生成`).
@@ -633,10 +633,10 @@ Identity, the design name, and three indicator lamps: provider reachable, OpenSC
 available, run idle/busy. That is the entire environment display. Runtime, units, engine
 names and "saved" do not need three separate places to live.
 
-The brand module also carries the only two utility entry points in the product:
+The brand module gives direct access to interface language, notifications and settings. The narrow header keeps the same actions. The language trigger shows the current language and shares the preference with the Settings sheet.
 
 ```text
-AGENTSCAD · 零件名 · ●●● · ⚙ 设置 · 🔔 通知
+AGENTSCAD · 零件名 · ●●● · 中文 · 🔔 通知 · ⚙ 设置
 ```
 
 ### Secondary surfaces
@@ -681,8 +681,8 @@ menu nobody opens.
 | Notifications + activity | popover in the app bar | Bell in the brand module → right drawer. Semantic colors from shell palette (`--shell-ok`, `--shell-warn`, `--shell-fail`, `--shell-signal-soft`, `--shell-text-label`) |
 | Command palette / shortcuts | menu items and keys | Keys only (`⌘K` / `?`). Never a menu row |
 | Export all data | menu item | Bottom of the Settings sheet. It is a maintenance action, not a daily one |
-| Case memory (记忆) | tab inside the creation modal | **Folded into composer recall.** As the user types, previously accepted briefs surface as suggestions. Currently still bundled in the creation modal (`JobComposer.tsx`) |
-| Templates | tab inside the creation modal | Same: intended as examples under the composer; currently still bundled in the creation modal (`JobComposer.tsx`) |
+| Case memory (记忆) | tab inside the creation modal | Cases opens recent delivered designs and keyword matches. Delivery alone does not imply user acceptance. |
+| Templates | tab inside the creation modal | Available through composer options |
 | Research / dependencies | inspector tab | Currently no active entry point since the inspector sheet tab list was trimmed to 描述/源码/记录; components remain bundled |
 | Notes | inspector tab | Currently no active entry point; component remains bundled |
 | Chat | inspector tab | The composer is the chat. Legacy `ChatPanel` (`ASSIST`) has no active entry point in the trimmed sheet |
@@ -769,11 +769,9 @@ not in the creation path.
 module or a dialog reachable from the brand module, never a forced detour through a
 settings page that discards the draft.
 
-### Creation surface status (New Design dialog)
+### Creation surface
 
-The New Design dialog (`JobComposer.tsx`) has been refactored into a shell plate: it uses the shell's surfaces (`var(--shell-module-solid)`, `var(--shell-well)`), hairline borders, 9px radius, shell elevation shadows, and Chinese typography roles (`零件描述`, `模型引擎`, `标签`). It features exactly one solid signal group (`生成`, disabled until a non-empty brief and configured model exist), with secondary controls (`设置`, `AI 润色`) using the accent's soft form.
-
-However, it remains a modal dialog rather than the pure single composer flow envisioned above: templates (`JobTemplateCards`) and case memory (`CaseMemory`) still live inside the modal dialog and provide parameter assistance, which is why the modal dialog survives in the current implementation.
+New part, examples and templates share the anchored multiline description. Options expands above the field and retains tags and refinements. Cases copies a previous description into the draft with undo. The case detail viewer displays the original geometry. Personal skills bind selected values to named parameters and preview the resulting brief. Saving persists the template and defaults in this browser. Using a skill fills the composer and leaves generation to the user. Exporting SKILL.md does not install it in the server registry. Reusing the original description creates an editable brief for an independent part. Parameter edits rebuild the selected part. With unchanged geometry, the primary action is disabled and the command palette offers an explicit rerun.
 
 ---
 
@@ -1015,7 +1013,7 @@ canvas gutter     16px
 module gap        10px
 module padding    8–11px
 composer          min(620px, max(320px, 100vw - 456px)), centred, bottom 16px
-control height    22px (stepper) · 34px (circle action) · 44px (composer field)
+control height    22px (stepper) · 28px (composer action) · 44px (touch target)
 ```
 
 The readout module stays pinned bottom-left, independent of the composer. The two are
@@ -1392,18 +1390,11 @@ Appearance copy describes theme selection, without directing narrow-screen users
 to the hidden desktop Panels toolbar. Provider model fields say **Model ID / 模型 ID**;
 **Model / 看模型** names the workspace view mode only.
 
-**Creation follow-up (2026-10-27):** The new-part dialog initially shows the
-description, model selector and Generate action. Tags, refinements, templates,
-recent requests and case suggestions live under a native, keyboard-operable
-“Options” disclosure, closed by default. Collapsing it preserves the draft and
-tags. Refinement labels are localized while their existing description tokens
-remain stable. On narrow screens or coarse pointers, composer controls and
-command-menu rows have physical 44px targets. The dialog's inner flex column must
-allow shrinking (`min-width: 0`) so long descriptions cannot clip its controls.
+On phones, position the sheet bar and panels using the measured composer height. Show the action in words, keep export within reach and report checks separately from the user's assessment.
 
 Under `@media (pointer: coarse)`:
 - Brand controls (`#brand button`), density and command buttons (`#controls button`, `#cmd button`), ViewCube buttons (`#view-cube button`), and design row controls (`[data-testid="design-row"] button`) expand to 44px tall hit areas via vertical pseudo-element expansion (`::after`). Expansion is strictly vertical so adjacent controls sitting shoulder-to-shoulder horizontally do not steal taps from each other.
-- Module collapse controls and numeric steppers use physical 44px touch targets. The narrow composer action is also 44px.
+- Module collapse controls and numeric steppers use physical 44px touch targets. The narrow composer action uses a 44px touch target around a 28px visible control.
 - Interactive fields and chips that cannot use pseudo-elements (`#cmd input`, `#slots input`, `#slots button`, empty-state preset buttons) enforce a physical minimum height of 44px (and minimum width of 44px for buttons).
 
 ---
@@ -1501,7 +1492,7 @@ confirm the writer count is one.
 | `workspace/JobListPanel.tsx` | `零件槽位` module. Includes full-width `＋ 新零件 ⌘N` button carrying soft accent; keyboard navigation (`role="option"`, `tabIndex=0`) |
 | `workspace/ViewerPanel.tsx` | WebGL canvas + ViewCube. The `<img>` preview path survives only as the WebGL fallback |
 | `workspace/InspectorPanel.tsx` | Trimmed to 描述 (`SPEC`), 源码 (`CODE`), 记录 (`HISTORY`). Five legacy panels (`PARAMETERS`, `VALIDATION`, `ASSIST`, `DEPS`, `RESEARCH`) have no active entry point in the tab strip, but their components remain bundled in the tree |
-| `workspace/JobComposer.tsx` | Styled as a shell plate with Chinese copy and solid signal button, but survives as a modal dialog because templates and case memory still live there |
+| `workspace/JobComposer.tsx` | Inline composer options for templates, refinements and tags |
 | `provider-settings-panel.tsx` | On-palette now, but still 11–13px type with English labels (Preset / Name / Base URL / API Key / Model / Enabled / Default / Test / Save) |
 | `theme-panel.tsx` | Scoped strictly to the three theme modes (亮色 / 暗色 / 跟随系统); removed ~20 unconsumed CSS variables |
 | `three-d-viewer.tsx` | Keeps STL pipeline, implements camera contract with symmetric ±89.8° guard and deduplicated angle echo |
@@ -1562,7 +1553,7 @@ Verified against the running app with real job data, not against intentions.
 | Composer: `min(620px, max(320px, 100vw - 456px))`, centred, pinned, circular action, staleness line | 5-state capture; 620px at the reference size, 320px at 375px, 0px overlap with 读数 at 1440 / 1150 / 1100 / 1000 / 960 |
 | Settings sheet from the brand module: 提供方 / 外观 tabs + export-all | opens over the shell, never touches the draft |
 | Notifications as a right-hand drawer, portalled, Esc to dismiss | 368×900 at the right edge; Esc closes |
-| Brand module owns the only two utility entry points (bell, gear) | the seven-item tools dropdown is gone |
+| Brand module exposes interface language, notifications and settings | the language control is also available on narrow screens |
 | Honesty pass on the visible surfaces: no rule ids, engine paths, builder names, compile times, raw job ids | spec panel, breadcrumb and row telemetry cleaned |
 | Viewport default is calm: no bounding box or dimension lines, neutral technical lines, no auto-rotate | measurement layer is opt-in |
 | 尺寸 module: real parameter steppers from the design's own schema, draft edits, undo | 7 user parameters on the delivered phone case; `$fn` filtered as an engine internal |
@@ -1626,7 +1617,6 @@ true.** Twelve items (N1–N12), each with an automated assertion in
 
 | Item | Note |
 | --- | --- |
-| Case memory and templates folded into composer recall | they still live in the create surface modal; that surface is now in the shell's language (see the fix table), but §8's one flow is not built yet: templates and case memory still live there and are the reason it survives |
 | Responsive behaviour below 960px | the rail is no longer hidden, but §20's stacked layout (viewport 45vh, modules as full-width sheets summoned one at a time) is not built; plates still overlap each other at 375px |
 | Provider settings form | on-palette now, but still 11–13px type with English labels (Preset / Name / Base URL / API Key / Model / Enabled / Default / Test / Save) |
 | Five panels with no entry point since sheet trimmed to 描述/源码/记录 | PARAMETERS, VALIDATION, ASSIST, DEPS, RESEARCH have no active entry point in the inspector tab strip; their components are still bundled |

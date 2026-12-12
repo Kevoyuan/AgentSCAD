@@ -1,5 +1,7 @@
 'use client'
 
+import { CaseMemory } from '../case-memory'
+import { downloadArtifact } from './artifacts'
 import { useI18n } from '@/components/i18n-provider'
 
 /*
@@ -41,7 +43,6 @@ import { cn } from '@/lib/utils'
 const NotificationCenter = dynamic(() => import('@/components/cad/notification-center').then(m => ({ default: m.NotificationCenter })), { ssr: false })
 const CommandPalette = dynamic(() => import('@/components/cad/command-palette').then(m => ({ default: m.CommandPalette })), { ssr: false })
 const ThemePanel = dynamic(() => import('@/components/cad/theme-panel').then(m => ({ default: m.ThemePanel })), { ssr: false })
-const ProviderSettingsPanel = dynamic(() => import('@/components/cad/provider-settings-panel').then(m => ({ default: m.ProviderSettingsPanel })), { ssr: false })
 
 const StatsDashboard = dynamic(() => import('@/components/cad/stats-dashboard').then(m => ({ default: m.StatsDashboard })), { ssr: false, loading: () => <div className="p-6"><Skeleton className="h-96 w-full rounded-[9px]" /></div> })
 const JobCompare = dynamic(() => import('@/components/cad/job-compare').then(m => ({ default: m.JobCompare })), { ssr: false, loading: () => <div className="p-6"><Skeleton className="h-96 w-full rounded-[9px]" /></div> })
@@ -51,7 +52,7 @@ import { JobListPanel } from './JobListPanel'
 import { ViewerPanel } from './ViewerPanel'
 import { InspectorPanel } from './InspectorPanel'
 import { SettingsSheet, type SettingsTab } from './SettingsSheet'
-import { LanguagePanel } from '@/components/cad/language-panel'
+import { LanguageSelect } from '@/components/cad/language-panel'
 import { ViewCube } from './ViewCube'
 import { DEFAULT_FILTER_STATE } from '@/components/cad/search-filter-panel'
 const JobComposer = dynamic(() => import('./JobComposer').then(m => ({ default: m.JobComposer })), { ssr: false })
@@ -63,7 +64,7 @@ import { ChecksModule, checksModuleHint } from './ChecksModule'
 import { DecisionModule, readInterpretations } from './DecisionModule'
 import { ReadoutModule } from './ReadoutModule'
 import { resolveParameterSchema, effectiveParameterValues, builtParameterValues, parameterBoundingBox, parameterWallThickness } from './parameter-schema'
-import { updateParameters, fetchJobVersions, fetchModels, type ModelInfo } from '@/components/cad/api'
+import { updateParameters, fetchJobVersions, fetchModels, type ModelDirectoryStatus, type ModelInfo } from '@/components/cad/api'
 import { getJobStateUi, getJobStateLabel, STATE_TONE_CLASS, STATE_TONE_DOT_CLASS } from '@/components/cad/types'
 
 export type DensityPreset = 'full' | 'tuning' | 'model-only'
@@ -167,45 +168,56 @@ export function MainWorkspace() {
   const state = useWorkspaceState()
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers')
   const [providerRevision, setProviderRevision] = useState(0)
-  const [floatingPrompt, setFloatingPrompt] = useState('')
+  const [cases, setCases] = useState(false)
+  const floatingPrompt = state.newJobText
+  const focusComposer = (preset?: string) => {
+    setActiveSheet(null)
+    if (preset) state.setNewJobText(previous => previous.trim() ? previous + '\n' + preset : preset)
+    requestAnimationFrame(() => document.getElementById('prompt')?.focus())
+  }
 
-  /*
-   * The inline composer shows and switches the model engine, so the list has to
-   * live at this level. It deliberately duplicates the fetch inside JobComposer
-   * instead of lifting that one up: provider-model-refresh-contract.test.ts pins
-   * the dialog's effect (its guard and its dependency array), and the dialog still
-   * has to load the list when it is the first thing the user opens. Both follow the
-   * same `providerRevision` counter, so a provider added in Settings appears in the
-   * chip and in the dialog without a reload.
-   *
-   * Seeding matters more than it looks. Without it `newJobModelId` stays "" and
-   * every inline creation posts an empty modelId, which the server quietly resolves
-   * to a default - the user would be picking an engine and silently getting another.
-   * DESIGN.md section 8: the model "defaults to the last healthy configured model".
-   */
   const [generationModels, setGenerationModels] = useState<ModelInfo[]>([])
   const [isLoadingModels, setIsLoadingModels] = useState(true)
 
+  const [modelDiscovery, setModelDiscovery] = useState<ModelDirectoryStatus[]>([])
+  const [modelLoadFailed, setModelLoadFailed] = useState(false)
+  const [modelRefreshRevision, setModelRefreshRevision] = useState(0)
+  const handledRefresh = useRef(0)
+  const selectedModelId = useRef(state.newJobModelId)
+  useEffect(() => { selectedModelId.current = state.newJobModelId }, [state.newJobModelId])
+
   useEffect(() => {
     let cancelled = false
+    const refresh = handledRefresh.current !== modelRefreshRevision
     setIsLoadingModels(true)
-    fetchModels()
+    setModelLoadFailed(false)
+    fetchModels(refresh)
       .then(data => {
         if (cancelled) return
-        const configured = data.models.slice(0, 9)
-        setGenerationModels(configured)
-        if (configured.length > 0) {
-          state.setNewJobModelId(previous => (previous && configured.some(model => model.id === previous) ? previous : configured[0].id))
-        }
+        const discovery = data.discovery ?? []
+        const selected = selectedModelId.current
+        const selectedProvider = discovery.find(connection => selected.startsWith(`provider:${connection.providerId}:`))
+        const keepUnlisted = selectedProvider && !data.models.some(model => model.id === selected)
+        setModelDiscovery(discovery)
+        setGenerationModels(previous => {
+          const retained = keepUnlisted && previous.find(model => model.id === selected)
+          return retained ? [{ ...retained, availability: 'not-listed' }, ...data.models] : data.models
+        })
+        state.setNewJobModelId(previous => {
+          if (previous && (data.models.some(model => model.id === previous) || (previous === selected && keepUnlisted))) return previous
+          return data.models[0]?.id ?? ''
+        })
       })
       .catch(() => {
-        if (!cancelled) setGenerationModels([])
+        if (!cancelled) setModelLoadFailed(true)
       })
       .finally(() => {
-        if (!cancelled) setIsLoadingModels(false)
+        if (cancelled) return
+        handledRefresh.current = modelRefreshRevision
+        setIsLoadingModels(false)
       })
     return () => { cancelled = true }
-  }, [providerRevision, state.setNewJobModelId])
+  }, [providerRevision, modelRefreshRevision, state.setNewJobModelId])
 
   // Direction C2 Density and Visibility Controls
   const [density, setDensity] = useState<DensityPreset>('full')
@@ -304,45 +316,25 @@ export function MainWorkspace() {
     }
   }, [state, paramDraft, t])
 
+  const hasBrief = Boolean(floatingPrompt.trim())
+  const needsModel = (hasBrief || !state.selectedJob) && !state.newJobModelId
   const handleComposerSubmit = () => {
-    const prompt = floatingPrompt.trim()
-    if (prompt) {
-      /*
-       * The inline composer is the agent surface (DESIGN.md section 7): submitting a
-       * brief creates the part here, without detouring through the New-part dialog.
-       * That dialog used to be the only way in - ⌘⏎ and the circular button both
-       * just opened it with the text copied across, so every creation cost a second
-       * click and showed the user their own sentence again. The dialog is still
-       * reachable from the rail (New part ⌘N) for templates, case memory and an
-       * explicit model choice.
-       *
-       * A change to an existing part deliberately keeps the old path: there is no
-       * revise endpoint, and creating a fresh job from one sentence like "make the
-       * wall 3 mm" would throw away the original brief.
-       */
-      if (state.selectedJob) {
-        state.setNewJobText(prompt)
-        state.setShowComposer(true)
-        setFloatingPrompt('')
-        return
+    if (isSaving || state.isProcessing || state.isCreating || state.isAiEnhancing) return
+    if (needsModel) {
+      if (isLoadingModels) return
+      if (modelLoadFailed) setModelRefreshRevision(value => value + 1)
+      else {
+        setSettingsTab('providers')
+        state.setShowSettings(true)
       }
-      /*
-       * The field is cleared only once the request has actually gone out. Clearing
-       * first is what a submit handler usually does to stop a double send, but this
-       * one can decline - no engine selected, or the POST fails - and a decline that
-       * eats the user's sentence is worse than the double-send it prevents
-       * (`activeOperationRef` already guards that).
-       */
-      void state.handleCreate(prompt).then(started => {
-        if (started) setFloatingPrompt('')
-      })
+      return
+    }
+    if (hasBrief) {
+      void state.handleCreate()
       return
     }
     const job = state.selectedJob
-    if (!job) {
-      state.setShowComposer(true)
-      return
-    }
+    if (!job) return
     if (hasPendingDecision && interpretationId) {
       void state.handleResolveIntent(job, interpretationId)
       return
@@ -351,8 +343,7 @@ export function MainWorkspace() {
       void commitParameters()
       return
     }
-    if (state.isProcessing) return
-    state.handleProcess(job)
+    if (!job.stlPath) void state.handleProcess(job)
   }
 
   const handleResetLayout = useCallback(() => {
@@ -471,16 +462,16 @@ export function MainWorkspace() {
       label: t("New part"),
       icon: <Plus className="w-4 h-4" />,
       shortcut: '⌘N',
-      onSelect: () => state.setShowComposer(true),
+      onSelect: () => focusComposer(),
       category: 'action' as const,
     },
     {
       id: 'generate-selected',
-      label: t("Generate"),
+      label: state.selectedJob?.stlPath ? t("Run again") : t("Generate"),
       icon: <Play className="w-4 h-4" />,
-      shortcut: '⌘⏎',
+
       onSelect: () =>
-        state.selectedJob ? state.handleProcess(state.selectedJob) : state.setShowComposer(true),
+        state.selectedJob ? state.handleProcess(state.selectedJob) : focusComposer(),
       category: 'action' as const,
     },
     {
@@ -635,6 +626,16 @@ export function MainWorkspace() {
     return () => mq.removeEventListener('change', apply)
   }, [])
 
+  const [composerHeight, setComposerHeight] = useState(128)
+  useEffect(() => {
+    const node = document.getElementById('cmd')
+    if (!node) return
+    const observer = new ResizeObserver(() => setComposerHeight(node.offsetHeight))
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  const sheetBottom = composerHeight + 66
+
   type SheetId = 'slots' | 'params' | 'decision' | 'checks' | 'readout'
   const [activeSheet, setActiveSheet] = useState<SheetId | null>(null)
 
@@ -735,17 +736,16 @@ export function MainWorkspace() {
     state.selectedJob &&
     ['VALIDATION_FAILED', 'GEOMETRY_FAILED', 'RENDER_FAILED'].includes(state.selectedJob.state)
   )
-  const actionLabel = state.isProcessing
-    ? t("Stop")
-    : floatingPrompt.trim()
-      ? t("Generate")
-      : hasPendingDecision
-        ? t("Confirm and generate")
-        : hasDraftChanges
-          ? t("Rebuild")
-          : state.selectedJob
-            ? t("Rebuild")
-            : t("Generate")
+  const unchanged = Boolean(state.selectedJob?.stlPath && !hasBrief && !hasPendingDecision && !hasDraftChanges)
+  const actionLabel = state.isProcessing ? t("Stop")
+    : needsModel ? (isLoadingModels ? t("Loading...") : modelLoadFailed ? t("Retry") : t("Connect model"))
+    : hasBrief && state.selectedJob ? t("Generate new part")
+    : hasBrief ? t("Generate")
+    : hasPendingDecision ? t("Confirm and generate")
+    : hasDraftChanges ? t("Rebuild")
+    : unchanged ? t("No rebuild needed") : t("Generate")
+  const actionDisabled = isSaving || state.isCreating || state.isAiEnhancing ||
+    (!state.isProcessing && (unchanged || (needsModel ? isLoadingModels : !hasBrief && !state.selectedJob)))
   const isActionArmed =
     state.isProcessing ||
     Boolean(floatingPrompt.trim()) ||
@@ -807,7 +807,7 @@ export function MainWorkspace() {
       <KeyboardShortcuts
         selectedJob={state.selectedJob}
         showComposer={state.showComposer}
-        onShowComposer={state.setShowComposer}
+        onShowComposer={() => focusComposer()}
         onShowCommandPalette={state.setShowCommandPalette}
         onShowShortcuts={state.setShowShortcuts}
         onShowStats={state.setShowStats}
@@ -858,7 +858,9 @@ export function MainWorkspace() {
               />
               <span
                 className={cn(
-                  'font-mono text-[11px] whitespace-nowrap',
+                  'font-mono text-[11px] whitespace-nowrap max-[360px]:sr-only',
+                  !state.selectedJob && !state.isProcessing && 'max-[440px]:sr-only',
+                  'max-w-[76px] truncate min-[440px]:max-w-none',
                   state.isProcessing
                     ? 'text-[var(--shell-signal-soft)]'
                     : headerState
@@ -866,10 +868,11 @@ export function MainWorkspace() {
                       : 'text-[var(--shell-text-label)]'
                 )}
               >
-                {headerStateLabel}
+                {state.selectedJob?.state === 'DELIVERED' && !state.isProcessing ? t("Generated") : headerStateLabel}
               </span>
             </span>
             <div id="mobile-header-actions" className="flex items-center shrink-0">
+            <LanguageSelect compact />
             <NotificationCenter
               notifications={state.notifications}
               activityEvents={state.activityEvents}
@@ -936,7 +939,7 @@ export function MainWorkspace() {
             above the other, one of them 108px off the bottom of the canvas. Only the
             thing the composer cannot say is left: that plates can be dragged. */}
         {!isNarrow && !isSpaceHidden && (
-        <div className="pointer-events-none absolute left-1/2 bottom-[108px] -translate-x-1/2 font-mono text-[11px] tracking-[0.1em] text-[var(--shell-text-label)] uppercase select-none z-10">
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 font-mono text-[11px] tracking-[0.1em] text-[var(--shell-text-label)] uppercase select-none z-10" style={{ bottom: composerHeight + 24 }}>
           {t("Drag a module header to move it")}
         </div>
         )}
@@ -1006,14 +1009,8 @@ export function MainWorkspace() {
                   </span>
                 </div>
 
-                {/* DESIGN.md "Secondary surfaces": settings and notifications are the
-                    only two utility entry points in the product. Everything else is a
-                    keystroke or a contextual action.
-                    The engine that built the part used to sit here as a third chip;
-                    it now lives in 读数, next to the measurements it produced - a
-                    provenance label belongs with the artifact, not with the next
-                    action, and this plate had no width left to give it. */}
                 <div className="shrink-0 flex items-center gap-0.5 ml-1 pl-2 border-l border-[color:var(--shell-border)]">
+                  <LanguageSelect compact />
                   <NotificationCenter
                     notifications={state.notifications}
                     activityEvents={state.activityEvents}
@@ -1236,7 +1233,7 @@ export function MainWorkspace() {
                       left: 8,
                       right: 8,
                       top: 'auto',
-                      bottom: 152,
+                      bottom: sheetBottom,
                       width: 'auto',
                       maxHeight: 'max(220px, calc(55dvh - 200px))',
                     }
@@ -1294,12 +1291,7 @@ export function MainWorkspace() {
                 onClearSelection={() => state.setSelectedIds(new Set())}
                 onFilterChange={state.handleFilterChange}
                 onSetActiveTab={state.setActiveTab}
-                onShowComposer={(presetText) => {
-                  if (presetText) {
-                    state.setNewJobText(presetText)
-                  }
-                  state.setShowComposer(true)
-                }}
+                onShowComposer={focusComposer}
                 onResetFilters={() => state.handleFilterChange({ ...DEFAULT_FILTER_STATE })}
                 onOpenStats={() => state.setShowStats(true)}
                 onOpenCompare={() => state.setShowCompare(true)}
@@ -1322,7 +1314,7 @@ export function MainWorkspace() {
               zIndex={viewerState.zIndex}
               style={{
                 // DESIGN.md section 3: the canvas IS the application.
-                inset: isNarrow ? '48px 0 0 0' : 0,
+                inset: isNarrow ? '48px 0 116px 0' : 0,
                 background: 'none',
                 border: 'none',
                 borderRadius: 0,
@@ -1356,12 +1348,7 @@ export function MainWorkspace() {
                 onRepair={state.handleRepair}
                 onVisualRepair={state.handleVisualRepair}
                 onSetActiveTab={state.setActiveTab}
-                onShowComposer={(presetText) => {
-                  if (presetText) {
-                    state.setNewJobText(presetText)
-                  }
-                  state.setShowComposer(true)
-                }}
+                onShowComposer={focusComposer}
                 isFirstLoadComplete={state.isFirstLoadComplete}
                 hasParts={state.allJobs.length > 0}
                 failureActionIsSolid={failureActionIsSolid}
@@ -1385,11 +1372,12 @@ export function MainWorkspace() {
           {(!isNarrow || activeSheet === 'params' || activeSheet === 'decision' || activeSheet === 'checks') && (
           <div
             id="right-column"
+            style={isNarrow ? { bottom: sheetBottom } : undefined}
             data-testid="right-column"
             className={cn(
               'absolute flex flex-col gap-[10px] pointer-events-auto overflow-hidden',
               isNarrow
-                ? 'left-2 right-2 bottom-[152px] top-auto w-auto max-h-[max(220px,calc(55dvh-200px))]'
+                ? 'left-2 right-2 top-auto w-auto max-h-[max(220px,calc(55dvh-200px))]'
                 : 'right-4 top-[70px] w-[262px] bottom-[128px]'
             )}
           >
@@ -1569,7 +1557,7 @@ export function MainWorkspace() {
               zIndex={moduleStates['readout']?.zIndex ?? 25}
               style={
                 isNarrow
-                  ? { left: 8, right: 8, top: 'auto', bottom: 152, minWidth: 'auto' }
+                  ? { left: 8, right: 8, top: 'auto', bottom: sheetBottom, minWidth: 'auto' }
                   : { left: 16, bottom: 16, minWidth: 244 }
               }
             >
@@ -1584,11 +1572,12 @@ export function MainWorkspace() {
 
           {/* Narrow sheet bar (DESIGN.md section 20). Sits between the model and the
               composer; exactly one sheet can be open at a time. */}
-          {isNarrow && !isSpaceHidden && (
+          {isNarrow && !isSpaceHidden && !state.showComposer && (
             <nav
               aria-label={t("Panels")}
-              className="absolute inset-x-2 bottom-[96px] z-40 pointer-events-auto flex items-center gap-1 p-1 rounded-[9px] border border-[color:var(--shell-border)]"
+              className="absolute inset-x-2 z-40 pointer-events-auto flex items-center gap-1 px-1 rounded-[6px] border border-[color:var(--shell-border)]"
               style={{
+                bottom: composerHeight + 14,
                 background: 'var(--shell-module)',
                 backdropFilter: 'blur(16px)',
                 WebkitBackdropFilter: 'blur(16px)',
@@ -1602,7 +1591,7 @@ export function MainWorkspace() {
                   aria-pressed={activeSheet === sheet.id}
                   onClick={() => toggleSheet(sheet.id)}
                   className={cn(
-                    'flex-1 h-11 min-w-0 px-1 rounded-[6px] font-mono text-[11px] tracking-[0.02em] transition-colors truncate',
+                    'flex-1 h-11 min-w-0 px-0.5 rounded-[6px] font-mono text-[11px] max-[360px]:text-[10px] leading-tight whitespace-normal transition-colors',
                     activeSheet === sheet.id
                       ? 'shell-tab-active font-semibold'
                       : 'text-[var(--shell-text-label)] hover:text-[var(--shell-text)] hover:bg-[var(--shell-hover)]'
@@ -1632,7 +1621,7 @@ export function MainWorkspace() {
             )}
           >
             <div
-              className="mod p-2"
+              className="mod p-1.5"
               style={{
                 background: 'var(--shell-module)',
                 border: '1px solid var(--shell-border)',
@@ -1645,49 +1634,80 @@ export function MainWorkspace() {
               {/* Inner top highlight */}
               <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-[var(--shell-hairline)] z-10" />
 
-              {/* Composer Input Field with 34px Circular Action Button.
-                  The active state is one signal, not three: a 1px border that turns
-                  amber plus the caret. The row used to add a 2px ring on top of the
-                  border and a third boxed hint row below, which read as a warning
-                  panel rather than an input (DESIGN.md section 5: "The action is a
-                  circular button inside the field"). */}
-              <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-[6px] border border-[color:var(--shell-border)] bg-[var(--shell-well)] focus-within:border-[var(--shell-signal)] transition-colors">
-                <span className="text-[var(--shell-placeholder)] font-mono text-[13px] select-none">›</span>
-                <input
+              {state.showComposer && cases && (
+                <CaseMemory searchQuery={floatingPrompt}
+                  disabled={state.isCreating || state.isAiEnhancing}
+                  onUse={description => {
+                    const previous = floatingPrompt
+                    const setDraft = state.setNewJobText
+                    setDraft(description)
+                    state.setShowComposer(false)
+                    focusComposer()
+                    toast.success(t("Case description applied"), {
+                      action: {
+                        label: t("Undo"),
+                        onClick: () => setDraft(current => current === description ? previous : current),
+                      },
+                    })
+                  }}
+                />
+              )}
+              {state.showComposer && !cases && (
+                <JobComposer
+                  newJobText={floatingPrompt}
+                  newJobTags={state.newJobTags}
+                  isAiEnhancing={state.isAiEnhancing}
+                  recentRequests={state.recentRequests}
+                  onNewJobTextChange={state.setNewJobText}
+                  onNewJobTagsChange={state.setNewJobTags}
+                  onAiEnhance={state.handleAiEnhance}
+                />
+              )}
+              {state.selectedJob && (
+                <div className="flex min-h-6 max-[959px]:min-h-9 items-center justify-between gap-2 px-1 text-[11px] text-[var(--shell-text-muted)]">
+                  {hasBrief ? <span>{t("New part · original unchanged")}</span> :
+                    <button type="button" className="linear-focus-ring hover:underline" onClick={() => focusComposer(state.selectedJob?.inputRequest)}>
+                      {t("Reuse description")}
+                    </button>}
+                  {isNarrow && state.selectedJob.stlPath && !state.isProcessing && (
+                    <button type="button" className="linear-focus-ring shrink-0 text-[var(--shell-signal-soft)]"
+                      onClick={() => void downloadArtifact(state.selectedJob!, 'stl', t)}>{t("Export STL")}</button>
+                  )}
+                </div>
+              )}
+              <div className="flex items-center gap-1 rounded-[5px] border border-[color:var(--shell-border)] bg-[var(--shell-well)] px-1 py-1 max-[959px]:py-0 focus-within:border-[var(--shell-signal)]">
+                <textarea
                   id="prompt"
-                  type="text"
-                  /* The empty canvas already says "Describe the part you need."
-                     Repeating it inside the field made the same sentence appear
-                     twice within 400px, and the half that carried the useful part -
-                     an example - was the one nobody finished reading. The field
-                     shows only the example. */
-                  placeholder={
-                    state.selectedJob?.inputRequest
-                      ? t("e.g. “Increase wall thickness to 2.4”")
-                      : t("e.g. “Camera bracket for a 35 mm DIN rail”")
-                  }
+                  data-composer-textarea
+                  rows={1}
+                  maxLength={5000}
+                  readOnly={state.isCreating || state.isAiEnhancing}
+                  placeholder={isNarrow ? t("Part description") : state.selectedJob ? t("Describe a new part") : t("e.g. “Camera bracket for a 35 mm DIN rail”")}
                   value={floatingPrompt}
-                  onChange={(e) => setFloatingPrompt(e.target.value)}
+                  onChange={(e) => state.setNewJobText(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    if (!e.nativeEvent.isComposing && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                       e.preventDefault()
                       handleComposerSubmit()
                     }
                   }}
-                  aria-label={t("Describe the part or change")}
-                  className="shell-field h-7 max-[959px]:h-11 flex-1 bg-transparent border-0 outline-none text-[13px] text-[var(--shell-text)] placeholder:text-[var(--shell-placeholder)] min-w-0 font-normal select-text"
+                  aria-label={t("Part description")}
+                  style={{ fieldSizing: 'content' }}
+                  className="shell-field min-h-7 max-h-28 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1 text-[13px] max-[959px]:focus:text-[16px] placeholder:text-[12px] leading-5 text-[var(--shell-text)] placeholder:text-[var(--shell-placeholder)] outline-none select-text"
                 />
-
-                {/* The engine, in the field. Before this chip the only place to see or
-                    change the model was the New-part dialog, so an inline creation ran on
-                    whatever the server defaulted to and the Settings sheet was the only
-                    way to change it - a round trip for a one-word decision (DESIGN.md
-                    section 5: the composer owns the action; section 8: the engine is part
-                    of the brief). Quiet mono text, not a second filled control. */}
+                <button type="button" className="linear-focus-ring grid size-7 max-[959px]:size-11 shrink-0 place-items-center rounded hover:bg-[var(--shell-hover)] text-[var(--shell-text-muted)]"
+                  title={state.showComposer && !cases ? t("Close") : t("Options")}
+                  aria-label={state.showComposer && !cases ? t("Close") : t("Options")}
+                  aria-expanded={state.showComposer && !cases} aria-controls={state.showComposer && !cases ? 'brief-options' : undefined}
+                  onClick={() => { setActiveSheet(null); setCases(false); state.setShowComposer(cases || !state.showComposer) }}>
+                  <Plus aria-hidden="true" className={cn("size-4", state.showComposer && !cases && "rotate-45")} />
+                </button>
                 <ModelPicker
                   models={generationModels}
                   value={state.newJobModelId}
                   isLoading={isLoadingModels}
+                  loadFailed={modelLoadFailed}
+                  onRefresh={() => setModelRefreshRevision(revision => revision + 1)}
                   partSelected={Boolean(state.selectedJob)}
                   onChange={state.setNewJobModelId}
                   onManage={() => {
@@ -1696,7 +1716,7 @@ export function MainWorkspace() {
                   }}
                 />
 
-                {/* Circular Action Button. Stops an in-flight run; otherwise it
+                {/* Composer action. Stops an in-flight run; otherwise it
                     generates, rebuilds, or commits the parameter draft — whichever
                     the staleness line says is pending. */}
                 <button
@@ -1711,15 +1731,15 @@ export function MainWorkspace() {
                   }}
                   title={actionLabel}
                   aria-label={actionLabel}
-                  disabled={isSaving}
+                  disabled={actionDisabled}
                   className={cn(
-                    'w-[34px] h-[34px] max-[959px]:w-11 max-[959px]:h-11 rounded-full flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer active:scale-95',
+                    'min-w-7 px-1.5 text-[11px] disabled:opacity-50 disabled:cursor-default h-7 max-[959px]:min-w-11 rounded-full flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer active:scale-95',
                     isActionArmed
-                      ? 'bg-[var(--shell-signal)] text-[var(--shell-signal-ink)] shadow-[0_0_18px_rgb(var(--shell-signal-rgb)/0.34)] hover:bg-[var(--shell-signal-hover)]'
+                      ? 'bg-[var(--shell-signal)] text-[var(--shell-signal-ink)] hover:bg-[var(--shell-signal-hover)]'
                       : 'bg-[var(--shell-hairline)] text-[var(--shell-text-label)] hover:bg-[var(--shell-border)] hover:text-[var(--shell-text)]'
                   )}
                 >
-                  {isActionBusy ? (
+                  {(isNarrow || needsModel || hasBrief && state.selectedJob) && !unchanged ? (hasBrief && state.selectedJob && !needsModel && !isActionBusy ? t("Generate") : actionLabel) : isActionBusy ? (
                     <span className="w-3 h-3 bg-current rounded-[3px]" />
                   ) : (
                     <svg className="w-4 h-4 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
@@ -1730,20 +1750,21 @@ export function MainWorkspace() {
                 </button>
               </div>
 
-              {/* Hint row and staleness line.
-                  Three bordered chips sat here; the shortcuts are the same
-                  information but they do not need three boxes competing with the
-                  field above them. Only ⌘K is a control (it opens the palette), so
-                  only ⌘K is a button; the rest is engraved text. */}
-              <div className="flex items-center justify-between gap-3 px-1 pt-1.5 text-[11px] font-mono text-[var(--shell-text-label)]">
+              <div className="flex items-center justify-between gap-2 px-1 pt-1 text-[10px] font-mono text-[var(--shell-text-label)]">
+                <button type="button" className="linear-focus-ring min-w-11 shrink-0 text-left text-[11px] hover:text-[var(--shell-text)] aria-expanded:text-[var(--shell-signal-soft)]"
+                  aria-expanded={state.showComposer && cases}
+                  aria-controls={state.showComposer && cases ? 'case-memory' : undefined}
+                  onClick={() => { setActiveSheet(null); setCases(true); state.setShowComposer(!cases || !state.showComposer) }}>
+                  {t("Cases")}
+                </button>
                 {!isNarrow && (
-                  <div className="flex items-center gap-3 whitespace-nowrap">
-                    <span>{t("⌘⏎ Generate")}</span>
+                  <div className="flex min-w-0 items-center gap-3 whitespace-nowrap overflow-hidden">
+                    {!actionDisabled && !state.isProcessing && <span>⌘⏎ {actionLabel}</span>}
                     <span>{t("Space Hide panels")}</span>
                     <button
                       type="button"
                       onClick={() => state.setShowCommandPalette(true)}
-                      className="h-7 hover:text-[var(--shell-text)] transition-colors"
+                      className="h-5 hover:text-[var(--shell-text)] transition-colors"
                     >
                       {t("⌘K Commands")}
                     </button>
@@ -1764,13 +1785,14 @@ export function MainWorkspace() {
                     ? t("Saving parameters · Rebuilding")
                     : state.isProcessing
                     ? t("Rendering")
-                    : floatingPrompt.trim()
-                    ? /* "a new version" only makes sense when there is a version to
-                         replace; on an empty workspace the same sentence described a
-                         state that does not exist yet. */
-                      state.selectedJob
-                      ? t("Press ⌘ ⏎ to generate a new version")
-                      : t("Press ⌘ ⏎ to generate")
+                    : isNarrow && state.selectedJob?.stlPath && !hasDraftChanges && !hasPendingDecision
+                    ? t("Checks") + " · " + checksModuleHint(state.selectedJob, false, t)
+                    : needsModel && modelLoadFailed
+                    ? t("Failed to load models")
+                    : hasBrief
+                    ? <>{floatingPrompt.length}/5000</>
+                    : needsModel
+                    ? t("Choose a model engine")
                     : hasPendingDecision
                     ? t("Your choice will be added to the description")
                     : hasDraftChanges
@@ -1779,16 +1801,7 @@ export function MainWorkspace() {
                     ? t("No rebuild needed")
                     : state.selectedJob
                     ? t("No geometry yet · Press Generate")
-                    : /*
-                       * The New-part dialog offers four groups of chips (Dimensions,
-                       * Material, Process, Tolerance) that append vocabulary to the
-                       * brief. The inline composer - now the default way in - has no
-                       * chips, so without this line that vocabulary is invisible and
-                       * nobody writes "PETG, FDM, 0.2 mm". One example teaches the
-                       * shape of a good brief without a second row of controls on the
-                       * input surface (DESIGN.md section 5).
-                       */
-                      t("Try “bracket, PETG, FDM, 0.2 mm”")}
+                    : t("Try “bracket, PETG, FDM, 0.2 mm”")}
                 </span>
               </div>
             </div>
@@ -1830,7 +1843,7 @@ export function MainWorkspace() {
                 onRepair={state.handleRepair}
                 onNavigateToJob={handleNavigateToJob}
                 onClearSelectedJob={() => state.setSelectedJob(null)}
-                onShowComposer={() => state.setShowComposer(true)}
+                onShowComposer={() => focusComposer()}
                 onOpenSettings={(tab) => {
                   setSettingsTab(tab)
                   state.setShowSettings(true)
@@ -1858,28 +1871,12 @@ export function MainWorkspace() {
         initialTab={settingsTab}
         providerRevision={providerRevision}
         onProvidersChanged={() => setProviderRevision(r => r + 1)}
+        models={generationModels}
+        modelDiscovery={modelDiscovery}
+        isLoadingModels={isLoadingModels}
+        modelLoadFailed={modelLoadFailed}
+        onRefreshModels={() => setModelRefreshRevision(revision => revision + 1)}
         onExportAllData={state.exportAllData}
-      />
-
-      <JobComposer
-        showComposer={state.showComposer}
-        providerRevision={providerRevision}
-        newJobText={state.newJobText}
-        newJobModelId={state.newJobModelId}
-        newJobTags={state.newJobTags}
-        isCreating={state.isCreating}
-        isAiEnhancing={state.isAiEnhancing}
-        recentRequests={state.recentRequests}
-        onShowComposerChange={state.setShowComposer}
-        onNewJobTextChange={state.setNewJobText}
-        onNewJobModelIdChange={state.setNewJobModelId}
-        onNewJobTagsChange={state.setNewJobTags}
-        onCreate={state.handleCreate}
-        onAiEnhance={state.handleAiEnhance}
-        onAddProvider={() => {
-          setSettingsTab('providers')
-          state.setShowSettings(true)
-        }}
       />
 
       {/* Cancel Confirmation */}

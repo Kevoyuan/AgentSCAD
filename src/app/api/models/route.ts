@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 
+import { authorizeApiRequest } from "@/lib/auth";
 import {
   getProviderPreset,
   getRecommendedProviderModel,
@@ -8,13 +9,15 @@ import {
   type RecommendedProviderModel,
 } from "@/lib/provider-catalog";
 import {
-  getEnvProviderConfigs,
+  getEnvProviderConnections,
   parseProviderModelId,
   readProviderSettings,
+  toPublicProvider,
   toProviderModelId,
   type ProviderConfig,
   type PublicProviderConfig,
 } from "@/lib/provider-settings";
+import { discoverProviderModels, type ModelDiscovery } from "@/lib/provider-model-discovery";
 
 export interface ModelInfo {
   id: string;
@@ -25,6 +28,7 @@ export interface ModelInfo {
   multimodal: boolean;
   reasoning: boolean;
   category: ProviderModelCategory;
+  availability?: "deprecated" | "not-listed";
 }
 
 function recommendedModelInfo(args: {
@@ -61,6 +65,7 @@ export function buildModelCatalog(args: {
 }): ModelInfo[] {
   const configuredModels: ModelInfo[] = args.providers
     .filter((provider) => provider.enabled)
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     .map((provider) => {
       const recommendation = getRecommendedProviderModel(provider.defaultModel);
       return {
@@ -124,16 +129,68 @@ export function isModelMultimodal(modelId: string | null | undefined): boolean {
   return recommended?.model.multimodal ?? false;
 }
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
+  if (!authorizeApiRequest(request)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const { searchParams } = new URL(request.url);
   const includeBuiltIns = searchParams.get("includeBuiltIns") === "true";
-  const providers = await readProviderSettings();
+  const providers = await readProviderSettings(request.headers.get("cookie"));
+  const envProviders = getEnvProviderConnections();
+  const connections = [...providers, ...envProviders].filter(provider => provider.enabled);
+  const refresh = searchParams.get("refresh") === "true";
+  const discovery = await Promise.all(connections.map(async provider => ({
+    provider,
+    result: await discoverProviderModels(provider, refresh),
+  })));
+  const models = mergeModelDiscovery(buildModelCatalog({
+    providers,
+    envProviders: envProviders.map(toPublicProvider),
+    includeBuiltIns,
+  }), discovery);
 
   return NextResponse.json({
-    models: buildModelCatalog({
-      providers,
-      envProviders: getEnvProviderConfigs(),
-      includeBuiltIns,
-    }),
-  });
+    models,
+    discovery: discovery.map(({ provider, result }) => ({
+      providerId: provider.id,
+      providerName: provider.name,
+      syncedAt: result.syncedAt,
+      failed: result.failed,
+    })),
+  }, { headers: { "Cache-Control": "private, no-store" } });
+}
+
+export function mergeModelDiscovery(
+  initial: ModelInfo[],
+  discovery: Array<{ provider: ProviderConfig; result: ModelDiscovery }>,
+): ModelInfo[] {
+  const models = new Map(initial.map(model => [model.id, model]));
+  for (const { provider, result } of discovery) {
+    if (!result.syncedAt) continue;
+    const listed = new Set(result.models.map(model => model.id));
+    if (!result.failed) {
+      for (const [id, model] of models) {
+        const parsed = parseProviderModelId(id);
+        if (parsed?.providerId === provider.id && !listed.has(parsed.model)) {
+          models.set(id, { ...model, availability: "not-listed" });
+        }
+      }
+    }
+    for (const model of result.models) {
+      const id = toProviderModelId({ id: provider.id, defaultModel: model.id });
+      const known = models.get(id);
+      const discovered: ModelInfo = {
+        id,
+        name: model.name,
+        description: "",
+        provider: provider.id,
+        providerName: provider.name,
+        multimodal: isModelMultimodal(id),
+        reasoning: false,
+        category: "code",
+      };
+      models.set(id, { ...(known ?? discovered), availability: model.deprecated ? "deprecated" : undefined });
+    }
+  }
+  return [...models.values()];
 }

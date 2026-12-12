@@ -19,6 +19,8 @@ import {
   saveProvider,
   testProvider,
   type EnvProviderConfig,
+  type ModelDirectoryStatus,
+  type ModelInfo,
   type ProviderConfig,
   type ProviderSettingsPersistence,
 } from '@/components/cad/api'
@@ -27,7 +29,10 @@ import {
   getProviderEnvironmentKey,
   getProviderSettingsUiState,
 } from '@/components/cad/provider-settings-state'
+import { ModelPicker } from '@/components/cad/workspace/ModelPicker'
 import { PROVIDER_PRESETS } from '@/lib/provider-catalog'
+
+const presetUrl = (value: string) => value.trim().replace(/\/+$/, '')
 
 const EMPTY_FORM = {
   id: undefined as string | undefined,
@@ -53,10 +58,14 @@ const ICON_BUTTON =
 
 export function ProviderSettingsPanel({
   onProvidersChanged,
+  models = [],
+  modelDiscovery = [],
 }: {
   onProvidersChanged?: () => void
+  models?: ModelInfo[]
+  modelDiscovery?: ModelDirectoryStatus[]
 }) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
 
   const [providers, setProviders] = useState<ProviderConfig[]>([])
   const [envProviders, setEnvProviders] = useState<EnvProviderConfig[]>([])
@@ -95,6 +104,37 @@ export function ProviderSettingsPanel({
   const selectedEnvKey = getProviderEnvironmentKey(selectedPreset?.apiKeyEnv)
   const persistenceUi = getProviderSettingsUiState(persistence, isLoading)
 
+  const savedConnection = providers.find(provider => provider.id === form.id)
+  const savedModelPrefix = savedConnection && !form.apiKey && presetUrl(savedConnection.baseUrl) === presetUrl(form.baseUrl)
+    ? `provider:${savedConnection.id}:`
+    : undefined
+  const discoveredChoices = savedModelPrefix
+    ? models.filter(model => model.id.startsWith(savedModelPrefix)).map(model => ({
+      ...model, id: model.id.slice(savedModelPrefix.length),
+    }))
+    : []
+  const presetChoices: ModelInfo[] = selectedPreset && presetUrl(selectedPreset.baseUrl) === presetUrl(form.baseUrl)
+    ? selectedPreset.recommendedModels.map(model => ({
+      ...model, name: model.label, provider: selectedPreset.id, providerName: selectedPreset.label,
+    }))
+    : []
+  const defaultModelChoices = discoveredChoices.length ? discoveredChoices : presetChoices
+
+  function directoryStatus(providerId: string) {
+    const status = modelDiscovery.find(connection => connection.providerId === providerId)
+    if (!status) return null
+    return (
+      <p className="mt-1 text-[11px] leading-4 text-[var(--shell-text-muted)]">
+        {status.failed
+          ? t(status.syncedAt ? 'Refresh failed. Showing cached models.' : 'Directory unavailable. Showing configured models.')
+          : t('Model directory synced')}
+        {status.syncedAt && (
+          <> · <time dateTime={status.syncedAt}>{new Date(status.syncedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}</time></>
+        )}
+      </p>
+    )
+  }
+
   const updateForm = (partial: Partial<typeof EMPTY_FORM>) => {
     setForm(prev => ({ ...prev, ...partial }))
   }
@@ -116,7 +156,7 @@ export function ProviderSettingsPanel({
   const handleEdit = (provider: ProviderConfig) => {
     setForm({
       id: provider.id,
-      preset: 'custom',
+      preset: PROVIDER_PRESETS.find(preset => preset.id !== 'custom' && presetUrl(preset.baseUrl) === presetUrl(provider.baseUrl))?.id ?? 'custom',
       name: provider.name,
       type: provider.type,
       baseUrl: provider.baseUrl,
@@ -243,13 +283,14 @@ export function ProviderSettingsPanel({
               <Wifi className="w-3.5 h-3.5 text-[var(--shell-ok)]" />
               {t("Environment keys detected")}
             </div>
-            <div className="mt-1 flex flex-wrap gap-1.5">
+            <ul className="mt-1 space-y-2" aria-live="polite">
               {activeEnvProviders.map(provider => (
-                <span key={provider.id} className="cad-chip">
-                  {provider.name} · {provider.envKey}
-                </span>
+                <li key={provider.id}>
+                  <span className="cad-chip">{provider.name} · {provider.envKey}</span>
+                  {directoryStatus(provider.id)}
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         )}
 
@@ -330,6 +371,7 @@ export function ProviderSettingsPanel({
                   </button>
                 </div>
               </div>
+              <div aria-live="polite">{directoryStatus(provider.id)}</div>
             </div>
           ))}
         </div>
@@ -351,7 +393,7 @@ export function ProviderSettingsPanel({
             </SelectContent>
           </Select>
           <div className="text-[11px] leading-4 text-[var(--shell-text-muted)]">
-            {selectedPreset?.description}
+            {selectedPreset && t(selectedPreset.description)}
           </div>
         </div>
         <div className="space-y-1.5">
@@ -384,28 +426,13 @@ export function ProviderSettingsPanel({
         <div className="space-y-1.5">
           <Label className={LABEL} htmlFor="provider-model">{t("Model ID")}</Label>
           <Input id="provider-model" value={form.defaultModel} onChange={event => updateForm({ defaultModel: event.target.value })} className={FIELD} />
-          {selectedPreset && selectedPreset.recommendedModels.length > 0 && (
-            <div className="flex flex-wrap gap-1 pt-0.5">
-              {selectedPreset.recommendedModels.map(recommended => {
-                const selected = form.defaultModel === recommended.id
-                return (
-                  <button
-                    key={recommended.id}
-                    type="button"
-                    title={recommended.description}
-                    aria-pressed={selected}
-                    onClick={() => updateForm({ defaultModel: recommended.id })}
-                    className={`linear-focus-ring inline-flex min-h-6 items-center rounded-[4px] border px-2 py-0.5 text-[11px] leading-4 transition-colors ${
-                      selected
-                        ? 'border-[color:color-mix(in_srgb,var(--shell-signal)_55%,transparent)] bg-[color:color-mix(in_srgb,var(--shell-signal)_12%,transparent)] text-[var(--shell-signal-soft)]'
-                        : 'border-[color:var(--shell-border)] text-[var(--shell-text-muted)] hover:border-[color:var(--shell-border-strong)] hover:text-[var(--shell-text)]'
-                    }`}
-                  >
-                    {recommended.label}
-                  </button>
-                )
-              })}
-            </div>
+          {defaultModelChoices.length > 0 && (
+            <ModelPicker
+              fieldLabel={t('Choose default model')}
+              models={defaultModelChoices}
+              value={form.defaultModel}
+              onChange={defaultModel => updateForm({ defaultModel })}
+            />
           )}
         </div>
       </div>

@@ -18,7 +18,8 @@ describe('interface localization', () => {
     for (const unsupported of ['zh', 'de', '', null, undefined]) expect(isLocale(unsupported)).toBe(false)
     const html = renderToStaticMarkup(<LanguagePanel />)
     expect(html).toContain('Interface language')
-    expect(html).toMatch(/<option[^>]*value="en"[^>]*selected/)
+    expect(html).toContain('role="combobox"')
+    expect(html).toContain('<span lang="en">English</span>')
   })
 
   test('both languages interpolate complete messages and preserve template placeholders', () => {
@@ -43,7 +44,8 @@ describe('interface localization', () => {
     )
     expect(chineseHtml).toContain('写一句话，描述你要的零件。')
     expect(chineseHtml).toContain('界面语言')
-    expect(chineseHtml).toMatch(/<option[^>]*value="zh-CN"[^>]*selected/)
+    expect(chineseHtml).toContain('role="combobox"')
+    expect(chineseHtml).toContain('<span lang="zh-CN">简体中文</span>')
   })
 
   test('view labels follow the language while camera geometry stays the same', () => {

@@ -3,7 +3,8 @@
 import { useI18n } from '@/components/i18n-provider'
 
 import * as React from 'react'
-import { Download, X } from 'lucide-react'
+import { Download, RefreshCw, X } from 'lucide-react'
+import type { ModelDirectoryStatus, ModelInfo } from '@/components/cad/api'
 import {
   Sheet,
   SheetContent,
@@ -46,7 +47,7 @@ export type SettingsTab = 'providers' | 'theme' | 'language' | 'data'
    the primitive's `dark:data-[state=active]:bg-input/30`, which out-ranks any
    unprefixed utility and used to need a `dark:` twin at every call site. */
 const TAB_TRIGGER =
-  'shell-tab h-7 rounded-[4px] border-0 px-3 font-mono text-[11px] tracking-[0.08em] text-[var(--shell-text-muted)] transition-colors hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)] data-[state=active]:font-semibold data-[state=active]:shadow-none'
+  'shell-tab h-7 flex-none rounded-[4px] border-0 px-2 max-[359px]:px-1.5 font-mono text-[11px] tracking-[0.02em] text-[var(--shell-text-muted)] transition-colors hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)] data-[state=active]:font-semibold data-[state=active]:shadow-none'
 
 /* One section shape for every panel body: a label row, then content. Keeps the
    Data section reading as a peer of Providers/Appearance rather than a footer. */
@@ -64,6 +65,11 @@ export function SettingsSheet({
   initialTab = 'providers',
   providerRevision,
   onProvidersChanged,
+  modelDiscovery = [],
+  models = [],
+  isLoadingModels,
+  modelLoadFailed,
+  onRefreshModels,
   onExportAllData,
 }: {
   open: boolean
@@ -71,6 +77,11 @@ export function SettingsSheet({
   initialTab?: SettingsTab
   providerRevision?: number
   onProvidersChanged?: () => void
+  modelDiscovery?: ModelDirectoryStatus[]
+  models?: ModelInfo[]
+  isLoadingModels?: boolean
+  modelLoadFailed?: boolean
+  onRefreshModels?: () => void
   onExportAllData?: () => void
 }) {
   const { t } = useI18n()
@@ -94,7 +105,7 @@ export function SettingsSheet({
         className="w-full sm:max-w-[560px] p-0 gap-0 overflow-hidden border-l border-[color:var(--shell-border)] bg-[var(--shell-module-solid)]/97 backdrop-blur-2xl shadow-[inset_1px_0_0_rgba(255,255,255,0.07),-24px_0_48px_-12px_rgba(0,0,0,0.7)]"
         aria-describedby={undefined}
       >
-        <SheetHeader className="shrink-0 border-b border-[color:var(--shell-border)] px-5 pt-4 pb-3">
+        <SheetHeader className="shrink-0 border-b border-[color:var(--shell-border)] px-4 py-1.5 gap-0">
           <div className="flex items-center justify-between gap-3">
             <SheetTitle className="font-mono text-[10px] font-medium tracking-[0.16em] uppercase text-[var(--shell-text-label)]">
               {t("Settings")}
@@ -109,7 +120,7 @@ export function SettingsSheet({
               <X className="h-4 w-4" strokeWidth={1.5} />
             </button>
           </div>
-          <SheetDescription className="font-mono text-[12px] leading-[1.6] text-[var(--shell-text-muted)]">
+          <SheetDescription className="sr-only">
             {t("Configure your model, appearance and interface language.")}
           </SheetDescription>
         </SheetHeader>
@@ -121,7 +132,7 @@ export function SettingsSheet({
         >
           <TabsList
             aria-label={t("Settings sections")}
-            className="mx-5 mt-3 mb-0 h-auto self-start gap-0.5 rounded-[6px] border border-[color:var(--shell-hairline)] bg-[var(--shell-well)] p-0.5"
+            className="mx-4 mt-2 mb-0 h-auto self-start gap-0.5 rounded-[6px] border border-[color:var(--shell-hairline)] bg-[var(--shell-well)] p-0.5"
           >
             <TabsTrigger value="providers" className={TAB_TRIGGER}>
               {t("Providers")}
@@ -139,9 +150,25 @@ export function SettingsSheet({
             )}
           </TabsList>
 
-          <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 pt-3">
+          <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-2">
             <TabsContent value="providers" forceMount className="mt-0 data-[state=inactive]:hidden">
-              <ProviderSettingsPanel key={providerRevision} onProvidersChanged={onProvidersChanged} />
+              {onRefreshModels && (isLoadingModels || modelLoadFailed || modelDiscovery.length > 0) && (
+                <div className="mb-3 space-y-2 border-b border-[var(--shell-hairline)] px-1 pb-3">
+                  <button
+                    type="button"
+                    disabled={isLoadingModels}
+                    onClick={onRefreshModels}
+                    className="linear-focus-ring inline-flex min-h-8 items-center gap-1.5 rounded-[4px] border border-[var(--shell-border)] px-2 text-[12px] text-[var(--shell-text)] hover:bg-[var(--shell-hover)] disabled:opacity-60 max-[959px]:min-h-11"
+                  >
+                    <RefreshCw aria-hidden="true" className={`size-3.5 ${isLoadingModels ? 'animate-spin' : ''}`} />
+                    {isLoadingModels ? t('Refreshing models…') : t('Refresh models')}
+                  </button>
+                  {modelLoadFailed && <p role="status" className="text-[11px] text-[var(--shell-text-muted)]">
+                    {t('Could not load models. Try refreshing.')}
+                  </p>}
+                </div>
+              )}
+              <ProviderSettingsPanel key={providerRevision} onProvidersChanged={onProvidersChanged} modelDiscovery={modelDiscovery} models={models} />
             </TabsContent>
             <TabsContent value="theme" forceMount className="mt-0 data-[state=inactive]:hidden">
               <ThemePanel />

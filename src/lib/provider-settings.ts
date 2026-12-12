@@ -329,6 +329,10 @@ export async function findProviderForModel(model?: string) {
 }
 
 export function getEnvProviderConfigs(): PublicProviderConfig[] {
+  return getEnvProviderConnections().map(toPublicProvider);
+}
+
+export function getEnvProviderConnections(): ProviderConfig[] {
   const now = new Date(0).toISOString();
   const allowSharedCredentials = sharedProviderCredentialsAllowed();
   return PROVIDER_PRESETS
@@ -340,7 +344,7 @@ export function getEnvProviderConfigs(): PublicProviderConfig[] {
         ? process.env[preset.apiKeyEnv]?.trim()
         : undefined;
       const enabled = preset.requiresApiKey ? Boolean(apiKey) : true;
-      return toPublicProvider({
+      return {
         id: `env-${preset.id}`,
         name: preset.label,
         type: preset.type,
@@ -351,7 +355,7 @@ export function getEnvProviderConfigs(): PublicProviderConfig[] {
         isDefault: false,
         createdAt: now,
         updatedAt: now,
-      });
+      };
     });
 }
 

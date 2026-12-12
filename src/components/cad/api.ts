@@ -541,10 +541,18 @@ export interface ModelInfo {
   multimodal: boolean
   reasoning: boolean
   category: "flagship" | "balanced" | "fast" | "reasoning" | "vision" | "code"
+  availability?: "deprecated" | "not-listed"
 }
 
-export async function fetchModels(): Promise<{ models: ModelInfo[] }> {
-  const res = await fetch('/api/models')
+export interface ModelDirectoryStatus {
+  providerId: string
+  providerName: string
+  syncedAt: string | null
+  failed: boolean
+}
+
+export async function fetchModels(refresh = false): Promise<{ models: ModelInfo[]; discovery?: ModelDirectoryStatus[] }> {
+  const res = await fetch(refresh ? '/api/models?refresh=true' : '/api/models')
   if (!res.ok) throw new Error('Failed to fetch models')
   return res.json()
 }

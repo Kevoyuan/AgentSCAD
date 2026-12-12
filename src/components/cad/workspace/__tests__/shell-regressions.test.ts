@@ -167,13 +167,24 @@ describe('shell regressions', () => {
     expect(shell).toContain('prev.azimuth - next.azimuth + 540')
   })
 
+  test('one brief field owns creation and unchanged geometry cannot resubmit from the composer', () => {
+    const shell = read('src/components/cad/workspace/MainWorkspace.tsx')
+    const options = read('src/components/cad/workspace/JobComposer.tsx')
+    expect(shell.match(/id="prompt"/g)).toHaveLength(1)
+    expect(options).not.toMatch(/<Dialog|<Textarea|<ModelPicker/)
+    expect(shell).toContain('onShowComposer={focusComposer}')
+    expect(shell).toContain('disabled={actionDisabled}')
+    expect(shell).toContain('if (!job.stlPath) void state.handleProcess(job)')
+    expect(shell).toContain('checksModuleHint(state.selectedJob, false, t)')
+  })
+
   test('the active composer is a border, not a border plus a ring plus three chips', () => {
     const shell = read('src/components/cad/workspace/MainWorkspace.tsx')
 
     expect(shell).toContain('focus-within:border-[var(--shell-signal)]')
     expect(shell).not.toContain('focus-within:ring-2')
     // The shortcuts stay, as engraved text: only ⌘K is a control in that row.
-    expect(shell).toContain("⌘⏎ Generate")
+    expect(shell).toContain("⌘⏎ {actionLabel}")
     expect(shell).toContain("Space Hide panels")
   })
 

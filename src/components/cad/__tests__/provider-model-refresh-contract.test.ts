@@ -6,7 +6,7 @@ const readSource = (relativePath: string) =>
   fs.readFileSync(path.join(process.cwd(), relativePath), "utf8");
 
 describe("provider model refresh contract", () => {
-  test("reloads engines when the composer opens or provider settings change", () => {
+  test("shares one engine list across the workspace and composer and reloads after provider changes", () => {
     const composer = readSource(
       "src/components/cad/workspace/JobComposer.tsx",
     );
@@ -17,10 +17,9 @@ describe("provider model refresh contract", () => {
       "src/components/cad/provider-settings-panel.tsx",
     );
 
-    expect(composer).toContain("if (!showComposer) return");
-    expect(composer).toContain(
-      "[showComposer, providerRevision, newJobModelId, onNewJobModelIdChange]",
-    );
+    expect(composer).not.toContain("<Textarea");
+    expect(workspace).toContain("models={generationModels}");
+    expect(workspace).toContain("[providerRevision, modelRefreshRevision, state.setNewJobModelId]");
     expect(workspace).toContain("providerRevision={providerRevision}");
     /*
      * 2026-10-27: settings has one surface now (the sheet); the duplicate Dialog

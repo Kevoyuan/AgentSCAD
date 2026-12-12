@@ -1,5 +1,7 @@
 'use client'
 
+import { CadSelect } from './CadSelect'
+
 import * as React from 'react'
 import { useI18n } from '@/components/i18n-provider'
 import { CircularFeatureDatum, CircularFeatureResponse, CIRCULAR_FEATURE_CHECKER_VERSION } from '@/lib/geometry/circular-feature-protocol'
@@ -96,17 +98,16 @@ export function CircularFeatureCheck({ targets, ...version }: Version & { target
     <p className="mt-1 text-[var(--shell-text-label)]">{t('Enter the datum in the selected part’s local coordinates. Separate values with commas and use a decimal point.')}</p>
     <form onSubmit={event => void measure(event)} className="mt-2">
       <fieldset disabled={loading} className="grid min-w-0 gap-2">
-        <label className="flex flex-col gap-1">{t('Generated part instance')}
-          <select className={inputClass} value={form.instanceId} onChange={event => edit('instanceId', event.target.value)}>
-            {targets.map(item => <option value={item.instanceId} key={item.instanceId}>{item.label}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">{t('Expected section role')}
-          <select className={inputClass} value={form.role} onChange={event => edit('role', event.target.value)}>
-            <option value="bore">{t('Bore')}</option>
-            <option value="shaft">{t('Shaft')}</option>
-          </select>
-        </label>
+        <div className="flex flex-col gap-1">{t('Generated part instance')}
+          <CadSelect label={t('Generated part instance')} value={form.instanceId} disabled={loading}
+            onChange={value => edit('instanceId', value)}
+            options={targets.map(item => ({ value: item.instanceId, label: item.label }))} />
+        </div>
+        <div className="flex flex-col gap-1">{t('Expected section role')}
+          <CadSelect label={t('Expected section role')} value={form.role} disabled={loading}
+            onChange={value => edit('role', value)}
+            options={[{ value: 'bore', label: t('Bore') }, { value: 'shaft', label: t('Shaft') }]} />
+        </div>
         <label className="flex flex-col gap-1">{t('Datum origin x, y, z (mm)')}
           <input className={inputClass} value={form.origin} maxLength={96} placeholder="0, 0, 0" required onChange={event => edit('origin', event.target.value)} />
         </label>

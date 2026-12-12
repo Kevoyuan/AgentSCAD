@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildModelCatalog,
   isModelMultimodal,
+  mergeModelDiscovery,
 } from "@/app/api/models/route";
 import type {
   ProviderConfig,
@@ -91,6 +92,17 @@ describe("model catalog route helpers", () => {
     ]);
   });
 
+  test("opens with the configured default provider ahead of earlier saved connections", () => {
+    const models = buildModelCatalog({
+      providers: [provider({ id: "first", isDefault: false }), provider({ id: "default" })],
+      envProviders: [],
+      includeBuiltIns: false,
+    });
+    expect(models.map(model => model.id)).toEqual([
+      "provider:default:gpt-5.6", "provider:first:gpt-5.6",
+    ]);
+  });
+
   test("includes built-ins only when requested and removes duplicate IDs", () => {
     const withoutBuiltIns = buildModelCatalog({
       providers: [],
@@ -114,5 +126,24 @@ describe("model catalog route helpers", () => {
     expect(isModelMultimodal("gpt-5.6")).toBe(true);
     expect(isModelMultimodal("provider:env-google:gemini-3.5-flash")).toBe(true);
     expect(isModelMultimodal("provider:env-deepseek:deepseek-v4-pro")).toBe(false);
+  });
+
+  test("adds discovered engines without replacing defaults or assuming image support", () => {
+    const connection = provider();
+    const initial = buildModelCatalog({ providers: [connection], envProviders: [], includeBuiltIns: false });
+    const result = {
+      models: [{ id: "new-engine", name: "New engine", deprecated: true }],
+      syncedAt: timestamp,
+      failed: false,
+    };
+    expect(mergeModelDiscovery(initial, [{ provider: connection, result }])).toEqual([
+      { ...initial[0], availability: "not-listed" },
+      expect.objectContaining({
+        id: "provider:configured-openai:new-engine",
+        availability: "deprecated",
+        multimodal: false,
+      }),
+    ]);
+    expect(mergeModelDiscovery(initial, [{ provider: connection, result: { ...result, failed: true } }])[0]).toEqual(initial[0]);
   });
 });
