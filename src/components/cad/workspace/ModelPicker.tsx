@@ -266,7 +266,7 @@ export function ModelPicker({
                   <span className="min-w-0">
                     <span className="block truncate text-[12px] leading-4">{model.name}</span>
                     <span className="block truncate font-mono text-[10px] leading-[1.4] text-[var(--shell-text-dim)]">
-                      {sub}
+                      {fieldLabel ? model.id : sub}
                       {model.availability === 'deprecated' && ` · ${t('Deprecated')}`}
                       {model.availability === 'not-listed' && ` · ${t('Not in provider directory')}`}
                     </span>

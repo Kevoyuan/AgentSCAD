@@ -65,6 +65,7 @@ export function SettingsSheet({
   initialTab = 'providers',
   providerRevision,
   onProvidersChanged,
+  modelRefreshRevision, autoRefresh,
   modelDiscovery = [],
   models = [],
   isLoadingModels,
@@ -77,6 +78,8 @@ export function SettingsSheet({
   initialTab?: SettingsTab
   providerRevision?: number
   onProvidersChanged?: () => void
+  modelRefreshRevision?: number
+  autoRefresh?: number
   modelDiscovery?: ModelDirectoryStatus[]
   models?: ModelInfo[]
   isLoadingModels?: boolean
@@ -152,7 +155,7 @@ export function SettingsSheet({
 
           <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-2">
             <TabsContent value="providers" forceMount className="mt-0 data-[state=inactive]:hidden">
-              {onRefreshModels && (isLoadingModels || modelLoadFailed || modelDiscovery.length > 0) && (
+              {onRefreshModels && (
                 <div className="mb-3 space-y-2 border-b border-[var(--shell-hairline)] px-1 pb-3">
                   <button
                     type="button"
@@ -168,7 +171,7 @@ export function SettingsSheet({
                   </p>}
                 </div>
               )}
-              <ProviderSettingsPanel key={providerRevision} onProvidersChanged={onProvidersChanged} modelDiscovery={modelDiscovery} models={models} />
+              <ProviderSettingsPanel modelRefreshRevision={modelRefreshRevision} autoRefresh={autoRefresh} key={providerRevision} onProvidersChanged={onProvidersChanged} modelDiscovery={modelDiscovery} models={models} />
             </TabsContent>
             <TabsContent value="theme" forceMount className="mt-0 data-[state=inactive]:hidden">
               <ThemePanel />

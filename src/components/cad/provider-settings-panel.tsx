@@ -2,7 +2,7 @@
 
 import { useI18n } from '@/components/i18n-provider'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, KeyRound, Loader2, Plug, Plus, Server, ShieldCheck, Star, Trash2, Wifi } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -59,10 +59,13 @@ const ICON_BUTTON =
 export function ProviderSettingsPanel({
   onProvidersChanged,
   models = [],
+  modelRefreshRevision = 0, autoRefresh = 0,
   modelDiscovery = [],
 }: {
   onProvidersChanged?: () => void
   models?: ModelInfo[]
+  modelRefreshRevision?: number
+  autoRefresh?: number
   modelDiscovery?: ModelDirectoryStatus[]
 }) {
   const { locale, t } = useI18n()
@@ -118,7 +121,40 @@ export function ProviderSettingsPanel({
       ...model, name: model.label, provider: selectedPreset.id, providerName: selectedPreset.label,
     }))
     : []
-  const defaultModelChoices = discoveredChoices.length ? discoveredChoices : presetChoices
+  const [directory, setDirectory] = useState<{
+    syncedAt: string
+    catalog: Record<string, { id: string; name: string }[]>
+  }>()
+  const [catalogFailed, setCatalogFailed] = useState(false)
+  const lastRefresh = useRef(modelRefreshRevision)
+  const usePublic = selectedPreset?.apiKeyEnv && presetUrl(selectedPreset.baseUrl) === presetUrl(form.baseUrl)
+    && !discoveredChoices.length
+  useEffect(() => {
+    if (!usePublic) return
+    const controller = new AbortController()
+    const manual = lastRefresh.current !== modelRefreshRevision
+    lastRefresh.current = modelRefreshRevision
+    fetch('/api/models/public' + (manual ? '?refresh=true' : ''), { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error()
+        const data = await response.json()
+        if (!data.catalog || !data.syncedAt) throw new Error()
+        if (!controller.signal.aborted) {
+          setDirectory(data)
+          setCatalogFailed(Boolean(data.failed))
+        }
+      })
+      .catch(() => { if (!controller.signal.aborted) setCatalogFailed(true) })
+    return () => controller.abort()
+  }, [autoRefresh, modelRefreshRevision, usePublic])
+
+  const publicChoices: ModelInfo[] = usePublic && selectedPreset
+    ? (directory?.catalog[selectedPreset.id] ?? []).map(entry => ({
+      ...entry, provider: selectedPreset.id, providerName: selectedPreset.label,
+      description: '', category: 'code', multimodal: false, reasoning: false,
+    })) : []
+  const defaultModelChoices = discoveredChoices.length ? discoveredChoices
+    : publicChoices.length ? publicChoices : presetChoices
 
   function directoryStatus(providerId: string) {
     const status = modelDiscovery.find(connection => connection.providerId === providerId)
@@ -426,6 +462,11 @@ export function ProviderSettingsPanel({
         <div className="space-y-1.5">
           <Label className={LABEL} htmlFor="provider-model">{t("Model ID")}</Label>
           <Input id="provider-model" value={form.defaultModel} onChange={event => updateForm({ defaultModel: event.target.value })} className={FIELD} />
+          {usePublic && <p role="status" className="text-[11px] text-[var(--shell-text-muted)]">
+            {publicChoices.length && directory
+              ? <>{catalogFailed && t('Refresh failed. Showing cached models.')} models.dev · {publicChoices.length} · {new Date(directory.syncedAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })} · {t("Access depends on your API key")}</>
+              : catalogFailed || directory ? t("Using built-in suggestions") : t("Refreshing models…")}
+          </p>}
           {defaultModelChoices.length > 0 && (
             <ModelPicker
               fieldLabel={t('Choose default model')}

@@ -19,7 +19,7 @@ describe("provider model refresh contract", () => {
 
     expect(composer).not.toContain("<Textarea");
     expect(workspace).toContain("models={generationModels}");
-    expect(workspace).toContain("[providerRevision, modelRefreshRevision, state.setNewJobModelId]");
+    expect(workspace).toContain("[providerRevision, modelRefreshRevision, autoRefresh, state.setNewJobModelId]");
     expect(workspace).toContain("providerRevision={providerRevision}");
     /*
      * 2026-10-27: settings has one surface now (the sheet); the duplicate Dialog

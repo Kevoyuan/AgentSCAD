@@ -182,6 +182,23 @@ export function MainWorkspace() {
   const [modelDiscovery, setModelDiscovery] = useState<ModelDirectoryStatus[]>([])
   const [modelLoadFailed, setModelLoadFailed] = useState(false)
   const [modelRefreshRevision, setModelRefreshRevision] = useState(0)
+  const [autoRefresh, setAutoRefresh] = useState(0)
+  useEffect(() => {
+    let checked = Date.now()
+    const check = () => {
+      if (document.hidden || Date.now() - checked < 5 * 60_000) return
+      checked = Date.now()
+      setAutoRefresh(value => value + 1)
+    }
+    const timer = window.setInterval(check, 5 * 60_000)
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('focus', check)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('focus', check)
+    }
+  }, [])
   const handledRefresh = useRef(0)
   const selectedModelId = useRef(state.newJobModelId)
   useEffect(() => { selectedModelId.current = state.newJobModelId }, [state.newJobModelId])
@@ -217,7 +234,7 @@ export function MainWorkspace() {
         setIsLoadingModels(false)
       })
     return () => { cancelled = true }
-  }, [providerRevision, modelRefreshRevision, state.setNewJobModelId])
+  }, [providerRevision, modelRefreshRevision, autoRefresh, state.setNewJobModelId])
 
   // Direction C2 Density and Visibility Controls
   const [density, setDensity] = useState<DensityPreset>('full')
@@ -1870,6 +1887,8 @@ export function MainWorkspace() {
         }}
         initialTab={settingsTab}
         providerRevision={providerRevision}
+        modelRefreshRevision={modelRefreshRevision}
+        autoRefresh={autoRefresh}
         onProvidersChanged={() => setProviderRevision(r => r + 1)}
         models={generationModels}
         modelDiscovery={modelDiscovery}

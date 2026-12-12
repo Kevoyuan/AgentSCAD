@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { validateProviderBaseUrl, type ProviderConfig } from "@/lib/provider-settings";
 
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 15 * 60 * 1000;
 const FAILURE_RETRY_MS = 5 * 60 * 1000;
 const MANUAL_RETRY_MS = 30 * 1000;
 const MAX_CONNECTIONS = 128;
@@ -35,7 +35,7 @@ function connectionKey(provider: ProviderConfig) {
   ])).digest("hex");
 }
 
-function directoryAllowsText(baseUrl: string, model: Record<string, unknown>, id: string) {
+export function directoryAllowsText(baseUrl: string, model: Record<string, unknown>, id: string) {
   const shutdown = typeof model.shutdown_date === "string" ? Date.parse(model.shutdown_date) : NaN;
   if (model.lifecycle === "retired" || shutdown <= Date.now()) return false;
   const architecture = model.architecture as { input_modalities?: unknown; output_modalities?: unknown } | undefined;
@@ -58,7 +58,9 @@ export async function fetchProviderModelDirectory(provider: ProviderConfig): Pro
   const headers: Record<string, string> = { Accept: "application/json" };
   if (provider.apiKey) headers.Authorization = `Bearer ${provider.apiKey}`;
   if (baseUrl === "https://api.anthropic.com/v1") {
-    headers["anthropic-version"] = "2026-10-21";
+    delete headers.Authorization;
+    if (provider.apiKey) headers["x-api-key"] = provider.apiKey;
+    headers["anthropic-version"] = "2023-06-01";
     url.searchParams.set("limit", "1000");
   }
 

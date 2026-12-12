@@ -1,4 +1,6 @@
 {
+  "Access depends on your API key": "实际可用性取决于密钥权限",
+  "Using built-in suggestions": "正在使用内置推荐列表",
   "Use skill": "使用技能",
   "Save skill": "保存技能",
   "Check the skill name, placeholders and parameter values.": "请检查技能名称、占位符和参数值。",
