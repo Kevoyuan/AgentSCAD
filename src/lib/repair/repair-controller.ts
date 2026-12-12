@@ -53,6 +53,7 @@ export interface RepairInput {
   repairStrategy?: "compile" | "simplify";
   /** "patch" is the cost-reduced default; "full" is the explicit fallback. */
   repairMode?: "patch" | "full";
+  replanInstruction?: string;
   /**
    * Prior conversation turns (system/user/assistant). When present, this
    * repair continues the same thread instead of re-deriving the task from a
@@ -143,6 +144,7 @@ export function buildRepairPrompt(input: RepairInput): string {
     : "No structured intent available (v1.x format)";
 
   return [
+    ...(input.replanInstruction ? ["## Revised strategy", input.replanInstruction, ""] : []),
     "## Original Request",
     input.originalRequest,
     "",

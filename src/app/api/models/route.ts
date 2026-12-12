@@ -17,7 +17,8 @@ import {
   type ProviderConfig,
   type PublicProviderConfig,
 } from "@/lib/provider-settings";
-import { discoverProviderModels, type ModelDiscovery } from "@/lib/provider-model-discovery";
+import { connectionDirectory } from "@/lib/public-model-directory";
+import { type ModelDiscovery } from "@/lib/provider-model-discovery";
 
 export interface ModelInfo {
   id: string;
@@ -26,6 +27,7 @@ export interface ModelInfo {
   provider: string;
   providerName: string;
   multimodal: boolean;
+  efforts?: import("@/lib/reasoning-effort").ReasoningEffort[]
   reasoning: boolean;
   category: ProviderModelCategory;
   availability?: "deprecated" | "not-listed";
@@ -141,7 +143,7 @@ export async function GET(request: NextRequest) {
   const refresh = searchParams.get("refresh") === "true";
   const discovery = await Promise.all(connections.map(async provider => ({
     provider,
-    result: await discoverProviderModels(provider, refresh),
+    result: await connectionDirectory(provider, refresh),
   })));
   const models = mergeModelDiscovery(buildModelCatalog({
     providers,
@@ -189,7 +191,10 @@ export function mergeModelDiscovery(
         reasoning: false,
         category: "code",
       };
-      models.set(id, { ...(known ?? discovered), availability: model.deprecated ? "deprecated" : undefined });
+      models.set(id, { ...(known ?? discovered),
+        name: known && model.name === model.id ? known.name : model.name,
+        ...(model.efforts ? { efforts: model.efforts, reasoning: true } : {}),
+        availability: model.deprecated ? "deprecated" : undefined });
     }
   }
   return [...models.values()];

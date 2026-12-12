@@ -1,3 +1,4 @@
+import { isEffort, type ReasoningEffort } from "./reasoning-effort";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export const MIN_MODEL_REQUEST_TIMEOUT_MS = 5_000;
@@ -212,9 +213,29 @@ export function normalizeModelRequestError(
 
 interface LlmCallMeter {
   calls: number;
+  choice?: { modelId: string; effort: ReasoningEffort };
 }
 
 const llmCallMeterStorage = new AsyncLocalStorage<LlmCallMeter>();
+
+// Recover the original choice on resume. Never apply it to a different model.
+export function restoreJobEffort(logs: string | null) {
+  const meter = llmCallMeterStorage.getStore();
+  if (!meter || !logs) return;
+  try {
+    const created = JSON.parse(logs)?.[0];
+    if (created?.event === "JOB_CREATED" && typeof created.modelId === "string" && isEffort(created.reasoningEffort)) {
+      meter.choice = { modelId: created.modelId, effort: created.reasoningEffort };
+    }
+  } catch {
+    // Older jobs with unreadable logs use provider defaults.
+  }
+}
+
+export function jobEffort(modelId?: string) {
+  const choice = llmCallMeterStorage.getStore()?.choice;
+  return choice && choice.modelId === modelId ? choice.effort : undefined;
+}
 
 /**
  * Runs `fn` with a fresh counter bound to that execution. Everything `fn`

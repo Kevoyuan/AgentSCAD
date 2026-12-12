@@ -118,11 +118,11 @@ export async function fetchJob(id: string): Promise<{ job: Job }> {
   return res.json()
 }
 
-export async function createJob(inputRequest: string, customerId?: string, modelId?: string): Promise<{ job: Job }> {
+export async function createJob(inputRequest: string, customerId?: string, modelId?: string, reasoningEffort?: import("@/lib/reasoning-effort").ReasoningEffort): Promise<{ job: Job }> {
   const res = await fetch('/api/jobs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ inputRequest, customerId, modelId }),
+    body: JSON.stringify({ inputRequest, customerId, modelId, reasoningEffort }),
   })
   if (!res.ok) throw new Error('Failed to create job')
   return res.json()
@@ -539,6 +539,7 @@ export interface ModelInfo {
   provider: string
   providerName: string
   multimodal: boolean
+  efforts?: import("@/lib/reasoning-effort").ReasoningEffort[]
   reasoning: boolean
   category: "flagship" | "balanced" | "fast" | "reasoning" | "vision" | "code"
   availability?: "deprecated" | "not-listed"

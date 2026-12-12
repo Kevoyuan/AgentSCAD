@@ -1,3 +1,4 @@
+import { effortMetadata, type ReasoningEffort } from './reasoning-effort'
 import { createHash } from "node:crypto";
 
 import { validateProviderBaseUrl, type ProviderConfig } from "@/lib/provider-settings";
@@ -12,6 +13,7 @@ const MAX_MODELS_PER_CONNECTION = 2000;
 export interface DiscoveredModel {
   id: string;
   name: string;
+  efforts?: ReasoningEffort[];
   deprecated: boolean;
 }
 
@@ -99,6 +101,7 @@ export async function fetchProviderModelDirectory(provider: ProviderConfig): Pro
     models.set(id, {
       id,
       name: typeof name === "string" && name.trim() ? name.trim().slice(0, 160) : id,
+      ...effortMetadata(baseUrl, entry),
       deprecated: entry.lifecycle === "deprecated" || typeof entry.shutdown_date === "string",
     });
     if (models.size > MAX_MODELS_PER_CONNECTION) throw new Error("Model directory exceeds the model limit");

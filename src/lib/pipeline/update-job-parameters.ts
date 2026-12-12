@@ -1,3 +1,4 @@
+import { revisedPrimitiveBounds } from "@/lib/intake/primitive-request";
 import type { Job } from "@prisma/client";
 import type { CadValidationTargets } from "@/lib/harness/types";
 import { claimJobExecution, JobExecutionConflict, JobExecutionStopped } from "./job-execution";
@@ -67,12 +68,25 @@ export async function updateJobParameters(job: Job, parameters: Record<string, u
   }
   if (errors.length) throw new ParameterValidationError(errors);
   const values = { ...currentValues, ...parameters };
+  const targets = parseJson<CadValidationTargets | undefined>(job.validationTargetsJson, undefined);
+  const design = parseJson<{ intake_mode?: string }>(job.designResult, {});
+  const intent = parseJson<{ interpretations?: { objectKind: string }[] }>(job.intentResult, {});
+  const revised = design.intake_mode === "primitive" && Array.isArray(targets?.expected_bbox)
+    ? revisedPrimitiveBounds(intent.interpretations?.[0]?.objectKind ?? "", targets.expected_bbox, currentValues, parameters)
+    : null;
+  if (targets && revised) {
+    const oldConstraint = `XYZ extents in mm: ${targets.expected_bbox.join(" × ")}`;
+    targets.required_feature_checks = targets.required_feature_checks.map(check =>
+      check === oldConstraint ? `XYZ extents in mm: ${revised.join(" × ")}` : check);
+    targets.expected_bbox = revised;
+  }
   const source = job.scadSource ? writeScadParameters(job.scadSource, values) : null;
   const execution = await claimJobExecution(job, "DEBUGGING");
   let stage: "save" | "render" | "validate" = "save";
   try {
     await execution.update({ data: {
       scadSource: source,
+      ...(revised ? { validationTargetsJson: JSON.stringify(targets) } : {}),
       parameterValues: JSON.stringify(values),
       // Schema values remain reset defaults; current values live in SCAD and parameterValues.
       parameterSchema: !storedSchema.length || (schema.length === storedSchema.length && schema.every((entry, index) => entry === storedSchema[index]))
@@ -110,7 +124,7 @@ export async function updateJobParameters(job: Job, parameters: Record<string, u
       scadSource: source, stlFilePath: artifacts.stlFilePath, previewImagePath: artifacts.pngFilePath,
       wallThickness: typeof values.wall_thickness === "number" ? values.wall_thickness : 2,
       renderLog: artifacts.renderLog,
-      validationTargets: parseJson<CadValidationTargets | undefined>(job.validationTargetsJson, undefined), skipVisual: true,
+      validationTargets: targets, skipVisual: true,
     });
     appendMotionEvidence(results, { inputRequest: job.inputRequest, intentResult: job.intentResult, scadSource: source });
     const decision = evaluateDeliveryDecision({ validationResults: results });

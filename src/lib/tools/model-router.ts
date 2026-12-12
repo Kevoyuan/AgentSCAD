@@ -25,6 +25,7 @@ import {
   ModelRequestError,
   normalizeModelRequestError,
   createControlledSnippet,
+  jobEffort,
   countLlmCall,
   type ModelErrorEvidence,
 } from "@/lib/model-runtime";
@@ -38,7 +39,7 @@ export interface ModelRouterRequest {
   /** Explicit ephemeral provider for bounded local trials, never persisted. */
   providerOverride?: ProviderConfig;
   maxOutputTokens?: number;
-  reasoningEffort?: "none" | "low" | "high" | "max";
+  reasoningEffort?: import("@/lib/reasoning-effort").ReasoningEffort;
 }
 
 export interface ModelCompletionResponse {
@@ -467,7 +468,7 @@ export async function createChatCompletionDetailed({
         stream,
         signal: requestSignal,
         maxOutputTokens,
-        reasoningEffort,
+        reasoningEffort: reasoningEffort ?? (providerOverride ? undefined : jobEffort(model)),
       });
       const completion = await readModelCompletionResponse(providerResponse, {
         stream,

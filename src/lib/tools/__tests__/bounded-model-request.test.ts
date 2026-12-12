@@ -66,3 +66,18 @@ test("invalid caps fail before a network request and provider errors do not retr
   await expect(createChatCompletionDetailed({messages:[{role:"user",content:"test"}],providerOverride:provider,maxOutputTokens:16})).rejects.toThrow();
   expect(calls).toBe(1);
 });
+
+test("OpenRouter receives nested reasoning and OpenAI receives a flat effort", async () => {
+  const bodies: unknown[] = [];
+  globalThis.fetch = (async (_url, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response("{}");
+  }) as typeof fetch;
+  for (const baseUrl of ["https://openrouter.ai/api/v1", "https://api.openai.com/v1"]) {
+    await createProviderChatCompletion({
+      provider: { ...provider, type: "openai-compatible", baseUrl }, messages: [], reasoningEffort: "medium",
+    });
+  }
+  expect(bodies[0]).toMatchObject({ reasoning: { effort: "medium" } });
+  expect(bodies[1]).toMatchObject({ reasoning_effort: "medium" });
+});

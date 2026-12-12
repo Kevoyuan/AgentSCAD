@@ -92,6 +92,44 @@ export function modelOptions(models: ModelInfo[], t: Translator): Array<{ model:
   }))
 }
 
+// Pick one current version per family before filling the remaining slots with
+// alternatives. Keep the full connection-qualified ID for billing and selection.
+const primaryFamilies = [
+  /^gpt-\d+(?:\.\d+)?(?:-astra)?$/,
+  /^claude-sonnet-\d+(?:[.-]\d+)?$/,
+  /^gemini-\d+(?:\.\d+)?-(?:neon|pro)$/,
+  /^deepseek-(?:v[\d.]+-)?pro$/,
+  /^kimi-k[\d.]+(?:-pro)?$/,
+  /^qwen[\d.]+-max$/,
+  /^glm-[\d.]+$/,
+  /^mimo-v[\d.]+-pro$/,
+  /^minimax-m[\d.]+$/,
+  /^mistral-large-(?:latest|\d+)$/,
+]
+const alternateFamilies = [
+  /^gpt-[\d.]+-sol$/, /^gpt-[\d.]+-terra$/, /^gpt-[\d.]+-luna$/, /^gpt-[\d.]+-mini$/,
+  /^claude-opus-\d+(?:[.-]\d+)?$/, /^claude-haiku-\d+(?:[.-]\d+)?$/,
+  /^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-hydrogen$/, /^gemini-[\d.]+-carbon$/,
+  /^deepseek-(?:v[\d.]+-)?flash$/, /^glm-[\d.]+-flash$/, /^mimo-v[\d.]+-flash$/,
+  /^minimax-m[\d.]+-flash$/, /^mistral-small-latest$/, /^qwen[\d.]+-plus$/,
+]
+const versionOrder = new Intl.Collator('en', { numeric: true })
+
+export function recommendedModelIds(models: ModelInfo[]) {
+  const candidates = models.filter(model => !model.availability).map(model => ({
+    id: model.id,
+    name: model.id.replace(/^provider:[^:]+:/, '').split('/').pop()!.toLowerCase(),
+  }))
+  const picks = new Set<string>()
+  for (const family of [...primaryFamilies, ...alternateFamilies]) {
+    const matches = candidates.filter(candidate => family.test(candidate.name))
+    matches.sort((a, b) => versionOrder.compare(b.name, a.name))
+    if (matches.length) picks.add(matches[0].id)
+    if (picks.size === 6) break
+  }
+  return picks
+}
+
 export function ModelPicker({
   models,
   value,
@@ -121,9 +159,11 @@ export function ModelPicker({
   const searchRef = React.useRef<HTMLInputElement>(null)
   const options = modelOptions(models, t)
   const search = query.trim().toLowerCase()
+  const picks = React.useMemo(() => recommendedModelIds(models), [models])
+  const recommended = [...picks].flatMap(id => options.filter(option => option.model.id === id))
   const visibleOptions = search ? options.filter(({ model, subtitle }) =>
     `${model.name} ${subtitle} ${model.id.startsWith('provider:') ? model.id.split(':').slice(2).join(':') : model.id}`.toLowerCase().includes(search),
-  ) : options
+  ) : [...recommended, ...options.filter(option => !picks.has(option.model.id))]
   const current = options.find(option => option.model.id === value)
   const label = shortLabel(current?.model) || (isLoading ? t('Loading...') : t('Choose model'))
   const subtitle = current?.subtitle ?? ''
@@ -146,7 +186,9 @@ export function ModelPicker({
     : t('Choose a model engine')
 
   return (
-    <Popover open={open} onOpenChange={value => {
+    // A settings Sheet locks scrolling outside its DOM subtree. The portaled
+    // list needs its own modal scroll scope while the Sheet is open.
+    <Popover modal={Boolean(fieldLabel)} open={open} onOpenChange={value => {
       if (value) setQuery('')
       setOpen(value)
     }}>
@@ -154,21 +196,15 @@ export function ModelPicker({
         <button
           type="button"
           data-testid={fieldLabel ? undefined : "model-picker"}
+          data-configured={Boolean(current)}
           aria-label={fieldLabel || description}
           aria-haspopup="dialog"
           aria-expanded={open}
           title={tooltip}
-          /*
-           * Below 960px the field is 11 tall with a 44px action, so the chip drops
-           * its label and keeps the glyph: the engine still has to be reachable on a
-           * phone (that is the whole point - no trip to Settings), but a 92px word
-           * would take a fifth of the 254px input and truncate the placeholder to
-           * nothing. Icon-only at 44x44 keeps the touch target usable.
-           */
-          className={fieldLabel ? "linear-focus-ring flex min-h-9 w-full min-w-0 items-center gap-2 rounded-[4px] border border-[var(--shell-border)] bg-[var(--shell-module-solid)] px-2 text-left text-[13px] text-[var(--shell-text)] hover:bg-[var(--shell-hover)] max-[959px]:min-h-11" : "linear-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[4px] border border-transparent px-1.5 font-mono text-[10px] text-[var(--shell-text-muted)] transition-colors hover:border-[var(--shell-border)] hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)] max-[959px]:h-11 max-[959px]:w-11 max-[959px]:justify-center max-[959px]:px-0"}
+          className={fieldLabel ? "linear-focus-ring flex min-h-9 w-full min-w-0 items-center gap-2 rounded-[4px] border border-[var(--shell-border)] bg-[var(--shell-module-solid)] px-2 text-left text-[13px] text-[var(--shell-text)] hover:bg-[var(--shell-hover)] max-[959px]:min-h-11" : "linear-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[4px] border border-transparent px-1.5 font-mono text-[10px] text-[var(--shell-text-muted)] transition-colors hover:border-[var(--shell-border)] hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)] max-[959px]:h-11 max-[959px]:min-w-11 max-[959px]:justify-center max-[959px]:px-0 max-[959px]:data-[configured=true]:min-w-0 max-[959px]:data-[configured=true]:shrink"}
         >
           <Cpu aria-hidden="true" className="h-3 w-3 shrink-0 opacity-70" />
-          <span className={fieldLabel ? "min-w-0 flex-1 truncate" : "hidden max-w-[104px] truncate min-[960px]:inline"}>{fieldLabel && current ? current.model.name : label}</span>
+          <span className={fieldLabel ? "min-w-0 flex-1 truncate" : current ? "max-w-[104px] truncate" : "hidden max-w-[104px] truncate min-[960px]:inline"}>{fieldLabel && current ? current.model.name : label}</span>
           <ChevronDown aria-hidden="true" className={fieldLabel ? "size-3.5 shrink-0 opacity-70" : "hidden h-2.5 w-2.5 shrink-0 opacity-60 min-[960px]:block"} />
         </button>
       </PopoverTrigger>
@@ -186,7 +222,7 @@ export function ModelPicker({
             option.focus()
           }
         }}
-        className="w-[268px] max-w-[calc(100vw-16px)] rounded-[9px] border border-[var(--shell-border-strong)] p-1.5 backdrop-blur-xl"
+        className="flex max-h-[var(--radix-popover-content-available-height)] flex-col w-[268px] max-w-[calc(100vw-16px)] rounded-[9px] border border-[var(--shell-border-strong)] p-1.5 backdrop-blur-xl"
         style={{ background: 'var(--shell-module-solid)', boxShadow: 'var(--shell-shadow)' }}
       >
         <p className="px-1.5 pb-1 pt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--shell-text-dim)]">
@@ -226,7 +262,7 @@ export function ModelPicker({
             ref={listRef}
             role="listbox"
             aria-label={fieldLabel || t('Model engine')}
-            className="max-h-[min(248px,38vh)] overflow-y-auto"
+            className="min-h-0 max-h-[min(248px,38dvh)] touch-pan-y overflow-y-auto overscroll-contain"
             onKeyDown={event => {
               if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
               const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'))
@@ -241,37 +277,45 @@ export function ModelPicker({
               rows[next]?.focus()
             }}
           >
-            {visibleOptions.map(({ model, subtitle: sub }) => {
+            {visibleOptions.map(({ model, subtitle: sub }, index) => {
+              const showHeading = !search && recommended.length > 0 && (index === 0 || index === recommended.length)
               const selected = model.id === value
               return (
-                <button
-                  key={model.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  onClick={() => {
-                    onChange(model.id)
-                    setOpen(false)
-                  }}
-                  className={`linear-focus-ring flex w-full items-start gap-1.5 rounded-[4px] px-1.5 py-1 text-left transition-colors max-[959px]:min-h-11 ${
-                    selected
-                      ? 'bg-[var(--shell-well)] text-[var(--shell-text)]'
-                      : 'text-[var(--shell-text-muted)] hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)]'
-                  }`}
-                >
-                  <Check
-                    aria-hidden="true"
-                    className={`mt-[3px] h-2.5 w-2.5 shrink-0 ${selected ? 'opacity-100' : 'opacity-0'}`}
-                  />
-                  <span className="min-w-0">
-                    <span className="block truncate text-[12px] leading-4">{model.name}</span>
-                    <span className="block truncate font-mono text-[10px] leading-[1.4] text-[var(--shell-text-dim)]">
-                      {fieldLabel ? model.id : sub}
-                      {model.availability === 'deprecated' && ` · ${t('Deprecated')}`}
-                      {model.availability === 'not-listed' && ` · ${t('Not in provider directory')}`}
+                <React.Fragment key={model.id}>
+                  {showHeading && (
+                    <div role="presentation" className="px-2 py-1 text-[11px] font-medium text-[var(--shell-signal-soft)]">
+                      {index === 0 ? t('Recommended') : t('Other models')}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onClick={() => {
+                      onChange(model.id)
+                      setOpen(false)
+                    }}
+                    className={`linear-focus-ring flex w-full items-start gap-1.5 rounded-[4px] px-1.5 py-1 text-left transition-colors max-[959px]:min-h-11 ${
+                      selected
+                        ? 'bg-[var(--shell-well)] text-[var(--shell-text)]'
+                        : 'text-[var(--shell-text-muted)] hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)]'
+                    }`}
+                  >
+                    <Check
+                      aria-hidden="true"
+                      className={`mt-[3px] h-2.5 w-2.5 shrink-0 ${selected ? 'opacity-100' : 'opacity-0'}`}
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate text-[12px] leading-4">{model.name}</span>
+                      <span className="block truncate font-mono text-[10px] leading-[1.4] text-[var(--shell-text-dim)]">
+                        {fieldLabel ? model.id : sub}
+                        {!!model.efforts?.length && ` · ${t('Reasoning effort')} ×${model.efforts.length}`}
+                        {model.availability === 'deprecated' && ` · ${t('Deprecated')}`}
+                        {model.availability === 'not-listed' && ` · ${t('Not in provider directory')}`}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                </React.Fragment>
               )
             })}
           </div>

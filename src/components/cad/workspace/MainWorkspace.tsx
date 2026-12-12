@@ -57,6 +57,9 @@ import { ViewCube } from './ViewCube'
 import { DEFAULT_FILTER_STATE } from '@/components/cad/search-filter-panel'
 const JobComposer = dynamic(() => import('./JobComposer').then(m => ({ default: m.JobComposer })), { ssr: false })
 import { KeyboardShortcuts } from './KeyboardShortcuts'
+import { composerEdit } from './composer-edit'
+import { EffortPicker } from './EffortPicker'
+import type { ReasoningEffort } from '@/lib/reasoning-effort'
 import { ModelPicker, engineLabel } from './ModelPicker'
 import { Module } from './Module'
 import { DimensionsModule } from './DimensionsModule'
@@ -316,12 +319,12 @@ export function MainWorkspace() {
    * Persist the draft and rebuild. The route re-renders and re-validates, so this
    * is a real rebuild path, not just a value save.
    */
-  const commitParameters = useCallback(async (): Promise<boolean> => {
+  const commitParameters = useCallback(async (values = paramDraft): Promise<boolean> => {
     const job = state.selectedJob
-    if (!job || !paramDraft || Object.keys(paramDraft).length === 0) return true
+    if (!job || !values || Object.keys(values).length === 0) return true
     setIsSaving(true)
     try {
-      await updateParameters(job.id, paramDraft)
+      await updateParameters(job.id, values)
       setParamDraft(null)
       await state.loadJobs()
       return true
@@ -333,10 +336,23 @@ export function MainWorkspace() {
     }
   }, [state, paramDraft, t])
 
+  const [choices, setChoices] = useState<Record<string, ReasoningEffort | undefined>>({})
+  const levels = generationModels.find(model => model.id === state.newJobModelId)?.efforts
+  const choice = choices[state.newJobModelId]
+  const effort = choice && levels?.includes(choice) ? choice : undefined
   const hasBrief = Boolean(floatingPrompt.trim())
-  const needsModel = (hasBrief || !state.selectedJob) && !state.newJobModelId
+  const edit = state.selectedJob?.scadSource ? composerEdit(floatingPrompt, resolvedSchema?.parameters ?? []) : null
+  const editError = edit && (edit.error || (hasDraftChanges ? 'Apply or reset pending edits first' : null))
+  const needsModel = !edit && (hasBrief || !state.selectedJob) && !state.newJobModelId
   const handleComposerSubmit = () => {
     if (isSaving || state.isProcessing || state.isCreating || state.isAiEnhancing) return
+    if (edit) {
+      if (editError || !edit.key || hasPendingDecision) return
+      void commitParameters({ [edit.key]: edit.value }).then(saved => {
+        if (saved) state.setNewJobText(previous => previous === floatingPrompt ? '' : previous)
+      })
+      return
+    }
     if (needsModel) {
       if (isLoadingModels) return
       if (modelLoadFailed) setModelRefreshRevision(value => value + 1)
@@ -347,7 +363,7 @@ export function MainWorkspace() {
       return
     }
     if (hasBrief) {
-      void state.handleCreate()
+      void state.handleCreate(effort)
       return
     }
     const job = state.selectedJob
@@ -756,13 +772,14 @@ export function MainWorkspace() {
   const unchanged = Boolean(state.selectedJob?.stlPath && !hasBrief && !hasPendingDecision && !hasDraftChanges)
   const actionLabel = state.isProcessing ? t("Stop")
     : needsModel ? (isLoadingModels ? t("Loading...") : modelLoadFailed ? t("Retry") : t("Connect model"))
+    : edit ? t("Rebuild")
     : hasBrief && state.selectedJob ? t("Generate new part")
     : hasBrief ? t("Generate")
     : hasPendingDecision ? t("Confirm and generate")
     : hasDraftChanges ? t("Rebuild")
     : unchanged ? t("No rebuild needed") : t("Generate")
   const actionDisabled = isSaving || state.isCreating || state.isAiEnhancing ||
-    (!state.isProcessing && (unchanged || (needsModel ? isLoadingModels : !hasBrief && !state.selectedJob)))
+    (!state.isProcessing && (Boolean(editError || (edit && hasPendingDecision)) || unchanged || (needsModel ? isLoadingModels : !hasBrief && !state.selectedJob)))
   const isActionArmed =
     state.isProcessing ||
     Boolean(floatingPrompt.trim()) ||
@@ -1682,7 +1699,9 @@ export function MainWorkspace() {
               )}
               {state.selectedJob && (
                 <div className="flex min-h-6 max-[959px]:min-h-9 items-center justify-between gap-2 px-1 text-[11px] text-[var(--shell-text-muted)]">
-                  {hasBrief ? <span>{t("New part · original unchanged")}</span> :
+                  {edit ? <span role="status">{editError ? t(editError) : hasPendingDecision ? t("Confirm and generate")
+                    : `${edit.key} · ${baselineValues[edit.key!]} → ${edit.value} ${edit.unit}`}</span> :
+                    hasBrief ? <span>{t("New part · original unchanged")}</span> :
                     <button type="button" className="linear-focus-ring hover:underline" onClick={() => focusComposer(state.selectedJob?.inputRequest)}>
                       {t("Reuse description")}
                     </button>}
@@ -1692,13 +1711,15 @@ export function MainWorkspace() {
                   )}
                 </div>
               )}
-              <div className="flex items-center gap-1 rounded-[5px] border border-[color:var(--shell-border)] bg-[var(--shell-well)] px-1 py-1 max-[959px]:py-0 focus-within:border-[var(--shell-signal)]">
+              <div className={cn("flex items-center gap-1 rounded-[5px] border border-[color:var(--shell-border)] bg-[var(--shell-well)] px-1 py-1 max-[959px]:py-0 focus-within:border-[var(--shell-signal)]",
+                state.newJobModelId && "max-[959px]:flex-wrap max-[959px]:gap-y-0 max-[959px]:pt-1 max-[959px]:[&>textarea]:flex-none max-[959px]:[&>textarea]:w-full max-[959px]:[&>#build]:ml-auto"
+              )}>
                 <textarea
                   id="prompt"
                   data-composer-textarea
                   rows={1}
                   maxLength={5000}
-                  readOnly={state.isCreating || state.isAiEnhancing}
+                  readOnly={isSaving || state.isCreating || state.isAiEnhancing}
                   placeholder={isNarrow ? t("Part description") : state.selectedJob ? t("Describe a new part") : t("e.g. “Camera bracket for a 35 mm DIN rail”")}
                   value={floatingPrompt}
                   onChange={(e) => state.setNewJobText(e.target.value)}
@@ -1733,6 +1754,10 @@ export function MainWorkspace() {
                   }}
                 />
 
+                {!!levels?.length && (
+                  <EffortPicker levels={levels} value={effort}
+                    onChange={value => setChoices(previous => ({ ...previous, [state.newJobModelId]: value }))} />
+                )}
                 {/* Composer action. Stops an in-flight run; otherwise it
                     generates, rebuilds, or commits the parameter draft — whichever
                     the staleness line says is pending. */}
@@ -1756,7 +1781,7 @@ export function MainWorkspace() {
                       : 'bg-[var(--shell-hairline)] text-[var(--shell-text-label)] hover:bg-[var(--shell-border)] hover:text-[var(--shell-text)]'
                   )}
                 >
-                  {(isNarrow || needsModel || hasBrief && state.selectedJob) && !unchanged ? (hasBrief && state.selectedJob && !needsModel && !isActionBusy ? t("Generate") : actionLabel) : isActionBusy ? (
+                  {(isNarrow || needsModel || hasBrief && state.selectedJob) && !unchanged ? (!edit && hasBrief && state.selectedJob && !needsModel && !isActionBusy ? t("Generate") : actionLabel) : isActionBusy ? (
                     <span className="w-3 h-3 bg-current rounded-[3px]" />
                   ) : (
                     <svg className="w-4 h-4 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">

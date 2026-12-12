@@ -1,3 +1,6 @@
+import { connectionDirectory } from "@/lib/public-model-directory";
+import { getEnvProviderConnections, parseProviderModelId, readProviderSettings } from "@/lib/provider-settings";
+import { isEffort } from "@/lib/reasoning-effort";
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
@@ -144,6 +147,16 @@ export async function POST(request: NextRequest) {
         ? modelId.trim()
         : process.env.MIMO_MODEL || "mimo-v2.5-pro";
 
+    const { reasoningEffort } = body;
+    if (reasoningEffort !== undefined) {
+      const parsed = parseProviderModelId(selectedModelId);
+      const providers = [...await readProviderSettings(request.headers.get("cookie")), ...getEnvProviderConnections()];
+      const provider = providers.find(p => p.enabled && p.id === parsed?.providerId);
+      if (!isEffort(reasoningEffort) || !provider ||
+          !(await connectionDirectory(provider)).models.some(m => m.id === parsed?.model && m.efforts?.includes(reasoningEffort))) {
+        return NextResponse.json({ error: "Unsupported reasoning effort" }, { status: 400 });
+      }
+    }
     const job = await db.job.create({
       data: {
         browserSessionId:
@@ -156,6 +169,7 @@ export async function POST(request: NextRequest) {
           {
             timestamp: new Date().toISOString(),
             event: "JOB_CREATED",
+            ...(reasoningEffort ? { reasoningEffort, modelId: selectedModelId } : {}),
             message: `Job created with input: ${inputRequest.trim().substring(0, 100)} (model: ${selectedModelId})`,
           },
         ]),

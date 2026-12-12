@@ -260,7 +260,7 @@ export function useWorkspaceState() {
 
   // ── Job Actions ───────────────────────────────────────────────────────────
 
-  const handleCreate = async (): Promise<boolean> => {
+  const handleCreate = async (effort?: import("@/lib/reasoning-effort").ReasoningEffort): Promise<boolean> => {
     const request = newJobText.trim()
     if (!request || activeOperationRef.current || isCreating) return false
     if (!newJobModelId) {
@@ -272,7 +272,7 @@ export function useWorkspaceState() {
     setIsCreating(true)
     try {
       const tagsCustomerId = newJobTags.trim() ? buildCustomerId(newJobTags.split(',').map(t => t.trim()).filter(t => t)) : undefined
-      const { job } = await createJob(request, tagsCustomerId, newJobModelId)
+      const { job } = await createJob(request, tagsCustomerId, newJobModelId, effort)
       toast.success(t("CAD generation started"))
       addNotification('parameter_updated', t("CAD generation started"), request.slice(0, 60))
       addActivityEvent('created', request.slice(0, 30), job.id.slice(0, 8), 'Created and started')

@@ -147,3 +147,13 @@ describe("model catalog route helpers", () => {
     expect(mergeModelDiscovery(initial, [{ provider: connection, result: { ...result, failed: true } }])[0]).toEqual(initial[0]);
   });
 });
+
+test("live names and model-specific efforts replace static metadata without changing ids", () => {
+  const connection = provider();
+  const initial = buildModelCatalog({ providers: [connection], envProviders: [], includeBuiltIns: false });
+  const result = mergeModelDiscovery(initial, [{ provider: connection, result: {
+    syncedAt: timestamp, failed: false,
+    models: [{ id: connection.defaultModel, name: "Updated name", deprecated: false, efforts: ["medium", "high"] }],
+  } }]);
+  expect(result[0]).toMatchObject({ id: initial[0].id, name: "Updated name", reasoning: true, efforts: ["medium", "high"] });
+});
