@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -394,13 +395,28 @@ describe("runtime and contracts", () => {
   });
 
   test("a timeout budget is reported as a timeout", async () => {
-    const response = await run(
-      "render",
-      { source: CUBE },
-      { workspace, timeoutMs: 1 },
-    );
+    const renderer = path.join(workspace, "slow-openscad");
+    await fs.writeFile(renderer, "#!/bin/sh\nexec /bin/sleep 30\n", { mode: 0o700 });
+    const cli = path.resolve(import.meta.dir, "../../../cli/agentscad.ts");
+    const result = spawnSync(process.execPath, [
+      cli, "render", "-", "--workspace", workspace, "--name", "timeout",
+      "--no-preview", "--timeout", "500", "--json",
+    ], {
+      env: {
+        ...process.env,
+        OPENSCAD_BIN: renderer,
+        AGENTSCAD_OPENSCAD_BACKEND: "native",
+        AGENTSCAD_OPENSCAD_CSG_BACKEND: "cgal",
+      },
+      input: CUBE,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    if (result.error) throw result.error;
+    const response = JSON.parse(result.stdout) as AgentScadResponse<RenderResult>;
     expect(response.errors[0]?.code).toBe("TIMEOUT");
     expect(exitCodeForResponse(response)).toBe(7);
+    expect(result.status).toBe(7);
   });
 
   test("dry run validates input without executing", async () => {
