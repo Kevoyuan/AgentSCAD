@@ -2,6 +2,12 @@
 
 AgentSCAD has several persisted data layers, but only some of them should currently be called reliable product memory.
 
+## Browser design references
+
+The Composer compares new design text with locally saved case skills and up to 30 recent delivered parameter rebuilds. Matching runs in the browser. A suggested example is sent with the new job only when attached. A delivered rebuild records parameter values without implying user acceptance.
+
+The browser stores these separately in `agentscad.case-skills.v1` and `agentscad.rebuild-memory.v1`. Clearing rebuild history in Settings leaves saved case skills intact. Clearing site data removes both. These references are separate from the experimental learned observations below.
+
 ## Current Memory Layers
 
 | Layer | Current source | Reliability boundary |

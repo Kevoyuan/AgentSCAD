@@ -239,19 +239,19 @@ export function CadViewportEmptyState({
       data-testid="viewport-cold-start"
     >
       <div className="w-full max-w-[620px] px-6 text-center">
-        <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--shell-text)]">
+        <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--shell-text)]">
           {t("Describe the part you need.")}
         </h2>
-        <p className="mx-auto mt-2 max-w-[460px] text-[12px] leading-[1.7] text-[var(--shell-text-muted)]">
+        <p className="mx-auto mt-1 max-w-[460px] text-[12px] leading-[1.5] text-[var(--shell-text-muted)]">
           {t("Describe the shape and dimensions, then generate a part you can edit.")}
         </p>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 max-[959px]:gap-0">
           {FIRST_RUN_EXAMPLES.map((example) => (
             <button
               key={t(example)}
               type="button"
               onClick={() => onShowComposer?.(t(example))}
-              className="group inline-flex min-h-7 max-[959px]:min-h-11 items-center gap-1.5 rounded-full border border-[color:var(--shell-border)] bg-[var(--shell-well)] px-3 py-1 font-mono text-[11px] text-[var(--shell-text-label)] transition-colors hover:border-[color:color-mix(in_srgb,var(--shell-signal)_50%,transparent)] hover:text-[var(--shell-signal-soft)] focus-visible:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--shell-signal)]"
+              className="group inline-flex min-h-7 max-[959px]:min-h-11 items-center gap-1.5 rounded-[5px] border border-[color:var(--shell-border)] bg-[var(--shell-well)] max-[959px]:border-transparent max-[959px]:bg-transparent px-2 py-1 font-mono text-[11px] text-[var(--shell-text-label)] transition-colors hover:border-[color:color-mix(in_srgb,var(--shell-signal)_50%,transparent)] hover:text-[var(--shell-signal-soft)] focus-visible:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--shell-signal)]"
               title={t("Put this example in the composer")}
             >
               {t(example)}

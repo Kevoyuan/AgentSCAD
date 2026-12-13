@@ -149,7 +149,7 @@ export const JOB_STATE_UI: Record<string, JobStateUi> = {
   SCAD_GENERATED: { labelKey: 'Code ready', tone: 'neutral' },
   RENDERED: { labelKey: 'Rendered', tone: 'neutral' },
   VALIDATED: { labelKey: 'Validated', tone: 'ok' },
-  DELIVERED: { labelKey: 'Ready to export', tone: 'ok' },
+  DELIVERED: { labelKey: 'Geometry generated', tone: 'ok' },
   DEBUGGING: { labelKey: 'Repairing', tone: 'warn' },
   REPAIRING: { labelKey: 'Repairing', tone: 'warn' },
   VALIDATION_FAILED: { labelKey: 'Needs changes', tone: 'fail' },
@@ -285,7 +285,7 @@ export const FILTER_STATES = [
   { key: 'ALL', label: 'All' },
   { key: 'NEW', label: 'Draft' },
   { key: 'HUMAN_REVIEW', label: 'Needs your decision' },
-  { key: 'DELIVERED', label: 'Ready to export' },
+  { key: 'DELIVERED', label: 'Geometry generated' },
   { key: 'FAILED', label: 'Failed', stateKey: 'VALIDATION_FAILED' },
 ]
 

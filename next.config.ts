@@ -14,7 +14,7 @@ const openScadRuntimeFiles = [
   "scripts/openscad-wasm-sandbox.cjs",
   "scripts/openscad-wasm-worker.cjs",
   "LICENSE",
-  "THIRD_PARTY_NOTICES.md",
+  "docs/legal/THIRD_PARTY_NOTICES.md",
 ];
 
 const nextConfig: NextConfig = {

@@ -1,3 +1,4 @@
+import { readCombinedBrief, runCombinedCoding, type CodingTools } from "@/lib/pipeline/cad-agent-runtime";
 import { createHash } from "crypto";
 import { buildScadCodingPrompt, buildScadPrompt, loadFamilySchema, loadSkill, applyParameterOverrides } from "@/lib/skill-resolver";
 import { createChatCompletionDetailed } from "@/lib/tools/model-router";
@@ -429,6 +430,8 @@ export async function runScadGenerationSkill(
   researchEvidence?: string,
   onSourceReady?: (result: StructuredGenerationResult) => Promise<void>,
   onDiagnostic?: (message: string) => void,
+  tools?: CodingTools,
+  caseSkill?: string,
 ): Promise<StructuredGenerationResult> {
   const partFamily = familyOverride ?? detectPartFamily(inputRequest);
   const paramSchema = await getParameterSchema(partFamily, parameterValues);
@@ -472,10 +475,17 @@ export async function runScadGenerationSkill(
     },
   );
 
-  const completion = await callGenerationModel([
-    { role: "system", content: prompt.systemPrompt },
-    { role: "user", content: prompt.userPrompt },
-  ]);
+  const baseSystem = prompt.systemPrompt;
+  const baseUser = [caseSkill, prompt.userPrompt].filter(Boolean).join("\n\n");
+  const complete = (instructions = "", evidence = "") => {
+    prompt.systemPrompt = [baseSystem, instructions].filter(Boolean).join("\n\n");
+    prompt.userPrompt = [baseUser, evidence].filter(Boolean).join("\n\n");
+    return callGenerationModel([
+      { role: "system", content: prompt.systemPrompt },
+      { role: "user", content: prompt.userPrompt },
+    ]);
+  };
+  const completion = tools ? await runCombinedCoding(tools, complete) : await complete();
 
   let generationResult: StructuredGenerationResult;
   let lastEvidence: ModelErrorEvidence = {
@@ -568,7 +578,9 @@ export async function runScadGenerationSkill(
     }
   }
 
-  const plannedResult = applyGenerationPlan(generationResult, generationPlan);
+  const brief = tools && readCombinedBrief(tools.request, generationResult.scad_source);
+  const effectivePlan = brief && tools?.recordBrief ? tools.recordBrief(brief) : generationPlan;
+  const plannedResult = applyGenerationPlan(generationResult, effectivePlan);
   const sanitizedScadSource = sanitizeGeneratedScadSource(plannedResult.scad_source);
   const extractedParameters = mergeExtractedParameters(
     extractParameterDefsFromScad(sanitizedScadSource),

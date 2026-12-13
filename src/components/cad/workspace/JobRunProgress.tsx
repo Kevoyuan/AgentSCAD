@@ -9,6 +9,7 @@ const labels: Record<string, string> = {
   generating_llm: 'Waiting for model output', compiling_scad: 'Compiling OpenSCAD geometry',
   rendering: 'Preparing STL geometry', previewing: 'Generating PNG preview',
   validating: 'Checking geometry', repairing: 'Repairing geometry',
+  replanning: 'Revising the repair plan', analyzing_intent_llm: 'Interpreting the request',
   planning_geometry: 'Planning geometry', researching: 'Researching the request',
 }
 export function formatRunDuration(ms: number) {

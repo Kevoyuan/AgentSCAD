@@ -224,6 +224,7 @@ export function buildPatchRepairPrompt(input: RepairInput): string {
     "Copy every `find` string exactly from the current source, including indentation and line breaks.",
     "Each `find` must occur exactly once. If you cannot make a safe minimal edit, return an empty edits array so the caller can fall back to a full repair.",
     "",
+    ...(input.replanInstruction ? ["## Revised strategy", input.replanInstruction, ""] : []),
     "## Original Request",
     input.originalRequest,
     "",

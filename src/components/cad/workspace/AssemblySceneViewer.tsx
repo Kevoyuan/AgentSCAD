@@ -1,5 +1,7 @@
 'use client'
 
+import { CadSelect } from './CadSelect'
+
 import * as React from 'react'
 import { useI18n } from '@/components/i18n-provider'
 import type { BufferGeometry, MeshStandardMaterial, Object3D } from 'three'
@@ -264,21 +266,21 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
     </div>}
     {scene.poseSequence && selectedPose && <section className="mt-2 rounded border border-[color:var(--shell-hairline)] p-2">
       <p className="font-medium">{scene.poseSequence.label}</p>
-      <label className="mt-1 flex flex-col gap-1 text-[var(--shell-text-label)]">
+      <div className="mt-1 flex flex-col gap-1 text-[var(--shell-text-label)]">
         {t('Sampled source pose')}
-        <select
-          value={poseIndex}
-          onChange={event => {
+        <CadSelect
+          label={t('Sampled source pose')}
+          value={String(poseIndex)}
+          onChange={value => {
             setPlaying(false)
-            setPoseIndex(Number(event.target.value))
+            setPoseIndex(Number(value))
           }}
-          className="rounded border border-[color:var(--shell-hairline)] bg-transparent p-1 text-[var(--shell-text-primary)]"
-        >
-          {scene.poseSequence.cases.map((pose, index) => <option key={pose.id} value={index}>
-            {pose.angleDeg.toFixed(3)}° · {pose.status}
-          </option>)}
-        </select>
-      </label>
+          options={scene.poseSequence.cases.map((pose, index) => ({
+            value: String(index),
+            label: `${pose.angleDeg.toFixed(3)}° · ${pose.status}`,
+          }))}
+        />
+      </div>
       <div className="mt-2 flex flex-wrap gap-1">
         <button type="button" disabled={poseIndex === 0} onClick={() => {
           setPlaying(false)

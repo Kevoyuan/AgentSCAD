@@ -1,5 +1,7 @@
 'use client'
 
+import { CadSelect } from './CadSelect'
+
 import * as React from 'react'
 import { useI18n } from '@/components/i18n-provider'
 import type { MechanismDimensionCheck } from '@/lib/validation/assembly-requirement-assertions'
@@ -155,13 +157,15 @@ export function AssemblyRepairPanel({jobId,sourceSha256,specSha256,collisionSele
       </> : <p role="status">{t('Select a current saved collision before continuing.')}</p>}
       <button type="button" disabled={loading} onClick={collisionSelection.onClear} className="underline">{t('Remove selected collision')}</button>
     </div>}
-    <label className="mt-2 flex flex-col gap-1">
+    <div className="mt-2 flex flex-col gap-1">
       {t('Maximum paid repair proposals')}
-      <select value={maxAttempts} onChange={event=>{setMaxAttempts(Number(event.target.value) as 1|2);setConfirmed(false)}}
-        className="rounded border border-[color:var(--shell-hairline)] bg-transparent p-1">
-        <option value={1}>1</option><option value={2}>2</option>
-      </select>
-    </label>
+      <CadSelect label={t('Maximum paid repair proposals')} value={String(maxAttempts)}
+        onChange={value => {
+          setMaxAttempts(value === '2' ? 2 : 1)
+          setConfirmed(false)
+        }}
+        options={[{ value: '1', label: '1' }, { value: '2', label: '2' }]} />
+    </div>
     <label className="mt-2 flex items-start gap-2">
       <input type="checkbox" disabled={!selectionReady || loading} checked={confirmed && selectionReady} onChange={event=>setConfirmed(event.target.checked)}/>
       <span>{t('I authorize up to the selected number of model repair calls, which may incur usage charges. The result must be measured and manually reviewed before I apply it.')}</span>

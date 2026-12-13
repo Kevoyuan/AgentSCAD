@@ -1,5 +1,7 @@
 'use client'
 
+import { CadSelect } from './CadSelect'
+
 import * as React from 'react'
 import { GearEvidenceHistory, gearEvidenceEndpoint } from './GearEvidenceHistory'
 import { useI18n } from '@/components/i18n-provider'
@@ -601,13 +603,12 @@ function HingeSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
     <p className="font-medium text-[var(--shell-text-primary)]">{t('Independent source-pose inspection')}</p>
     <p className="mt-1">{t('Select a grounded revolute joint and explicitly identify which OpenSCAD source parameter controls it. This does not infer parameter meaning or verify continuous motion.')}</p>
     <form onSubmit={event => void run(event)} className="mt-2 flex flex-col gap-2">
-      <label className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1">
         {t('Grounded revolute joint')}
-        <select value={connectionId} onChange={event => { setConnectionId(event.target.value); setConfirmed(false) }}
-          className="rounded border border-[color:var(--shell-hairline)] bg-transparent p-1">
-          {joints.map(j => <option key={j.id} value={j.id}>{j.id}: {j.a} / {j.b}</option>)}
-        </select>
-      </label>
+        <CadSelect label={t('Grounded revolute joint')} value={connectionId}
+          onChange={value => { setConnectionId(value); setConfirmed(false) }}
+          options={joints.map(j => ({ value: j.id, label: `${j.id}: ${j.a} / ${j.b}` }))} />
+      </div>
       <label className="flex flex-col gap-1">
         {t('Explicit source motion parameter')}
         <input value={sourceParameter} onChange={event => { setSourceParameter(event.target.value); setConfirmed(false) }}
@@ -620,15 +621,15 @@ function HingeSourcePoseCheck({ jobId, sourceSha256, specSha256, spec }: {
           onChange={event => { setRotation(event.target.value); setConfirmed(false) }}
           className="rounded border border-[color:var(--shell-hairline)] bg-transparent p-1" />
       </label>
-      <label className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1">
         {t('Independent source pose samples')}
-        <select value={sampleCount} onChange={event => {
-          setSampleCount(Number(event.target.value) as 3 | 5 | 7 | 9)
-          setConfirmed(false)
-        }} className="rounded border border-[color:var(--shell-hairline)] bg-transparent p-1">
-          {[3, 5, 7, 9].map(n => <option key={n} value={n}>{n}</option>)}
-        </select>
-      </label>
+        <CadSelect label={t('Independent source pose samples')} value={String(sampleCount)}
+          onChange={value => {
+            setSampleCount(Number(value) as 3 | 5 | 7 | 9)
+            setConfirmed(false)
+          }}
+          options={['3', '5', '7', '9'].map(value => ({ value, label: value }))} />
+      </div>
       <p>{t('Source pose angular step')}: {validAngle ? (2 * angle / (sampleCount-1)).toFixed(2) : '?'}°.
         {t('More source poses improve observation density, not continuous motion proof.')}
       </p>

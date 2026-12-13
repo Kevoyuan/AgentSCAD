@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { caseFilter } from "./case-filter";
 import { db } from "@/lib/db";
-import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
+import { getJobAccessScope } from "@/lib/job-session";
 
 /**
  * GET /api/jobs/similar
  * Search DELIVERED jobs for similar inputRequests using keyword matching.
- * Query params: q (search query), partFamily (optional filter)
+ * Query params: recent=1 or q (search query), partFamily (optional filter)
  * Returns top 5 similar jobs with their parameters and part family.
  */
 export async function GET(request: NextRequest) {
@@ -15,39 +16,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Browser session required" }, { status: 401 });
     }
     const { searchParams } = new URL(request.url);
-    const query = searchParams.get("q") || "";
-    const partFamily = searchParams.get("partFamily") || "";
-
-    if (!query.trim()) {
-      return NextResponse.json({ similar: [] });
-    }
-
-    // Split query into keywords for matching
-    const keywords = query
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((w) => w.length > 2); // Ignore very short words
-
-    if (keywords.length === 0) {
-      return NextResponse.json({ similar: [] });
-    }
-
-    // Build where clause: only DELIVERED jobs, with keyword matching
-    const where: Record<string, unknown> = {
-      ...jobAccessFilter(access),
-      state: "DELIVERED",
-    };
-
-    // Add part family filter if specified
-    if (partFamily) {
-      where.partFamily = partFamily;
-    }
-
-    // Search using OR conditions for each keyword
-    where.OR = keywords.map((keyword) => ({
-      inputRequest: { contains: keyword },
-    }));
+    const where = caseFilter(access, searchParams);
+    if (!where) return NextResponse.json({ similar: [] });
 
     const similarJobs = await db.job.findMany({
       where,
@@ -55,6 +25,7 @@ export async function GET(request: NextRequest) {
         id: true,
         inputRequest: true,
         partFamily: true,
+        pngPath: true,
         parameterSchema: true,
         parameterValues: true,
         state: true,
@@ -67,7 +38,9 @@ export async function GET(request: NextRequest) {
       take: 5,
     });
 
-    return NextResponse.json({ similar: similarJobs });
+    return NextResponse.json({
+      similar: similarJobs.map(({ pngPath, ...job }) => ({ ...job, hasPreview: Boolean(pngPath) })),
+    });
   } catch (error) {
     console.error("Error searching similar jobs:", error);
     return NextResponse.json(

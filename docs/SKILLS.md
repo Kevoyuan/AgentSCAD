@@ -6,10 +6,12 @@ The CAD skills are Markdown prompt contracts and reference material, not separat
 
 | Skill | Runtime status | Role and boundary | Paired code |
 |---|---|---|---|
-| `skills/scad-intake/` | Active for index-unknown requests | Produces bounded `MATCHED`, `AMBIGUOUS`, or `UNKNOWN` request intelligence before generation. Runtime code validates the model JSON and never treats malformed output as understanding. | `src/lib/intake/`, `src/lib/pipeline/execute-cad-job.ts` |
+| `skills/scad-intake/` | Staged intake only | Produces bounded `MATCHED`, `AMBIGUOUS`, or `UNKNOWN` request intelligence before generation. Runtime code validates the model JSON and never treats malformed output as understanding. | `src/lib/intake/`, `src/lib/pipeline/execute-cad-job.ts` |
+| `skills/scad-planning/` | Active | Guides the modeling approach using request evidence. | `src/lib/skill-resolver.ts` |
+| `skills/scad-coding/` | Active | Supplies the OpenSCAD coding contract alongside planning instructions. | `src/lib/skill-resolver.ts` |
 | `skills/scad-generation/` | Active | Main generation prompt contract for complete `scad_source` plus compatibility metadata. It receives evidence-matched local retrieval and bounded library guidance. Experimental learned context is off by default and unavailable in production. | `src/lib/harness/`, `src/lib/skill-resolver.ts`, `src/lib/pipeline/execute-cad-job.ts` |
 | `skills/scad-repair/` | Active | Repairs SCAD using structured validation feedback and CAD intent. Used by automatic and manual repair paths. | `src/lib/repair/repair-controller.ts`, `src/app/api/jobs/[id]/repair/route.ts` |
-| `skills/scad-visual-validate/` | Active, user-triggered | Compares previews with the request for the Visual Repair flow. It is not part of the default job pipeline, and its judgment is model evidence rather than deterministic geometry proof. | `src/lib/visual-validator.ts`, `src/app/api/jobs/[id]/visual-repair/route.ts` |
+| `skills/scad-visual-validate/` | Manual or opt-in automatic | Compares previews with the request for the Visual Repair flow. It is not part of the default job pipeline, and its judgment is model evidence rather than deterministic geometry proof. | `src/lib/visual-validator.ts`, `src/app/api/jobs/[id]/visual-repair/route.ts` |
 | `skills/scad-chat/` | Active | Conversational CAD/SCAD assistance outside the main generation path. | `src/app/api/chat/route.ts`, CAD chat UI under `src/components/cad/` |
 | `skills/scad-validation-review/` | Reference only | Describes a model-based review policy, but the current pipeline does not load this skill. Delivery decisions currently come from TypeScript validation/repair orchestration. | `src/lib/pipeline/execute-cad-job.ts`, `src/lib/tools/validation-tool.ts` |
 | `skills/scad-improvement/` | Reference only | Documents an intended feedback loop, but neither this skill nor automatic learned-observation writes run in the current job pipeline. Learned prompt injection is experimental, opt-in locally, and disabled in production. | `src/lib/improvement-analyzer.ts`, `skills/scad-generation/learned-observations.jsonl` |
@@ -19,6 +21,10 @@ The CAD skills are Markdown prompt contracts and reference material, not separat
 | `skills/scad-library-mcad/` | Conditional | Injected only when the approved MCAD library is resolvable. | Library resolver and renderer `OPENSCADPATH` |
 | `skills/scad-library-nopscadlib/` | Conditional, GPL opt-in | Available only after explicit GPL installation and resolver confirmation. | Library installer/checker and manifest license gates |
 | `skills/scad-library-threads/` | Conditional | Injected only for an approved, resolvable thread library. | Library resolver and renderer `OPENSCADPATH` |
+
+## Case skills
+
+A saved case skill is a parameterized template in the current browser. The Composer can suggest it for a similar request. Attaching the reference sends an example with the job. `resolveCaseSkill` checks the stored name and example before including them as reference material. Saving a case leaves the repository skill files unchanged. See [memory](./MEMORY.md).
 
 ## Skill Boundary
 
@@ -39,7 +45,7 @@ This split keeps CAD behavior editable while making runtime side effects explici
 
 ## Current Gaps
 
-- Intake has a deterministic index plus a bounded LLM fallback for previously unknown requests. Both deterministic and validated model-derived ambiguity use the same persisted user-approval gate. It does not yet expose a complete editable design-brief/constraint editor.
+- Intake has a deterministic index plus a bounded LLM step for staged requests. Both deterministic and validated model-derived ambiguity use the same persisted user-approval gate. It does not yet expose a complete editable design-brief/constraint editor.
 - Retrieval matches aliases from `cad_knowledge/retrieval-index.json` and returns weighted, ranked scores with a per-group budget, so Chinese requests and feature wording reach the same knowledge as English ones. It is still lexical: there is no embedding or semantic retriever, and no benchmarked Recall@K set. Unmatched requests return no example/pattern instead of filesystem-order fallback.
 - Learned observations are disabled by default and in production. The local opt-in still lacks an author-facing inspection or rollback control; see [Memory](./MEMORY.md).
 - The visual reviewer is not an independent guarantee of semantic correctness. It first receives the request and one labelled 2x2 contact sheet rendered from the exact STL, not SCAD or generation rationale. Each issue cites a camera, location, confidence and ambiguity flag. Low confidence or missing localization triggers one bounded second review with four independent fixed-view images. A second unresolved result remains `repair_eligible=false` and requires human review. The report binds source, STL, per-view and sheet hashes, and deterministic measurement plus user acceptance remain separate.

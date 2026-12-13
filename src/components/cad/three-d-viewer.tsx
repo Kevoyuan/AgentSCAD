@@ -7,6 +7,7 @@ import { Box, AlertCircle } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Job, parseJSON, safeNum } from './types'
 import { ViewerControls, useViewerControls } from './viewer-controls'
+import { applyStlDisplayColors } from './stl-display-colors'
 import { useTheme } from 'next-themes'
 
 // ─── Rounded Rectangle Shape ──────────────────────────────────────────────────
@@ -94,15 +95,9 @@ export function safeInsetsFor(width: number, height: number): ViewportInsets {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     return { left: 0, right: 0, top: 0, bottom: 0 }
   }
-  // Below 960 the shell switches to the stacked layout (DESIGN.md section 20): the
-  // viewer surface sits under a 48px header, and the sheet bar + composer are
-  // pinned over its bottom edge. Those overlays are full-width, so the safe rect is
-  // the surface minus a small top breathing space and the whole bottom band - the
-  // desktop 300/290/150 plate insets here would shrink the part to a third of the
-  // screen. Values measured on 390x844: canvas y 48 -> 692, composer+sheet bar
-  // occupy the bottom 176px of the surface.
+  // The phone layout already subtracts the header, Composer and open sheet.
   if (width < 960) {
-    return { left: 16, right: 16, top: 16, bottom: 176 }
+    return { left: 12, right: 12, top: 12, bottom: 12 }
   }
   // The plate widths are fixed, so the side insets do not scale down with the
   // window; clamp them only against pathological aspect ratios.
@@ -650,6 +645,9 @@ export function ThreeDViewer({
     let controls: any = null
     let animFrameId: number | null = null
 
+    let resizeObserver: ResizeObserver | undefined
+    let resizeRafId: number | null = null
+
     Promise.all([
       import('three'),
       import('three/examples/jsm/controls/OrbitControls.js'),
@@ -672,6 +670,9 @@ export function ThreeDViewer({
         renderer.setSize(w, h)
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
         renderer.shadowMap.enabled = true
+        renderer.shadowMap.type = THREE.PCFShadowMap
+        renderer.shadowMap.autoUpdate = false
+        renderer.shadowMap.needsUpdate = true
         rendererRef.current = renderer
 
         while (container.firstChild) {
@@ -714,6 +715,7 @@ export function ThreeDViewer({
           fieldToken('--shell-field-grid', fieldIsDark ? 0x191817 : 0xE0DCD5)
         )
         gridHelper.position.y = -0.01
+        gridHelper.material.depthWrite = false
         gridHelper.visible = controlsState.showGrid
         scene.add(gridHelper)
         gridHelperRef.current = gridHelper
@@ -778,7 +780,11 @@ export function ThreeDViewer({
               )
             })
 
-            if (cancelled) return
+            if (cancelled) {
+              geometry.dispose()
+              return
+            }
+            applyStlDisplayColors(THREE, geometry)
 
             // Center geometry horizontally and ground bottom to y = 0
             geometry.computeBoundingBox()
@@ -792,14 +798,14 @@ export function ThreeDViewer({
             geometry.computeBoundingBox()
             geometry.computeVertexNormals()
 
-            const material = new THREE.MeshPhongMaterial({
-              color: 0x9BA6B2,
-              transparent: true,
-              opacity: 0.92,
+            const vertexColors = geometry.hasAttribute('color')
+            const material = new THREE.MeshStandardMaterial({
+              vertexColors,
+              color: vertexColors ? 0xffffff : 0xaab6c1,
+              metalness: 0.22,
+              roughness: 0.46,
               side: THREE.DoubleSide,
               wireframe: controlsState.wireframe,
-              shininess: 55,
-              specular: 0x222222,
             })
 
             const mesh = new THREE.Mesh(geometry, material)
@@ -807,13 +813,14 @@ export function ThreeDViewer({
             mesh.receiveShadow = true
             mainGroup.add(mesh)
 
-            // Wireframe overlay (Warm Amber laser precision)
+            // Keep sharp features legible against similar metal tones.
             const edges = new THREE.EdgesGeometry(geometry, 30)
             const edgeMat = new THREE.LineBasicMaterial({ color: TECHNICAL_LINE, transparent: true, opacity: 0.26 })
             const edgeLines = new THREE.LineSegments(edges, edgeMat)
             mainGroup.add(edgeLines)
 
           } catch (stlErr) {
+            if (cancelled) return
             console.warn('STL load failed, using procedural fallback:', stlErr)
             buildProceduralPreview(THREE, mainGroup, values, partFamily, controlsState)
           }
@@ -877,16 +884,32 @@ export function ThreeDViewer({
           Math.max(fitted.dist * 5.5, fitted.maxDim * 8, 900),
         )
 
-        // Lights: calibrated neutral illumination without chromatic light pollution
-        const ambient = new THREE.AmbientLight(0xffffff, 2.2)
-        scene.add(ambient)
-        const dirLight = new THREE.DirectionalLight(0xffffff, 1.4)
-        dirLight.position.set(50, 80, 50)
-        dirLight.castShadow = true
-        scene.add(dirLight)
-        const rimLight = new THREE.DirectionalLight(0xced7e0, 0.6)
-        rimLight.position.set(-40, 30, -40)
-        scene.add(rimLight)
+        // Fit a static shadow map to the model, independent of orbit and zoom.
+        const radius = fitted.radius
+        const key = new THREE.DirectionalLight(0xfffaf3, 2.45)
+        key.target.position.copy(fitted.center)
+        key.position.set(-1.6, 3.2, 1.8).multiplyScalar(radius).add(fitted.center)
+        key.castShadow = true
+        const shadow = key.shadow
+        shadow.mapSize.set(1024, 1024)
+        shadow.radius = 3
+        shadow.normalBias = radius * 0.002
+        shadow.camera.left = shadow.camera.bottom = -radius * 1.1
+        shadow.camera.right = shadow.camera.top = radius * 1.1
+        shadow.camera.near = radius
+        shadow.camera.far = radius * 7
+        shadow.camera.updateProjectionMatrix()
+        const fill = new THREE.HemisphereLight(0xfafcff, 0xd4c9bf, 1.55)
+        const rim = new THREE.DirectionalLight(0xe4eeff, 1.2)
+        rim.position.set(1, 0.6, -1)
+        const floor = new THREE.Mesh(
+          new THREE.PlaneGeometry(radius * 6, radius * 6),
+          new THREE.ShadowMaterial({ opacity: 0.18, depthWrite: false }),
+        )
+        floor.rotation.x = -Math.PI / 2
+        floor.position.y = -radius * 0.001
+        floor.receiveShadow = true
+        scene.add(key, key.target, fill, rim, floor)
 
         setIsLoading(false)
 
@@ -898,8 +921,9 @@ export function ThreeDViewer({
         }
         animate()
 
-        let resizeRafId: number | null = null
-        const resizeObserver = new ResizeObserver((entries) => {
+        let lastWidth = w
+        let lastFit = fitted.dist
+        resizeObserver = new ResizeObserver((entries) => {
           for (const entry of entries) {
             const { width, height } = entry.contentRect
             if (width <= 0 || height <= 0) continue
@@ -911,62 +935,25 @@ export function ThreeDViewer({
               const rnd = rendererRef.current
 
               cam.aspect = width / height
+              // Preserve orbit and relative user zoom when opening a sheet.
+              const nextFit = fitDistanceFor(cam, radius, width, height, 1.06)
+              if (width < 960 || lastWidth < 960) {
+                const offset = cam.position.clone().sub(controls.target)
+                cam.position.copy(controls.target).addScaledVector(offset, nextFit.dist / lastFit)
+                controls.minDistance = Math.max(0.5, nextFit.dist * 0.05, fitted.maxDim * 0.1)
+                controls.maxDistance = Math.max(500, nextFit.dist * 8, fitted.maxDim * 15)
+                controls.update()
+              }
+              lastWidth = width
+              lastFit = nextFit.dist
               cam.updateProjectionMatrix()
-              rnd.setSize(width, height, false)
+              // Update CSS pixels too. Otherwise the canvas keeps the pre-sheet height.
+              rnd.setSize(width, height)
               rnd.setPixelRatio(Math.min(window.devicePixelRatio, 2))
             })
           }
         })
         resizeObserver.observe(container)
-
-
-  return () => {
-          cancelled = true
-          if (animFrameId !== null) cancelAnimationFrame(animFrameId)
-          if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
-          if (resizeObserver) resizeObserver.disconnect()
-
-          if (sceneRef.current) {
-            sceneRef.current.traverse((child: any) => {
-              if (child.geometry) child.geometry.dispose()
-              if (child.material) {
-                if (Array.isArray(child.material)) {
-                  child.material.forEach((m: any) => m.dispose())
-                } else {
-                  child.material.dispose()
-                }
-              }
-            })
-          }
-
-          if (renderer) {
-            renderer.dispose()
-            if (typeof renderer.forceContextLoss === 'function') {
-              renderer.forceContextLoss()
-            }
-            if (renderer.domElement && renderer.domElement.parentElement) {
-              renderer.domElement.parentElement.removeChild(renderer.domElement)
-            }
-            renderer = null
-          }
-          if (controls) {
-            controls.dispose()
-            controls = null
-          }
-          threeModuleRef.current = null
-          sceneRef.current = null
-          controlsObjRef.current = null
-          gridHelperRef.current = null
-          axisHelperRef.current = null
-          cameraRef.current = null
-          rendererRef.current = null
-          mainGroupRef.current = null
-          if (container) {
-            while (container.firstChild) {
-              container.removeChild(container.firstChild)
-            }
-          }
-        }
 
       } catch (err) {
         if (!cancelled) {
@@ -984,6 +971,14 @@ export function ThreeDViewer({
     return () => {
       cancelled = true
       if (animFrameId !== null) cancelAnimationFrame(animFrameId)
+      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
+      resizeObserver?.disconnect()
+      sceneRef.current?.traverse((child: any) => {
+        child.geometry?.dispose()
+        child.shadow?.dispose()
+        if (Array.isArray(child.material)) child.material.forEach((m: any) => m.dispose())
+        else child.material?.dispose()
+      })
       if (renderer) {
         renderer.dispose()
         renderer = null

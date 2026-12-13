@@ -1,186 +1,103 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import { useI18n } from '@/components/i18n-provider'
-
-import { useState, useEffect, useCallback, useRef } from 'react'
-import { motion } from 'framer-motion'
-import { Brain, ArrowRight } from 'lucide-react'
-import { PartFamilyIcon, getPartFamilyLabel } from './part-family-icon'
-import { StateBadge } from './state-badge'
+import { PartFamilyIcon } from './part-family-icon'
+import { CaseSkillPanel } from './case-skill-panel'
 import { timeAgo } from './types'
-import {
-  staggerContainer,
-  staggerChild,
-  staggerTransition,
-} from './motion-presets'
-
-// ─── Types ──────────────────────────────────────────────────────────────────
 
 interface SimilarJob {
   id: string
   inputRequest: string
   partFamily: string | null
-  parameterSchema: string | null
   parameterValues: string | null
-  state: string
   createdAt: string
-  completedAt: string | null
-  builderName: string | null
-  generationPath: string | null
+  hasPreview: boolean
 }
 
-interface CaseMemoryProps {
-  searchQuery: string
-  onSuggestionClick?: (job: SimilarJob) => void
-}
-
-// ─── Debounce Hook ──────────────────────────────────────────────────────────
-
-function useDebounce<T>(value: T, delay: number): T {
-
-
-  const [debouncedValue, setDebouncedValue] = useState(value)
-
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedValue(value)
-    }, delay)
-    return () => clearTimeout(handler)
-  }, [value, delay])
-
-  return debouncedValue
-}
-
-// ─── Case Memory Component ──────────────────────────────────────────────────
-
-export function CaseMemory({ searchQuery, onSuggestionClick }: CaseMemoryProps) {
-  const { t } = useI18n()
-
-  const [similarJobs, setSimilarJobs] = useState<SimilarJob[]>([])
-  const [isSearching, setIsSearching] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
-  const debouncedQuery = useDebounce(searchQuery, 300)
-
-  const searchSimilar = useCallback(async (q: string) => {
-    if (!q || q.trim().length < 3) {
-      setSimilarJobs([])
-      return
-    }
-
-    // Cancel previous request
-    if (abortRef.current) {
-      abortRef.current.abort()
-    }
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    setIsSearching(true)
-    try {
-      const res = await fetch(`/api/jobs/similar?q=${encodeURIComponent(q)}`, {
-        signal: controller.signal,
-      })
-      if (!res.ok) throw new Error('Search failed')
-      const data = await res.json()
-      if (!controller.signal.aborted) {
-        setSimilarJobs(data.similar || [])
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name !== 'AbortError') {
-        console.error('Similar jobs search failed:', err)
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsSearching(false)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    searchSimilar(debouncedQuery)
-  }, [debouncedQuery, searchSimilar])
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (abortRef.current) {
-        abortRef.current.abort()
-      }
-    }
-  }, [])
-
-  const rawQueryReady = searchQuery.trim().length >= 3
-  const debouncedQueryReady = debouncedQuery.trim().length >= 3
-  const isWaitingForDebounce = rawQueryReady && !debouncedQueryReady
-
-  if (!rawQueryReady) {
-    return null
+function parameterSummary(raw: string | null) {
+  if (!raw) return ''
+  try {
+    const values = JSON.parse(raw)
+    if (!values || Array.isArray(values) || typeof values !== 'object') return ''
+    return Object.entries(values)
+      .filter(([, value]) => typeof value === 'number' || typeof value === 'boolean')
+      .slice(0, 3).map(([name, value]) => [name, value].join('=')).join(' · ')
+  } catch {
+    return ''
   }
+}
 
+export function CaseMemory({ searchQuery, disabled, onUse }: {
+  searchQuery: string
+  disabled: boolean
+  onUse: (description: string) => void
+}) {
+  const { t } = useI18n()
+  const [panel, setPanel] = useState<string | null>()
+  const [recent, setRecent] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [result, setResult] = useState<{ url: string; jobs: SimilarJob[] | null }>()
+  const query = searchQuery.trim().slice(0, 256)
+  const searchable = query.split(/\s+/).some(word => word.length >= 2)
+  const matching = searchable && !recent
+  const url = '/api/jobs/similar?' + (matching ? new URLSearchParams({ q: query }).toString() : 'recent=1')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(url, { signal: controller.signal, cache: 'no-store' })
+        if (!response.ok) throw new Error()
+        const data = await response.json()
+        if (!Array.isArray(data.similar)) throw new Error()
+        if (!controller.signal.aborted) setResult({ url, jobs: data.similar })
+      } catch {
+        if (!controller.signal.aborted) setResult({ url, jobs: null })
+      }
+    }, matching ? 300 : 0)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [url, retry, matching])
+
+  const jobs = result?.url === url ? result.jobs : undefined
   return (
-    <div className="mt-0">
-      <div className="mb-2 flex h-4 items-center gap-1.5">
-        <Brain className="w-3.5 h-3.5 text-[var(--shell-text-label)]" />
-        <span className="font-mono text-[10px] font-medium tracking-[0.16em] uppercase text-[var(--shell-text-label)]">
-          {t("Case memory")}
-        </span>
-        <span className={`font-mono text-[10px] text-[var(--shell-signal-soft)] transition-opacity ${(isSearching || isWaitingForDebounce) ? 'opacity-100' : 'opacity-0'}`}>
-          {t("Searching…")}
-        </span>
+    <section id="case-memory" aria-label={t("Cases")} className="pb-1 text-[11px] text-[var(--shell-text-label)]">
+      <div className="flex items-center justify-between gap-2 px-1 min-h-9">
+        {panel !== undefined && <CaseSkillPanel source={panel} close={() => setPanel(undefined)} apply={text => { setPanel(undefined); onUse(text) }} />}
+        <button className="linear-focus-ring text-[var(--shell-signal-soft)]" disabled={disabled} onClick={() => setPanel(null)}>{t("My skills")}</button>
+        <strong>{matching ? t("Matching cases") : t("Recent cases")}</strong>
+        {searchable && <button type="button" className="linear-focus-ring hover:underline" onClick={() => setRecent(!recent)}>
+          {matching ? t("Recent cases") : t("Matching cases")}
+        </button>}
       </div>
-
-      <div className="min-h-10">
-        {similarJobs.length > 0 && debouncedQueryReady ? (
-          <motion.div
-            variants={staggerContainer}
-            initial="initial"
-            animate="animate"
-            transition={staggerTransition}
-            className="stable-scrollbar space-y-1.5 max-h-48 overflow-y-auto pr-1"
-          >
-            {similarJobs.map((job) => (
-              <motion.div
-                key={job.id}
-                variants={staggerChild}
-                className="group/suggestion relative rounded-[6px] border border-[color:var(--shell-border)] bg-[var(--shell-module-solid)] p-2.5 cursor-pointer transition-colors hover:border-[color:var(--shell-border-strong)] hover:bg-[var(--shell-hover)]"
-                onClick={() => onSuggestionClick?.(job)}
-              >
-                <div className="flex items-start gap-2">
-                  <PartFamilyIcon family={job.partFamily || 'unknown'} size={16} animate={false} />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[13px] text-[var(--shell-text)] leading-tight line-clamp-2">
-                      {job.inputRequest}
-                    </p>
-                    <div className="flex items-center gap-1.5 mt-1">
-                      <StateBadge state={job.state} />
-                      {job.partFamily && (
-                        <span className="font-mono text-[10px] text-[var(--shell-text-dim)]">
-                          {getPartFamilyLabel(job.partFamily)}
-                        </span>
-                      )}
-                      <span className="font-mono text-[10px] text-[var(--shell-text-dim)]">
-                        {timeAgo(job.createdAt)}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    className="shrink-0 flex items-center gap-0.5 font-mono text-[10px] text-[var(--shell-signal-soft)] opacity-0 group-hover/suggestion:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 hover:text-[var(--shell-signal)] border border-[color:var(--shell-border)] px-1.5 py-1 rounded-[4px]"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onSuggestionClick?.(job)
-                    }}
-                  >
-                    {t("Use")}<ArrowRight className="w-2 h-2" />
-                  </button>
-                </div>
-              </motion.div>
-            ))}
-          </motion.div>
-        ) : (
-          <div className="flex min-h-10 items-center justify-center text-[13px] text-[var(--shell-text-dim)]">
-            {isSearching || isWaitingForDebounce ? t("Searching previous parts…") : t("No similar previous parts")}
-          </div>
-        )}
+      <div className="stable-scrollbar max-h-[min(32dvh,260px)] overflow-y-auto overscroll-contain">
+        {jobs === undefined ? <p role="status">{t("Searching previous parts…")}</p>
+          : jobs === null ? <div role="alert">{t("Could not load cases")} <button type="button" className="linear-focus-ring min-h-11 underline"
+              onClick={() => { setResult(undefined); setRetry(n => n + 1) }}>{t("Retry")}</button></div>
+          : !jobs.length ? <p role="status">{matching ? t("No similar previous parts") : t("No completed cases yet")}</p>
+          : jobs.map(job => (
+            <div key={job.id} className="flex items-center gap-1 border-t border-[var(--shell-hairline)]">
+            <button type="button" disabled={disabled}
+              onClick={() => onUse(job.inputRequest)}
+              className="linear-focus-ring flex min-h-14 min-w-0 flex-1 items-center gap-2 px-1 py-2 text-left hover:bg-[var(--shell-hover)] disabled:opacity-50">
+              <span className="relative grid size-9 shrink-0 place-items-center overflow-hidden rounded">
+                <PartFamilyIcon family={job.partFamily || 'unknown'} size={16} animate={false} />
+                {job.hasPreview && (
+                  <img alt="" loading="lazy" src={'/api/jobs/' + encodeURIComponent(job.id) + '/artifacts/png'}
+                    className="absolute inset-0 size-full bg-[var(--shell-well)] object-contain" onError={e => { e.currentTarget.hidden = true }} />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 break-words text-[12px] text-[var(--shell-text)]">{job.inputRequest}</span>
+                <span className="block truncate text-[10px]">{[timeAgo(job.createdAt), parameterSummary(job.parameterValues)].filter(Boolean).join(' · ')}</span>
+              </span>
+              <span className="max-w-20 text-[var(--shell-signal-soft)]">{t("Use description")}</span>
+            </button>
+            <button className="linear-focus-ring max-w-16 min-h-11 rounded px-1 hover:bg-[var(--shell-hover)]" disabled={disabled} onClick={() => setPanel(job.id)}>{t("Case to skill")}</button>
+            </div>
+          ))}
       </div>
-    </div>
+      {!!jobs?.length && <p className="px-1 pt-1">{t("Only the description is copied.")}</p>}
+    </section>
   )
 }

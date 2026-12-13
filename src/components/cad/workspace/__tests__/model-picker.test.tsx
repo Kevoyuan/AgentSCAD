@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ModelPicker, engineLabel, modelOptions } from '../ModelPicker'
+import { ModelPicker, engineLabel, modelOptions, recommendedModelIds } from '../ModelPicker'
 import type { ModelInfo } from '@/components/cad/api'
 import { I18nContext } from '@/components/i18n-provider'
 import { createTranslator } from '@/lib/i18n'
@@ -116,4 +116,18 @@ test('an engine that is no longer configured has no name, and never its id', () 
     const label = engineLabel([], id)
     expect(label).toBeNull()
   }
+})
+
+test('recommendations keep connection IDs, prefer newer versions and skip unavailable models', () => {
+  const models = [
+    model({ id: 'gpt-6.2-astra', name: 'Old' }),
+    model({ id: 'gpt-6.10-astra', name: 'New' }),
+    model({ id: 'gpt-7-astra', name: 'Missing', availability: 'not-listed' }),
+    model({ id: 'gpt-8-astra', name: 'Deprecated', availability: 'deprecated' }),
+    model({ id: 'provider:router:anthropic/claude-sonnet-5.5', name: 'Sonnet' }),
+    envPro, savedFlash, envFlash,
+  ]
+  expect([...recommendedModelIds(models)]).toEqual([
+    'gpt-6.10-astra', 'provider:router:anthropic/claude-sonnet-5.5', envPro.id, savedFlash.id,
+  ])
 })

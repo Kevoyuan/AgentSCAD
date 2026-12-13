@@ -315,3 +315,17 @@ export function applyParameterOverrides(
     return v !== undefined ? { ...p, value: v as number | boolean } : p;
   });
 }
+
+// Resolve the job-scoped user skill separately from globally cached system instructions.
+export function resolveCaseSkill(logs: string | null): string {
+  if (!logs) return "";
+  try {
+    const reference = JSON.parse(logs)?.[0]?.designReference;
+    if (typeof reference?.name !== "string" || typeof reference.example !== "string"
+      || reference.name.length > 100 || reference.example.length > 5000) return "";
+    return [
+      "User-selected design example. Reuse compatible features only. The current request and validation contract take precedence.",
+      JSON.stringify({ name: reference.name, example: reference.example }),
+    ].join("\n");
+  } catch { return ""; }
+}

@@ -49,5 +49,5 @@ child process. AgentSCAD does not import or link the GPL runtime.
 The build verifies the official archive and extracted runtime checksums and
 places the upstream `COPYING` file beside the executable. The exact version,
 source commits, hashes, and redistribution requirements are documented in
-[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). Distributors of packaged
+[`THIRD_PARTY_NOTICES.md`](./legal/THIRD_PARTY_NOTICES.md). Distributors of packaged
 builds must preserve those materials and comply with OpenSCAD's GPL terms.

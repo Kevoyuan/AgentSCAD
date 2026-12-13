@@ -22,6 +22,7 @@ function fingerprintPayload(
   parameterValues: Record<string, unknown>,
   intelligence: RequestIntelligenceV1,
   requirementContractSha256?: string | null,
+  primitiveBounds?: [number, number, number],
 ): string {
   return JSON.stringify({
     request,
@@ -31,6 +32,7 @@ function fingerprintPayload(
     ),
     approvedInterpretation: intelligence.interpretations[0]?.id ?? null,
     brief: intelligence.brief ?? null,
+    ...(primitiveBounds ? { primitiveBounds } : {}),
     ...(requirementContractSha256 ? { requirementContractSha256 } : {}),
   });
 }
@@ -41,9 +43,10 @@ export function generationPlanFingerprint(
   parameterValues: Record<string, unknown>,
   intelligence: RequestIntelligenceV1,
   requirementContractSha256?: string | null,
+  primitiveBounds?: [number, number, number],
 ): string {
   return createHash("sha256")
-    .update(fingerprintPayload(request, family, parameterValues, intelligence, requirementContractSha256))
+    .update(fingerprintPayload(request, family, parameterValues, intelligence, requirementContractSha256, primitiveBounds))
     .digest("hex");
 }
 
@@ -87,6 +90,7 @@ export function buildGenerationPlan(args: {
   parameterValues: Record<string, unknown>;
   parameterSchema: ParameterDef[];
   intelligence: RequestIntelligenceV1;
+  primitiveBounds?: [number, number, number];
   requirementContractSha256?: string | null;
 }): PersistedGenerationPlan {
   const { request, family, parameterValues, parameterSchema, intelligence, requirementContractSha256 } = args;
@@ -102,7 +106,7 @@ export function buildGenerationPlan(args: {
     code: {},
   };
   const validationTargets: CadValidationTargets = {
-    expected_bbox: [],
+    expected_bbox: args.primitiveBounds ?? [],
     required_feature_checks: [...(intelligence.brief?.acceptanceCriteria ?? [])],
     forbidden_failure_modes: [],
     ...(validationMode.assembly ? { allow_multiple_components: true } : {}),
@@ -112,7 +116,7 @@ export function buildGenerationPlan(args: {
 
   return {
     schema_version: 2,
-    fingerprint: generationPlanFingerprint(request, family, parameterValues, intelligence, requirementContractSha256),
+    fingerprint: generationPlanFingerprint(request, family, parameterValues, intelligence, requirementContractSha256, args.primitiveBounds),
     plan: {
       part_type: family === "unknown"
         ? intelligence.interpretations[0]?.objectKind ?? "freeform_part"

@@ -57,8 +57,8 @@ test('current generated instances can be measured during review while stale vers
   const data = { spec, stale: false, sourceSha256, currentSourceSha256: sourceSha256, specSha256: 'b'.repeat(64) }
   const reviewed = render(data, 'zh-CN', 'job', false, true)
   expect(reviewed).toContain('测量圆形特征')
-  expect(reviewed).toContain('value="base1"')
-  expect(reviewed).not.toContain('value="pin1"')
+  expect(reviewed).toMatch(/aria-label="生成零件实例"[^>]*><span[^>]*>Base \(base1\)<\/span>/)
+  expect(reviewed).not.toMatch(/aria-label="生成零件实例"[^>]*><span[^>]*>Pin \(pin1\)<\/span>/)
   expect(render({ ...data, stale: true }, 'zh-CN', 'job', false, true)).not.toContain('测量圆形特征')
 })
 

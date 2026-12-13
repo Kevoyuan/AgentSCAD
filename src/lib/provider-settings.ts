@@ -1,3 +1,4 @@
+import { isEffort } from "./reasoning-effort";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -329,6 +330,10 @@ export async function findProviderForModel(model?: string) {
 }
 
 export function getEnvProviderConfigs(): PublicProviderConfig[] {
+  return getEnvProviderConnections().map(toPublicProvider);
+}
+
+export function getEnvProviderConnections(): ProviderConfig[] {
   const now = new Date(0).toISOString();
   const allowSharedCredentials = sharedProviderCredentialsAllowed();
   return PROVIDER_PRESETS
@@ -340,7 +345,7 @@ export function getEnvProviderConfigs(): PublicProviderConfig[] {
         ? process.env[preset.apiKeyEnv]?.trim()
         : undefined;
       const enabled = preset.requiresApiKey ? Boolean(apiKey) : true;
-      return toPublicProvider({
+      return {
         id: `env-${preset.id}`,
         name: preset.label,
         type: preset.type,
@@ -351,7 +356,7 @@ export function getEnvProviderConfigs(): PublicProviderConfig[] {
         isDefault: false,
         createdAt: now,
         updatedAt: now,
-      });
+      };
     });
 }
 
@@ -414,12 +419,12 @@ export async function createProviderChatCompletion(args: {
   stream?: boolean;
   signal?: AbortSignal;
   maxOutputTokens?: number;
-  reasoningEffort?: "none" | "low" | "high" | "max";
+  reasoningEffort?: import("@/lib/reasoning-effort").ReasoningEffort;
 }) {
   if (args.maxOutputTokens !== undefined && (!Number.isInteger(args.maxOutputTokens) || args.maxOutputTokens < 1 || args.maxOutputTokens > 393216)) {
     throw new ProviderValidationError("Invalid completion token limit");
   }
-  if (args.reasoningEffort !== undefined && !["none", "low", "high", "max"].includes(args.reasoningEffort)) throw new ProviderValidationError("Invalid reasoning effort");
+  if (args.reasoningEffort !== undefined && !isEffort(args.reasoningEffort)) throw new ProviderValidationError("Invalid reasoning effort");
   const baseUrl = validateProviderBaseUrl(args.provider.baseUrl);
   // DeepSeek Chat Completions uses a separate switch; effort "none" alone
   // does not disable its default thinking mode (official thinking-mode docs).
@@ -428,7 +433,9 @@ export async function createProviderChatCompletion(args: {
     : deepseek
       ? { thinking: { type: args.reasoningEffort === "none" ? "disabled" : "enabled" },
           ...(args.reasoningEffort === "none" ? {} : { reasoning_effort: args.reasoningEffort }) }
-      : { reasoning_effort: args.reasoningEffort };
+      : new URL(baseUrl).hostname === "openrouter.ai"
+        ? { reasoning: { effort: args.reasoningEffort } }
+        : { reasoning_effort: args.reasoningEffort };
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };

@@ -19,7 +19,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     }
     const job = await db.job.findFirst({ where: { id, ...jobAccessFilter(access) } });
     if (!job) return NextResponse.json({ error: "Job not found" }, { status: 404 });
-    const result = await updateJobParameters(job, parameters);
+    if (body.recheck && (!job.scadSource || Object.keys(parameters).length)) {
+      return NextResponse.json({ error: "Recheck requires existing source and no edits" }, { status: 400 });
+    }
+    const result = await updateJobParameters(job, parameters, body.recheck === true);
     return NextResponse.json({ ...result, job: toPublicJob(result.job), updatedParameters: Object.keys(parameters) });
   } catch (error) {
     if (error instanceof ParameterValidationError) {

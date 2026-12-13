@@ -5,7 +5,7 @@ import { useI18n } from '@/components/i18n-provider'
 /*
  * Instrument primitives (DESIGN.md section 14).
  *
- * Steppers, verdicts, output rows and revision cells repeat across the floating
+ * Dimension controls, verdicts, output rows and revision cells repeat across the floating
  * modules, so they are documented primitives here instead of being re-invented
  * per module. Everything resolves through shell tokens so both themes work.
  *
@@ -21,15 +21,8 @@ import { getPrecision, clampAndAlign } from '@/components/cad/parameter-panel'
 import type { NumericParameterConstraints } from '@/lib/harness/types'
 import { constrainNumericInput } from '@/lib/tools/numeric-parameter-input'
 
-/* ── Stepper  [ −  163.4  + ] ─────────────────────────────────────────────── */
-
-/*
- * 28px hit targets (DESIGN.md section 21: ≥28px on desktop), a mono value that
- * reads as a measurement rather than a form field, and two visible affordances
- * at rest: the bordered value well says "type here" and the − / ＋ keys say
- * "step me". The old 15px hover-only halves were below the pointer floor.
- */
-export function Stepper({
+// Drag for coarse adjustment or enter an exact value. Both edit the same draft.
+export function DimensionControl({
   value,
   min,
   max,
@@ -40,7 +33,6 @@ export function Stepper({
   changed,
   label,
   onDraft,
-  onCommit,
 }: {
   value: number
   min: number
@@ -54,8 +46,6 @@ export function Stepper({
   label: string
   /** a preview change, not yet built */
   onDraft?: (value: number) => void
-  /** the same change, persisted */
-  onCommit?: (value: number) => void
 }) {
   const { t } = useI18n()
 
@@ -72,19 +62,18 @@ export function Stepper({
     if (!focused) setDraft(numericConstraints ? String(value) : value.toFixed(precision))
   }, [value, precision, focused, numericConstraints])
 
-  const emit = (next: number, commit: boolean) => {
+  const emit = (next: number) => {
     setDraft(format(next))
-    if (commit) onCommit?.(next)
-    else onDraft?.(next)
+    onDraft?.(next)
   }
 
   const nudge = (direction: number) => {
     if (disabled) return
-    // Step from what is on screen, so typing 163.5 then pressing ＋ gives 164.5.
+    // Arrow keys step from the current typed value.
     const base = Number.parseFloat(draft)
     const origin = Number.isFinite(base) ? base : value
     const next = Number((origin + direction * step).toPrecision(15))
-    emit(align(next), false)
+    emit(align(next))
   }
 
   const commitTyped = () => {
@@ -94,105 +83,80 @@ export function Stepper({
       setDraft(format(value))
       return
     }
-    emit(align(parsed), true)
+    setDraft(format(align(parsed)))
   }
 
-  const nudgeTitle = (direction: -1 | 1) =>
-    direction < 0
-      ? t("Decrease {0} by {1}", { 0: label, 1: step })
-      : t("Increase {0} by {1}", { 0: label, 1: step })
-
-  // Coarse pointers (DESIGN.md section 20): the visible stepper keeps its instrument
-  // size on desktop, but touch gets physical 44px controls so adjacent targets
-  // never steal taps from the value field.
+  // Editor hints may be narrower than a valid typed value.
+  const low = Math.min(min, value)
+  const high = Math.max(max, value)
   return (
-    <span
-      className={cn(
-        'grid items-stretch h-[30px] w-[104px] shrink-0 rounded-[4px] border overflow-hidden transition-colors',
-        'grid-cols-[28px_minmax(0,1fr)_28px]',
-        '[@media(pointer:coarse)]:h-[46px] [@media(pointer:coarse)]:w-[146px]',
-        '[@media(pointer:coarse)]:grid-cols-[44px_minmax(0,1fr)_44px]',
-        changed
-          ? 'border-[var(--shell-signal)]'
-          : 'border-[color:var(--shell-border)] focus-within:border-[var(--shell-signal)]',
-        disabled && 'opacity-50'
-      )}
-      style={{
-        background: changed
-          ? 'color-mix(in srgb, var(--shell-signal) 9%, var(--shell-inner))'
-          : 'var(--shell-inner)',
-      }}
-    >
-      <button
-        type="button"
-        tabIndex={-1}
-        disabled={disabled}
-        aria-label={t("Decrease {0}", { 0: label })}
-        title={nudgeTitle(-1)}
-        onClick={() => nudge(-1)}
+    <>
+      {/* A 30px phone frame surrounds the taller transparent touch target. */}
+      <span
         className={cn(
-          'relative h-full border-0 bg-transparent font-mono text-[12px] leading-none text-[var(--shell-text-muted)]',
-          'hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)] active:bg-[var(--shell-well)] disabled:cursor-not-allowed',
+          'col-start-2 row-start-1 max-[959px]:row-span-2 max-[959px]:self-center',
+          'relative flex h-7 max-[959px]:h-[30px] w-full min-w-0 items-center rounded-[4px] border bg-[var(--shell-inner)]',
+          'focus-within:border-[var(--shell-signal)]',
+          changed ? 'border-[var(--shell-signal)]' : 'border-[color:var(--shell-border)]',
+          disabled && 'opacity-50'
         )}
       >
-        −
-      </button>
-      <input
-        type="text"
-        inputMode="decimal"
-        aria-label={label}
-        title={t("Type a value, or use ↑ / ↓ to step")}
-        disabled={disabled}
-        value={draft}
-        onFocus={e => {
-          setFocused(true)
-          e.currentTarget.select()
-        }}
-        onChange={e => {
-          setDraft(e.target.value)
-          const parsed = Number.parseFloat(e.target.value)
-          if (Number.isFinite(parsed)) onDraft?.(align(parsed))
-        }}
-        onBlur={() => {
-          setFocused(false)
-          commitTyped()
-        }}
-        onKeyDown={e => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
+        <input
+          type="text"
+          inputMode="decimal"
+          aria-label={label}
+          title={t("Type a value, or use ↑ / ↓ to step")}
+          disabled={disabled}
+          value={draft}
+          onFocus={e => {
+            setFocused(true)
+            e.currentTarget.select()
+          }}
+          onChange={e => {
+            setDraft(e.target.value)
+            const parsed = Number.parseFloat(e.target.value)
+            if (Number.isFinite(parsed)) onDraft?.(align(parsed))
+          }}
+          onBlur={() => {
+            setFocused(false)
             commitTyped()
-          } else if (e.key === 'ArrowUp') {
-            e.preventDefault()
-            nudge(1)
-          } else if (e.key === 'ArrowDown') {
-            e.preventDefault()
-            nudge(-1)
-          } else if (e.key === 'Escape') {
-            setDraft(format(value))
-            ;(e.target as HTMLInputElement).blur()
-          }
-        }}
-        className={cn(
-          'w-full min-w-0 h-full bg-transparent border-x border-[color:var(--shell-border)] text-right px-[5px]',
-          'font-mono text-[12px] tabular-nums outline-none cursor-text',
-          changed ? 'text-[var(--shell-signal-soft)]' : 'text-[var(--shell-text)]'
-        )}
+          }}
+          onKeyDown={e => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              commitTyped()
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault()
+              nudge(1)
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault()
+              nudge(-1)
+            } else if (e.key === 'Escape') {
+              setDraft(format(value))
+              ;(e.target as HTMLInputElement).blur()
+            }
+          }}
+          className={cn(
+            'h-full w-full min-w-0 cursor-text border-0 bg-transparent px-1 text-right outline-none',
+            'max-[959px]:absolute max-[959px]:inset-x-0 max-[959px]:top-1/2 max-[959px]:-translate-y-1/2 max-[959px]:h-11',
+            'max-[959px]:text-[16px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:text-base',
+            'font-mono text-[12px] tabular-nums',
+            changed ? 'text-[var(--shell-signal-soft)]' : 'text-[var(--shell-text)]'
+          )}
+        />
+      </span>
+      <input
+        type="range"
+        aria-label={label}
+        min={low}
+        max={high}
+        step={step}
+        value={value}
+        disabled={disabled || low === high}
+        onChange={event => emit(align(event.currentTarget.valueAsNumber))}
+        className="dimension-slider col-span-full row-start-2 max-[959px]:col-span-1 max-[959px]:col-start-1 max-[959px]:h-11 h-7 disabled:opacity-50 w-full min-w-0 cursor-pointer touch-pan-y focus-visible:outline-2 focus-visible:outline-[var(--shell-signal)] accent-[var(--shell-signal)] disabled:cursor-not-allowed [@media(pointer:coarse)]:h-11"
       />
-      <button
-        type="button"
-        tabIndex={-1}
-        disabled={disabled}
-        aria-label={t("Increase {0}", { 0: label })}
-        title={nudgeTitle(1)}
-        onClick={() => nudge(1)}
-        className={cn(
-          'relative h-full border-0 bg-transparent font-mono text-[12px] leading-none text-[var(--shell-text-muted)]',
-          'hover:bg-[var(--shell-hover)] hover:text-[var(--shell-text)] active:bg-[var(--shell-well)] disabled:cursor-not-allowed',
-        )}
-      >
-        ＋
-      </button>
-    </span>
+    </>
   )
 }
 

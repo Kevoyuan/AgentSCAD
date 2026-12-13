@@ -72,6 +72,7 @@ export function useWorkspaceState() {
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([])
   const [showThemePanel, setShowThemePanel] = useState(false)
   const [processingJobId, setProcessingJobId] = useState<string | null>(null)
+  const [traceJobId, setTraceJobId] = useState<string>()
   const [pipelineEvents, setPipelineEvents] = useState<Array<{ step: string; state: string; message: string; timestamp: string }>>([])
 
   const startTimeRef = useRef(Date.now())
@@ -260,25 +261,9 @@ export function useWorkspaceState() {
 
   // ── Job Actions ───────────────────────────────────────────────────────────
 
-  /*
-   * `text` lets the inline composer create a part without going through the
-   * New-part dialog. DESIGN.md section 7 makes the composer the agent surface and
-   * section 10 makes 生成 its action, so a submitted brief must be able to create a
-   * job directly; the dialog stays for templates, case memory and an explicit model
-   * choice. Passing the text in avoids a state round-trip, because `newJobText` is
-   * React state and would still hold the old value in the same tick.
-   */
-  const handleCreate = async (text?: string): Promise<boolean> => {
-    const request = (text ?? newJobText).trim()
-    if (!request || activeOperationRef.current) return false
-    /*
-     * The dialog already refuses to submit without an engine
-     * (`generateDisabledReason` in JobComposer), and the inline path must not be the
-     * weaker one: without this guard the request goes out with an empty modelId, the
-     * server substitutes MIMO_MODEL, and the failure surfaces later inside the
-     * pipeline instead of here. The engine chip sits in the same field, so the fix
-     * is one click away - say so instead of spending a generation to find out.
-     */
+  const handleCreate = async (effort?: import("@/lib/reasoning-effort").ReasoningEffort, reference?: import('./design-memory').DesignReference): Promise<boolean> => {
+    const request = newJobText.trim()
+    if (!request || activeOperationRef.current || isCreating) return false
     if (!newJobModelId) {
       toast.error(t("Choose a model engine"), {
         description: t("Pick an engine in the composer, or add a provider in Settings."),
@@ -288,7 +273,7 @@ export function useWorkspaceState() {
     setIsCreating(true)
     try {
       const tagsCustomerId = newJobTags.trim() ? buildCustomerId(newJobTags.split(',').map(t => t.trim()).filter(t => t)) : undefined
-      const { job } = await createJob(request, tagsCustomerId, newJobModelId)
+      const { job } = await createJob(request, tagsCustomerId, newJobModelId, effort, reference)
       toast.success(t("CAD generation started"))
       addNotification('parameter_updated', t("CAD generation started"), request.slice(0, 60))
       addActivityEvent('created', request.slice(0, 30), job.id.slice(0, 8), 'Created and started')
@@ -319,6 +304,7 @@ export function useWorkspaceState() {
     activeOperationRef.current = job.id
     setIsProcessing(true)
     setProcessingJobId(job.id)
+    setTraceJobId(job.id)
     setPipelineEvents([{
       step: 'queued',
       state: job.state,
@@ -328,6 +314,16 @@ export function useWorkspaceState() {
     setSelectedJob({ ...job, executionProgress: null })
     try {
       await processJob(job.id, (data) => {
+        if (data.tool && data.toolStatus) {
+          const duration = Number(data.elapsedMs)
+          setPipelineEvents(prev => [...prev, {
+            step: `tool/${data.tool}/${data.toolStatus}`,
+            state: job.state,
+            message: duration > 0 ? (duration / 1000).toFixed(1) + 's' : '',
+            timestamp: new Date().toISOString(),
+          }].slice(-256))
+          return
+        }
         if (data.message || data.step || data.state) {
           setPipelineEvents(prev => {
             const next = [
@@ -339,7 +335,7 @@ export function useWorkspaceState() {
                 timestamp: new Date().toISOString(),
               },
             ]
-            return next.slice(-12)
+            return next.slice(-256)
           })
         }
         setSelectedJob(prev => {
@@ -509,6 +505,7 @@ export function useWorkspaceState() {
     setIsProcessing(true)
     setProcessingJobId(job.id)
     try {
+      setTraceJobId(undefined)
       const result = await repairJob(job.id)
       setSelectedJob(prev => prev?.id === job.id ? result.job : prev)
       if (result.repaired) {
@@ -830,7 +827,7 @@ export function useWorkspaceState() {
     isAiEnhancing,
     activityEvents,
     showThemePanel, setShowThemePanel,
-    processingJobId, pipelineEvents,
+    processingJobId, traceJobId, pipelineEvents,
     // DnD
     sensors, handleDragStart, handleDragEnd, handleDragCancel,
     sortedJobsForDnd: sortedJobs,

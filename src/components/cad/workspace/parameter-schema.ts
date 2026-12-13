@@ -6,7 +6,7 @@ import { extractParameterDefsFromScad, withSourceParameterMetadata } from '@/lib
  * the 读数 module and the composer's rebuild action.
  *
  * Artifact-first (AGENTS.md): the source of truth is the generated OpenSCAD, so a
- * job whose parameterSchema is missing or stale still gets a real stepper list by
+ * job whose parameterSchema is missing or stale still gets a list of dimension controls by
  * parsing top-level assignments out of the SCAD itself.
  */
 

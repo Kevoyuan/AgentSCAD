@@ -63,10 +63,10 @@ AgentSCAD is a local-first AI CAD workspace. It turns natural language into edit
 
 ## Links
 
-- [Benchmark report](./BENCHMARK_REPORT.md)
-- [Benchmark model](../bench/README.md)
-- [Failure atlas](./FAILURE_ATLAS.md)
-- [Case study](./CASE_STUDY.md)
-- [Evidence model](./EVIDENCE_MODEL.md)
+- [Benchmark report](../BENCHMARK_REPORT.md)
+- [Benchmark model](../../bench/README.md)
+- [Failure atlas](../FAILURE_ATLAS.md)
+- [Case study](../CASE_STUDY.md)
+- [Evidence model](../EVIDENCE_MODEL.md)
 - [GitHub](https://github.com/Kevoyuan/AgentSCAD)
 - [Live demo](https://agentscad.vercel.app)

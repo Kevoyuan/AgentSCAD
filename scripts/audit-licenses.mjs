@@ -10,7 +10,7 @@ const ROOT = path.resolve(__dirname, "..");
 const NODE_MODULES = path.join(ROOT, "node_modules");
 const SCAD_MANIFEST = path.join(ROOT, "skills/scad-library-policy/manifest.json");
 const OPENSCAD_INSTALLER = path.join(ROOT, "scripts", "install-openscad-wasm.mjs");
-const THIRD_PARTY_NOTICES = path.join(ROOT, "THIRD_PARTY_NOTICES.md");
+const THIRD_PARTY_NOTICES = path.join(ROOT, "docs/legal/THIRD_PARTY_NOTICES.md");
 const OPENSCAD_POLICY = readJson(
   path.join(ROOT, "config", "openscad-wasm-runtime.json")
 );

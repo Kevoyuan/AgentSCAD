@@ -162,7 +162,7 @@ export function ViewerControls({
         title={tooltip}
         data-control={ctrl.id}
         className={`
-          group relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border
+          group/viewer-tool relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border
           transition-[background-color,color,border-color] duration-150
           focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1
           focus-visible:outline-[var(--shell-signal)]
@@ -187,7 +187,7 @@ export function ViewerControls({
             pointer-events-none absolute bottom-[calc(100%+7px)] z-30 whitespace-nowrap rounded-[4px]
             border border-[var(--shell-border)] bg-[var(--shell-module-solid)] px-1.5 py-1
             font-mono text-[10px] leading-none text-[var(--shell-text)] shadow-[var(--shell-shadow)]
-            opacity-0 transition-opacity duration-100 group-hover:opacity-100 group-focus-visible:opacity-100
+            opacity-0 transition-opacity duration-100 group-hover/viewer-tool:opacity-100 group-focus-visible/viewer-tool:opacity-100
             ${ctrl.align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'}
           `}
         >

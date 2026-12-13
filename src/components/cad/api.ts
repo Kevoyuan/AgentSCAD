@@ -118,11 +118,11 @@ export async function fetchJob(id: string): Promise<{ job: Job }> {
   return res.json()
 }
 
-export async function createJob(inputRequest: string, customerId?: string, modelId?: string): Promise<{ job: Job }> {
+export async function createJob(inputRequest: string, customerId?: string, modelId?: string, reasoningEffort?: import("@/lib/reasoning-effort").ReasoningEffort, designReference?: import('./workspace/design-memory').DesignReference): Promise<{ job: Job }> {
   const res = await fetch('/api/jobs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ inputRequest, customerId, modelId }),
+    body: JSON.stringify({ inputRequest, customerId, modelId, reasoningEffort, designReference }),
   })
   if (!res.ok) throw new Error('Failed to create job')
   return res.json()
@@ -200,11 +200,11 @@ export async function fetchJobOutcomeSummary(id: string): Promise<JobOutcomeSumm
   return data.summary as JobOutcomeSummary
 }
 
-export async function updateParameters(id: string, parameterValues: Record<string, unknown>): Promise<Job> {
+export async function updateParameters(id: string, parameterValues: Record<string, unknown>, recheck = false): Promise<Job> {
   const res = await fetch(`/api/jobs/${id}/parameters`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ parameterValues }),
+    body: JSON.stringify({ parameterValues, ...(recheck ? { recheck } : {}) }),
   })
   if (!res.ok) {
     let message = 'Failed to update parameters'
@@ -390,12 +390,10 @@ export async function sendChatMessage(messages: Array<{ role: string; content: s
     buffer = lines.pop() || ''
     for (const line of lines) {
       if (line.startsWith('data: ')) {
-        try {
-          const data = JSON.parse(line.slice(6))
-          if (data.type === 'token' && data.content) {
-            fullContent += data.content
-          }
-        } catch { /* skip */ }
+        let data
+        try { data = JSON.parse(line.slice(6)) } catch { continue }
+        if (data.type === "error") throw new Error(data.message)
+        if (data.type === 'token' && data.content) fullContent += data.content
       }
     }
   }
@@ -539,12 +537,21 @@ export interface ModelInfo {
   provider: string
   providerName: string
   multimodal: boolean
+  efforts?: import("@/lib/reasoning-effort").ReasoningEffort[]
   reasoning: boolean
   category: "flagship" | "balanced" | "fast" | "reasoning" | "vision" | "code"
+  availability?: "deprecated" | "not-listed"
 }
 
-export async function fetchModels(): Promise<{ models: ModelInfo[] }> {
-  const res = await fetch('/api/models')
+export interface ModelDirectoryStatus {
+  providerId: string
+  providerName: string
+  syncedAt: string | null
+  failed: boolean
+}
+
+export async function fetchModels(refresh = false): Promise<{ models: ModelInfo[]; discovery?: ModelDirectoryStatus[] }> {
+  const res = await fetch(refresh ? '/api/models?refresh=true' : '/api/models')
   if (!res.ok) throw new Error('Failed to fetch models')
   return res.json()
 }

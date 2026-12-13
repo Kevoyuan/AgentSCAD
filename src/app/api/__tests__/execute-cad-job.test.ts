@@ -51,6 +51,7 @@ let generationError: Error | null = null;
 let repairError: Error | null = null;
 let repairCalls = 0;
 let repairStrategy: string | undefined;
+const repairModes: Array<string | undefined> = [];
 let repairContext: string | undefined;
 let repairedScad = "cube([12, 12, 12]);";
 let repairUsesParameters = false;
@@ -278,9 +279,10 @@ beforeAll(() => {
   }));
 
   mock.module("@/lib/repair/repair-controller", () => ({
-    runRepair: mock(async (input: { validationResults: Array<{ message: string }>; repairStrategy?: string; confirmedRequirementsContext?: string }) => {
+    runRepair: mock(async (input: { validationResults: Array<{ message: string }>; repairStrategy?: string; repairMode?: string; confirmedRequirementsContext?: string }) => {
       repairCalls += 1;
       repairStrategy = input.repairStrategy;
+      repairModes.push(input.repairMode);
       repairContext = input.confirmedRequirementsContext;
       repairValidationResults = input.validationResults;
       if (repairError) throw repairError;
@@ -366,6 +368,7 @@ beforeEach(() => {
   repairError = null;
   repairCalls = 0;
   repairStrategy = undefined;
+  repairModes.length = 0;
   repairContext = undefined;
   repairedScad = "cube([12, 12, 12]);";
   repairUsesParameters = false;
@@ -546,6 +549,30 @@ describe("executeCadJob", () => {
     expect(JSON.parse(String(currentJob.validationResults))[0].status).toBe("NOT_RUN");
   });
 
+  test("named external products still record research availability before intake", async () => {
+    currentJob = { ...currentJob, inputRequest: "iPhone 17 stand", parameterValues: null };
+    const { executeCadJob } = await import("@/lib/pipeline/execute-cad-job");
+    const steps: unknown[] = [];
+    await executeCadJob("job-pipeline", event => steps.push(event.step));
+    expect(JSON.parse(updates[0]?.data.researchResult as string)).toMatchObject({ status: "DISABLED" });
+    expect(steps.indexOf("researched")).toBeGreaterThanOrEqual(0);
+    expect(steps.indexOf("analyzing_intent_llm")).toBeGreaterThan(steps.indexOf("researched"));
+  });
+
+  test("dimensioned single parts take the combined route and still render", async () => {
+    renderedArtifactsResult = renderableArtifacts();
+    renderedValidationQueue = [[]];
+    currentJob = { ...currentJob, inputRequest: "A 40mm bracket with two M5 holes", parameterValues: null };
+    const { executeCadJob } = await import("@/lib/pipeline/execute-cad-job");
+    const steps: unknown[] = [];
+    await executeCadJob("job-pipeline", event => steps.push(event.step));
+    expect(steps).not.toContain("researching");
+    expect(intakeCalls).toBe(0);
+    expect(generationCalls).toBe(1);
+    expect(renderCalls).toBe(1);
+    expect(steps).toContain("validating");
+  });
+
   test("pauses ambiguous requests before any LLM generation or OpenSCAD render", async () => {
     currentJob = {
       ...currentJob,
@@ -559,14 +586,10 @@ describe("executeCadJob", () => {
     expect(generationCalls).toBe(0);
     expect(renderCalls).toBe(0);
     expect(intakeCalls).toBe(0);
-    // Research runs before clarification and records its own status on the job (here:
-    // DISABLED, explicitly configured by this isolated test runner).
-    expect(stateUpdates()).toHaveLength(2);
-    expect(updates[0]?.data).toHaveProperty("researchResult");
-    expect(JSON.parse(updates[0]?.data.researchResult as string)).toMatchObject({
-      status: "DISABLED",
-    });
-    expect(updates[1]?.data).toMatchObject({
+    // A semantic choice with no external reference goes directly to the user.
+    expect(events.some(event => event.step === "researching")).toBe(false);
+    expect(stateUpdates()).toHaveLength(1);
+    expect(updates[0]?.data).toMatchObject({
       state: "HUMAN_REVIEW",
       generationPath: "intent_clarification",
       scadSource: null,
@@ -579,7 +602,7 @@ describe("executeCadJob", () => {
       validationResults: null,
       completedAt: null,
     });
-    expect(JSON.parse(updates[1]?.data.intentResult as string)).toMatchObject({
+    expect(JSON.parse(updates[0]?.data.intentResult as string)).toMatchObject({
       status: "AMBIGUOUS",
       requiresClarification: true,
       assumptions: [],
@@ -889,6 +912,27 @@ describe("executeCadJob", () => {
     expect(JSON.parse(String(generatedUpdate?.data.parameterSchema))).toMatchObject([
       { key: "diameter", value: 24 },
     ]);
+  });
+
+  test("repeated validation failure switches strategy inside the configured repair budget", async () => {
+    const saved = process.env.AGENTSCAD_MAX_AUTO_REPAIRS;
+    process.env.AGENTSCAD_MAX_AUTO_REPAIRS = "2";
+    try {
+      renderedArtifactsResult = renderableArtifacts();
+      const failure = { rule_id: "B001", rule_name: "Bounding Box Match", level: "ENGINEERING",
+        passed: false, status: "FAIL", is_critical: true, message: "Bbox mismatch" };
+      renderedValidationQueue = [[failure], [failure], []];
+      const { executeCadJob } = await import("@/lib/pipeline/execute-cad-job");
+      const events: Record<string, unknown>[] = [];
+      await executeCadJob("job-pipeline", event => events.push(event));
+      expect(repairModes).toEqual(["patch", "full"]);
+      expect(events.filter(event => event.step === "replanning")).toHaveLength(2);
+      expect(renderCalls).toBe(3);
+      expect(renderedValidationQueue).toHaveLength(0);
+    } finally {
+      if (saved === undefined) delete process.env.AGENTSCAD_MAX_AUTO_REPAIRS;
+      else process.env.AGENTSCAD_MAX_AUTO_REPAIRS = saved;
+    }
   });
 
   test("refreshes the editable parameter schema after a validation repair rewrites the SCAD", async () => {

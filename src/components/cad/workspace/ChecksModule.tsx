@@ -323,7 +323,7 @@ export function ChecksModule({
         <div className="pt-[2px] pb-[9px] border-b border-[color:var(--shell-hairline)]">
           <div className="mb-[6px] flex items-baseline justify-between gap-2">
             <span className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--shell-text-label)]">
-              {t("Delivery verdict")}
+              {t("Your assessment")}
             </span>
             {decision && (
               <span className="font-mono text-[10px] tracking-[0.05em] text-[var(--shell-text-muted)]">
