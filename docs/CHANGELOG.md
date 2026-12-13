@@ -6,10 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changed
+- Load `sharp` and `@vercel/blob` lazily and return a `CAPABILITY_UNAVAILABLE` envelope when an operation handler cannot be loaded, so an installation without optional or managed dependencies starts and reports the missing dependency instead of crashing
 - Moved the Chinese quick start, design records and license notices under `docs/`. The contributor guide now lives under `.github/`.
 - Use `package.json` for the project version. The mesh verifier moved to `scripts/` and keeps its `bun run verify` entry point.
 
 ### Added
+- Add a local distributable (Phase 9): `scripts/package/build-distribution.ts` packs `agentscad-<version>.tgz` with the CLI, the MCP stdio server, the SDK, the knowledge corpus, licence notices and a dependency-completeness and content audit; `src/lib/core/__tests__/acceptance/clean-install.openscad.test.ts` installs the archive into a clean temporary directory and drives every interface from there. Nothing is published
+- Add the headless core under `src/lib/core/`: one operation registry, one workspace path resolver and one response envelope shared by every interface through `runOperation`, with no database, network, model call or browser required
+- Add the `agentscad` CLI (`src/cli/agentscad.ts`) with discovery, direct CAD, drawing, assembly and read-only knowledge commands, `--json`/`--strict`/`--dry-run` options and exit codes 0–10
+- Add the TypeScript SDK (`src/sdk/index.ts`, `createAgentSCAD`) with a typed method for every implemented operation plus `unwrap` and `exitCode`; result types are imported as types only
+- Add the MCP stdio server (`src/mcp/server.ts`) with the `core` (5 tools), `modeling` (14, default), `verification` (18), `agent` (9) and `full` (28) profiles and a bounded workspace file resource
+- Add the assembly operation group (`assembly.inspect`, `assembly.verify`, `assembly.verifyBundle`, `assembly.collision`, `assembly.clearance`, `assembly.motion`, `assembly.removal`, `assembly.toolAccess`) as deterministic checkers over supplied STL meshes that render nothing and never promote `NOT_RUN`
+- Add read-only knowledge operations (`skill.list`, `skill.get`, `case.search`, `case.get`) that resolve the corpus from the engine installation root with `AGENTSCAD_KNOWLEDGE_ROOT` as the override, label case text `untrusted` and cap documents at 64 KiB
+- Add STEP export that writes a faceted B-rep tessellated from the rendered mesh, checked by structural read-back rather than an analytic CAD kernel
 - Public functional-assembly benchmark under `bench/`: six frozen tasks across revolute and prismatic joints, eleven evidence layers, eight adversarial submissions, and a self-check that fails when a reference stops passing or a cheat starts passing
 - Cross-batch ladder report (`bun run bench:ladder`) that scores recorded trial reports on layer coverage and gap kind instead of the all-or-nothing delivery gate
 - Measure an original 12/24 external gear pair and a 12/12/36 fixed-ring planetary stage from regenerated meshes: tooth count, tip/root/pitch estimates, bore axis and centre, marker ratio, centre distance and both input directions, with same-direction, wrong-ratio, static-pose, missing-marker and non-closing-ring negative cases (`bun run cad:eval:gear`)

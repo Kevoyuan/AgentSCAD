@@ -3,14 +3,16 @@ import { createReadStream } from "fs";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import {
-  BlobNotFoundError,
-  del,
-  get,
-  head,
-  list,
-  put,
-} from "@vercel/blob";
+type BlobModule = typeof import("@vercel/blob");
+let blobModule: Promise<BlobModule> | null = null;
+/**
+ * @vercel/blob is optional: it is needed only for remote artifact storage, so
+ * it is loaded on first use instead of at module load.
+ */
+function blob(): Promise<BlobModule> {
+  blobModule ??= import("@vercel/blob");
+  return blobModule;
+}
 import type { RenderLog } from "@/lib/harness/types";
 import { isEphemeralRuntime } from "@/lib/runtime-environment";
 
@@ -192,6 +194,7 @@ export async function persistJobArtifacts(
   const version = `${Date.now()}-${randomUUID()}`;
   const prefix = `artifacts/${jobId}/${version}`;
 
+  const { put, del } = await blob();
   const upload = async (type: ArtifactType, filePath: string) => {
     return put(`${prefix}/${ARTIFACT_FILENAMES[type]}`, createReadStream(filePath), {
       access: "public",
@@ -209,7 +212,7 @@ export async function persistJobArtifacts(
   if (stl.status === "rejected" || png.status === "rejected") {
     const completedUrls = uploads
       .filter(
-        (result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof put>>> =>
+        (result): result is PromiseFulfilledResult<Awaited<ReturnType<BlobModule["put"]>>> =>
           result.status === "fulfilled"
       )
       .map((result) => result.value.url);
@@ -244,6 +247,7 @@ export async function deleteJobArtifacts(jobId: string): Promise<void> {
 
   const token = process.env.BLOB_READ_WRITE_TOKEN;
   if (!token) return;
+  const { list, del } = await blob();
 
   let cursor: string | undefined;
   do {
@@ -271,6 +275,7 @@ export async function deleteSupersededJobArtifacts(
   const token = process.env.BLOB_READ_WRITE_TOKEN;
   const current = getPersistedArtifactPathnames(rawRenderLog);
   if (!token || !current) return;
+  const { list, del } = await blob();
 
   const retained = new Set([current.stl, current.png]);
   let cursor: string | undefined;
@@ -296,6 +301,7 @@ export async function deletePersistedArtifactPathnames(
 ): Promise<void> {
   const token = process.env.BLOB_READ_WRITE_TOKEN;
   if (!token) return;
+  const { del } = await blob();
   await del([pathnames.stl, pathnames.png], { token });
 }
 
@@ -330,7 +336,7 @@ export async function readRemoteArtifact(pathname: string) {
   if (!token) {
     throw new Error("BLOB_READ_WRITE_TOKEN is required to read persisted artifacts");
   }
-  return get(pathname, {
+  return (await blob()).get(pathname, {
     access: "public",
     token,
     abortSignal: AbortSignal.timeout(30_000),
@@ -395,6 +401,7 @@ export async function checkPublicArtifact(
   if (!location) return "missing";
   if (location.kind === "local") return "present";
 
+  const { head, BlobNotFoundError } = await blob();
   try {
     if (!process.env.BLOB_READ_WRITE_TOKEN) return "unknown";
     await head(location.pathname, {

@@ -59,7 +59,7 @@ function applyContractGate(status: EvidenceStatus, reason: string, gateReason: s
 /** Rigid collision sampling at the canonical analytic slider-crank poses.
  * Expectations come from the declared frames; the meshes remain the measured
  * objects. Only listed sampled angles are covered. */
-function checkSliderCrankRigidMotion(input: {
+export function checkSliderCrankRigidMotion(input: {
   spec: AssemblySpec; meshes: Record<string, Buffer>; connectionId: string; steps: number;
 }) {
   const unknowns = [

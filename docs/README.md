@@ -7,6 +7,9 @@
 - [Verify supplied meshes](./VERIFY_CLI.md) and [verify an assembly ZIP](./DEVELOPMENT.md#assembly-zip-integrity-verification)
 - [How the workspace routes requests](./ARCHITECTURE.md#runtime-workflow), [skills](./SKILLS.md) and [saved references](./MEMORY.md)
 - [OpenSCAD libraries](./OPENSCAD_LIBRARIES.md) and [third-party notices](./legal/THIRD_PARTY_NOTICES.md)
+- [CLI](./integrations/CLI.md), [TypeScript SDK](./integrations/SDK.md), [MCP server](./integrations/MCP.md) and [worked examples](./integrations/EXAMPLES.md) for coding agents
+- [External agent skill](./integrations/AGENT_SKILL.md), [watch mode](./integrations/WATCH.md), [core HTTP route](./integrations/HTTP.md), [remote MCP](./integrations/REMOTE_MCP.md) and the [local distributable](./integrations/PACKAGING.md)
+- [Headless security boundaries](./integrations/SECURITY.md) and the [agent integration verification record](./AGENT_INTEGRATION.md)
 
 ## Development
 

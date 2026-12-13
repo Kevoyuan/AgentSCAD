@@ -1525,5 +1525,17 @@
   "Saved nine-pose results could not be loaded.": "无法加载已保存的九姿态结果。",
   "The nine-pose result could not be saved.": "无法保存九姿态结果。",
   "Saved nine-pose result could not be opened.": "无法打开已保存的九姿态结果。",
-  "The saved nine-pose result no longer matches this job.": "保存的九姿态结果已与当前任务不匹配。"
+  "The saved nine-pose result no longer matches this job.": "保存的九姿态结果已与当前任务不匹配。",
+  "Design memory": "设计记忆",
+  "Design references and case skills saved in this browser, as one JSON file. Nothing is uploaded anywhere — the file is written straight to your downloads.": "保存在此浏览器中的设计参考与案例技能，导出为一个 JSON 文件。不会上传到任何地方——文件直接写入你的下载目录。",
+  "Importing replaces the design references and case skills in this browser with the file you choose. Export first if you want to keep what is here.": "导入会用所选文件替换此浏览器中的设计参考与案例技能。如果想保留现有内容，请先导出。",
+  "Export design memory": "导出设计记忆",
+  "Import design memory": "导入设计记忆",
+  "Choose a memory file": "选择记忆文件",
+  "Design memory exported": "设计记忆已导出",
+  "Design memory could not be exported": "设计记忆导出失败",
+  "Imported {0} design references and {1} case skills": "已导入 {0} 条设计参考和 {1} 个案例技能",
+  "{0} row(s) were not imported": "有 {0} 行未导入",
+  "The memory file could not be imported": "记忆文件导入失败",
+  "The memory file is larger than {0} bytes": "记忆文件超过 {0} 字节"
 }

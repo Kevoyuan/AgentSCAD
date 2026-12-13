@@ -1,0 +1,185 @@
+# agentscad CLI
+
+The unified headless CLI. Every command runs a shared core operation and prints the
+shared response envelope. Nothing in the CLI calls a model, opens a network connection
+or needs a database.
+
+## Running it
+
+From a checkout, before any npm publication:
+
+```bash
+bun run agentscad -- --help
+bun run agentscad -- doctor --json
+```
+
+`npx agentscad` is a future target: the `agentscad` package name is not published
+(registry returns 404). Node compatibility is untested; the CLI runs under Bun.
+
+From the local distributable (see [PACKAGING.md](./PACKAGING.md)), after
+`npm install ./agentscad-<version>.tgz`, the same CLI runs as `npx agentscad` from
+the install directory. That package is Bun-only and unpublished.
+
+## Commands
+
+### Discovery
+
+| Command | Operation |
+|---|---|
+| `agentscad --help` | usage |
+| `agentscad --version` | `version` |
+| `agentscad doctor` | `doctor` |
+| `agentscad capabilities` | `capabilities` |
+| `agentscad tools list [--implemented-only] [--group <group>]` | `tools.list` |
+| `agentscad schema <operation>` | `tools.schema` |
+| `agentscad help <operation> [--json]` | summary and input schema |
+
+### Direct CAD
+
+| Command | Operation |
+|---|---|
+| `agentscad compile <file|->` | `compile` |
+| `agentscad render <file|-> [--out <dir>] [--name <base>] [--define k=v]... [--no-preview]` | `render` |
+| `agentscad inspect <stl> [--include bounds,topology,components,triangles] [--max-components n]` | `inspect` |
+| `agentscad validate <stl> [--bbox x,y,z] [--holes n] [--components n] [--allow-multiple] [--profile standard|cadam-visual]` | `validate` |
+| `agentscad preview <stl> [--out <png>] [--width n] [--height n] [--overwrite]` | `preview` |
+| `agentscad parameters <file|->` | `parameters.extract` |
+| `agentscad edit <file|-> --set k=v... [--out <file>] [--strict] [--overwrite]` | `parameters.update` |
+| `agentscad rebuild <file|-> [--set k=v]... [--out <dir>] [--name <base>] [--no-preview]` | `rebuild` |
+| `agentscad export <file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>] [--step-schema AP214|AP203] [--product-name <name>] [--overwrite]` | `export` |
+
+### Drawing input
+
+| Command | Operation |
+|---|---|
+| `agentscad drawing inspect <file>` | `drawing.inspect` |
+| `agentscad drawing extrude <file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale n] [--no-preview]` | `drawing.extrude` |
+
+A positional `-` reads the OpenSCAD source from stdin. Paths may contain spaces and
+Unicode. Artifact names are derived from the source basename with every character
+outside `A-Za-z0-9._-` replaced by `_`, so a non-ASCII source name yields an ASCII
+artifact name; pass `--name` to choose one.
+
+### Assembly
+
+Deterministic checkers over supplied STL meshes. Nothing is rendered: the input is an
+assembly specification plus the meshes it names.
+
+| Command | Operation |
+|---|---|
+| `agentscad verify --spec <bundle.json> [--parts-dir <dir>] [--part id=path]... [--source <file>] [--assembly-mesh <stl>] [--out <report.json>] [--overwrite] [--detail summary\|full]` | `assembly.verify` |
+| `agentscad verify-bundle <archive.zip> [--remeasure-gear]` | `assembly.verifyBundle` |
+| `agentscad assembly inspect <spec.json>` | `assembly.inspect` |
+| `agentscad assembly collision <spec.json> [--epsilon <mm>] [--max-pair-tests <n>]` | `assembly.collision` |
+| `agentscad assembly clearance <spec.json> [--connection <id>] [--bore-instance <id>] [--min <mm>] [--max <mm>] [--stations <mm,...>] [--detail summary\|full]` | `assembly.clearance` |
+| `agentscad assembly motion <spec.json> --connection <id> [--motion-steps <n>] [--slider-crank]` | `assembly.motion` |
+| `agentscad assembly removal <spec.json> [--connection <id>] [--path-steps <n>] [--detail summary\|full]` | `assembly.removal` |
+| `agentscad assembly tool-access <spec.json>` | `assembly.toolAccess` |
+
+Every assembly command also accepts `[--parts-dir <dir>] [--part id=path]...`. A part
+path is taken from the operation's `--part` entries first, then the bundle's `parts`
+map (relative to `--parts-dir` or the bundle directory), then
+`<parts-dir>/<partId>.stl`.
+
+`verify` returns a summary by default; `--detail full` adds the manifest, identity,
+kinematics, reconstruction and full fit rows. `--out` writes a `verify-report`
+artifact and refuses an existing file without `--overwrite`. `--strict` exits 6 when
+a row is `NOT_RUN`. Evidence is five-state (`PASS`, `FAIL`, `SKIP`, `ERROR`,
+`NOT_RUN`) and `NOT_RUN` is never promoted; a measured `FAIL` is a completed
+verification, not an error. The checkers are synchronous CPU work, so a timeout or
+cancellation takes effect at the next stage boundary. Sampled poses and sampled
+stations are not evidence of continuous motion. Without a confirmed requirement
+contract the requirements layer stays `NOT_RUN` and a warning states that `PASS` rows
+are measurements against the declared specification, not user approval.
+
+`verify-bundle` checks internal consistency only (entries, digests, declarations). It
+does not authenticate who produced the archive and does not recompute geometry
+evidence.
+
+### Knowledge (read-only)
+
+| Command | Operation |
+|---|---|
+| `agentscad skills list` | `skill.list` |
+| `agentscad skills show <name>` | `skill.get` |
+| `agentscad cases search <query> [--limit <n>]` | `case.search` |
+| `agentscad cases show <id>` | `case.get` |
+
+Skills and design cases are read from the engine installation root, never from the
+workspace or the current directory; `AGENTSCAD_KNOWLEDGE_ROOT` relocates the corpus.
+Every knowledge result states `knowledgeSource: "engine" | "env"` and paths relative
+to the knowledge root. Case text is marked `untrusted: true`, documents are capped at
+64 KiB, and `cases search` ranks examples and patterns only.
+
+`cases apply` and `cases to-skill` are not exposed: they exit 2 with an
+unknown-subcommand error. There is no `case.apply` or `case.toSkill` operation to
+call.
+
+## Global options
+
+| Option | Behaviour |
+|---|---|
+| `--json` | one JSON document on stdout |
+| `--quiet` | no human summary |
+| `--verbose` | progress events on stderr (JSON lines in `--json` mode) |
+| `--workspace <dir>` | workspace root; default is the current directory |
+| `--timeout <ms>` | operation budget |
+| `--strict` | exit 6 when any evidence row is `NOT_RUN` |
+| `--dry-run` | validate the input and report the plan; nothing executes |
+| `--backend <native|wasm>` | OpenSCAD backend for this process |
+
+Flags for managed jobs (`--provider`, `--model`, `--reasoning-effort`, `--max-repairs`,
+`--remote`, `--config`) are not exposed because those commands do not exist yet.
+
+## Output contract
+
+- stdout carries the result: one JSON document in `--json` mode, a short human summary
+  otherwise.
+- stderr carries progress, warnings and library logging. `console` output from library
+  code is redirected to stderr so it can never corrupt the JSON document.
+- Exit codes: 0 ok, 1 execution failure, 2 invalid input, 3 missing dependency, 4 compile
+  or render failure, 5 validation failure, 6 missing evidence in strict mode, 7 timeout,
+  8 authentication, 9 cancelled, 10 clarification required.
+- A missing knowledge corpus exits 3 (`CAPABILITY_UNAVAILABLE`, stage `knowledge`).
+  `capabilities` and `tools list` then report the knowledge operations as implemented
+  but not available, and `doctor` shows the `knowledge-corpus` check.
+- `capabilities` reports `implemented` (a handler exists) and `available` (every
+  declared requirement is satisfied now) separately, with an actionable
+  `unavailableReason`.
+- `bun run verify` keeps its historical 0 / 1 / 2 / 3 codes; it is a separate command.
+
+## Examples
+
+```bash
+# Render and print the envelope
+bun run agentscad -- render model.scad --out out --json
+
+# Validate a measured requirement and fail the shell on a measured failure
+bun run agentscad -- validate out/model.stl --bbox 40,20,8 --holes 1 || echo "geometry does not meet the requirement"
+
+# Change a parameter and rebuild without touching the original file
+bun run agentscad -- edit model.scad --set width=60 --out wide.scad
+bun run agentscad -- rebuild wide.scad --out out
+
+# Export STL and STEP, refusing to replace existing files
+bun run agentscad -- export model.scad --format stl,step --out final
+
+# Source from stdin
+echo 'cube([10, 20, 30]);' | bun run agentscad -- render - --out out --name cube --json
+
+# Verify supplied assembly meshes against a bundle specification
+bun run agentscad -- verify --spec examples/verify/two-part-hinge/verify.json --out report.json --json
+
+# Search the engine's design cases
+bun run agentscad -- cases search hinge --limit 5 --json
+```
+
+The supplied fixture is `examples/verify/two-part-hinge/` (`verify.json`, `base.stl`,
+`pin.stl`, `assembly.stl`).
+
+## Files
+
+- Default output directory: `<workspace>/.agentscad/out` (git-ignored).
+- Scratch files: `<workspace>/.agentscad/tmp`.
+- `render` and `rebuild` replace files with the same name in the output directory.
+  `export`, `preview` and `edit --out` refuse an existing target without `--overwrite`.

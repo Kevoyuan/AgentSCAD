@@ -1,0 +1,615 @@
+import { z } from "zod";
+import { AgentScadError } from "./errors";
+import type { CapabilityGroup, CapabilityInterfaces } from "./capabilities";
+
+const filePath = z.string().min(1).max(4096);
+const scadSource = z.string().min(1).max(4_000_000);
+const timeoutMs = z.number().int().min(1_000).max(3_000_000);
+const identifier = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
+const scalar = z.union([z.number().finite(), z.boolean(), z.string().max(4096)]);
+const definitions = z.record(identifier, scalar);
+const parameterValues = z.record(identifier, scalar);
+const jobId = z.string().min(1).max(128);
+const empty = z.object({}).strict();
+
+const sourceFields = {
+  source: scadSource.optional().describe("OpenSCAD source text."),
+  sourcePath: filePath.optional().describe("Path to a .scad file inside the workspace."),
+};
+
+/** Exactly one of `source` or `sourcePath` must be present. */
+function withSource<T extends z.ZodRawShape>(shape: T) {
+  return z
+    .object({ ...sourceFields, ...shape })
+    .strict()
+    .refine(
+      (value) => {
+        const candidate = value as { source?: unknown; sourcePath?: unknown };
+        return (candidate.source === undefined) !== (candidate.sourcePath === undefined);
+      },
+      { message: "Provide exactly one of source or sourcePath." },
+    );
+}
+
+const assemblyInputs = {
+  specPath: filePath.describe("Bundle JSON or raw AssemblySpec file."),
+  partsDir: filePath.optional().describe("Base directory for part STL files."),
+  parts: z.record(z.string().min(1).max(64), filePath).optional().describe("Part id to STL path map."),
+};
+
+const exportFormats = z.enum(["stl", "off", "3mf", "wrl", "step", "png"]);
+
+const schemas = {
+  "capabilities": empty,
+  "doctor": empty,
+  "version": empty,
+  "tools.list": z.object({
+    implementedOnly: z.boolean().optional(),
+    group: z.enum([
+      "runtime",
+      "direct",
+      "assembly",
+      "agent",
+      "version",
+      "knowledge",
+      "outcome",
+      "drawing",
+      "watch",
+    ]).optional(),
+  }).strict(),
+  "tools.schema": z.object({ operation: z.string().min(1).max(64) }).strict(),
+
+  "compile": withSource({ definitions: definitions.optional(), timeoutMs: timeoutMs.optional() }),
+  "render": withSource({
+    outputDirectory: filePath.optional(),
+    basename: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/).optional(),
+    definitions: definitions.optional(),
+    preview: z.boolean().optional(),
+    overwrite: z.boolean().optional().describe("Replace existing artifacts with the same name."),
+    timeoutMs: timeoutMs.optional(),
+  }),
+  "inspect": z.object({
+    stlPath: filePath,
+    include: z.array(z.enum(["bounds", "topology", "components", "triangles"])).min(1).optional(),
+    maxComponents: z.number().int().min(1).max(10_000).optional(),
+  }).strict(),
+  "validate": z.object({
+    stlPath: filePath,
+    expectedBbox: z.array(z.number().finite()).length(3).optional(),
+    expectedThroughHoles: z.number().int().min(0).optional(),
+    expectedComponentCount: z.number().int().min(1).optional(),
+    allowMultipleComponents: z.boolean().optional(),
+    profile: z.enum(["standard", "cadam-visual"]).optional(),
+  }).strict(),
+  "preview": z.object({
+    stlPath: filePath,
+    outputPath: filePath.optional(),
+    width: z.number().int().min(64).max(4096).optional(),
+    height: z.number().int().min(64).max(4096).optional(),
+    overwrite: z.boolean().optional(),
+  }).strict(),
+  "parameters.extract": withSource({}),
+  "parameters.update": withSource({
+    values: parameterValues,
+    outputPath: filePath.optional(),
+    strict: z.boolean().optional(),
+    overwrite: z.boolean().optional(),
+  }),
+  "rebuild": withSource({
+    values: parameterValues.optional(),
+    outputDirectory: filePath.optional(),
+    basename: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/).optional(),
+    preview: z.boolean().optional(),
+    overwrite: z.boolean().optional().describe("Replace existing artifacts with the same name."),
+    timeoutMs: timeoutMs.optional(),
+  }),
+  "export": withSource({
+    formats: z.array(exportFormats).min(1).max(6),
+    outputDirectory: filePath,
+    basename: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/).optional(),
+    definitions: definitions.optional(),
+    timeoutMs: timeoutMs.optional(),
+    stepSchema: z.enum(["AP214", "AP203"]).optional(),
+    productName: z.string().min(1).max(64).optional(),
+    overwrite: z.boolean().optional(),
+  }),
+
+  "assembly.inspect": z.object({ ...assemblyInputs }).strict(),
+  "assembly.verify": z.object({
+    ...assemblyInputs,
+    sourceFile: filePath.optional(),
+    assemblyMeshPath: filePath.optional(),
+    fitRequirements: z.array(z.unknown()).optional(),
+    kinematics: z.record(z.string(), z.unknown()).optional(),
+    reportPath: filePath.optional(),
+    overwrite: z.boolean().optional(),
+    strict: z.boolean().optional(),
+    detail: z.enum(["summary", "full"]).optional(),
+  }).strict(),
+  "assembly.verifyBundle": z.object({
+    archivePath: filePath,
+    remeasureGear: z.boolean().optional(),
+  }).strict(),
+  "assembly.collision": z.object({
+    ...assemblyInputs,
+    epsilonMm: z.number().finite().positive().max(0.1).optional(),
+    maxPairTests: z.number().int().min(1).max(2_000_000).optional(),
+  }).strict(),
+  "assembly.clearance": z.object({
+    ...assemblyInputs,
+    connectionId: z.string().min(1).max(64).optional(),
+    boreInstanceId: z.string().min(1).max(64).optional(),
+    minMm: z.number().finite().optional(),
+    maxMm: z.number().finite().optional(),
+    stationsMm: z.array(z.number().finite()).min(2).max(16)
+      .refine((values) => values.every((value, index) => index === 0 || value > values[index - 1]),
+        "Stations must be strictly increasing")
+      .optional(),
+    detail: z.enum(["summary", "full"]).optional(),
+  }).strict()
+    .refine((value) => (value.minMm === undefined) === (value.maxMm === undefined), {
+      message: "Provide both minMm and maxMm, or neither.",
+    })
+    .refine((value) => value.boreInstanceId === undefined || value.connectionId !== undefined, {
+      message: "boreInstanceId requires connectionId.",
+    }),
+  "assembly.motion": z.object({
+    ...assemblyInputs,
+    connectionId: z.string().min(1).max(64),
+    motionSteps: z.number().int().min(2).max(4096).optional(),
+    sliderCrank: z.boolean().optional(),
+  }).strict(),
+  "assembly.removal": z.object({
+    ...assemblyInputs,
+    connectionId: z.string().min(1).max(64).optional(),
+    pathSteps: z.number().int().min(2).max(4096).optional(),
+    detail: z.enum(["summary", "full"]).optional(),
+  }).strict().refine((value) => value.pathSteps === undefined || value.connectionId !== undefined, {
+    message: "pathSteps requires connectionId.",
+  }),
+  "assembly.toolAccess": z.object({ ...assemblyInputs }).strict(),
+
+  "job.create": z.object({
+    request: z.string().min(1).max(20_000),
+    provider: z.string().min(1).max(64).optional(),
+    model: z.string().min(1).max(128).optional(),
+    reasoningEffort: z.string().min(1).max(32).optional(),
+    maxRepairs: z.number().int().min(0).max(60).optional(),
+    timeoutMs: timeoutMs.optional(),
+    noWeb: z.boolean().optional(),
+    drawingPath: filePath.optional(),
+  }).strict(),
+  "job.process": z.object({ jobId, timeoutMs: timeoutMs.optional() }).strict(),
+  "job.get": z.object({ jobId }).strict(),
+  "job.list": z.object({
+    limit: z.number().int().min(1).max(200).optional(),
+    state: z.string().min(1).max(64).optional(),
+  }).strict(),
+  "job.cancel": z.object({ jobId }).strict(),
+  "job.clarify": z.object({ jobId, answer: z.string().min(1).max(20_000) }).strict(),
+  "job.edit": z.object({
+    jobId,
+    parameters: parameterValues.optional(),
+    instruction: z.string().min(1).max(20_000).optional(),
+    recheck: z.boolean().optional(),
+  }).strict().refine((value) => value.parameters !== undefined || value.instruction !== undefined, {
+    message: "Provide parameters or an instruction.",
+  }),
+  "job.repair": z.object({ jobId, maxRepairs: z.number().int().min(0).max(60).optional() }).strict(),
+  "job.visualRepair": z.object({ jobId }).strict(),
+  "job.logs": z.object({ jobId, limit: z.number().int().min(1).max(1000).optional() }).strict(),
+  "job.artifacts": z.object({ jobId, type: z.enum(["scad", "stl", "png"]).optional() }).strict(),
+  "job.events": z.object({ jobId }).strict(),
+
+  "version.list": z.object({ jobId, limit: z.number().int().min(1).max(200).optional() }).strict(),
+  "version.get": z.object({ jobId, versionId: z.string().min(1).max(128) }).strict(),
+  "version.compare": z.object({ jobId, a: z.string().min(1).max(128), b: z.string().min(1).max(128) }).strict(),
+  "version.restore": z.object({ jobId, versionId: z.string().min(1).max(128) }).strict(),
+
+  "skill.list": empty,
+  "skill.get": z.object({ name: z.string().min(1).max(64) }).strict(),
+  "case.search": z.object({ query: z.string().min(1).max(500), limit: z.number().int().min(1).max(50).optional() }).strict(),
+  "case.get": z.object({ id: z.string().min(1).max(128) }).strict(),
+  "case.apply": z.object({
+    id: z.string().min(1).max(128),
+    request: z.string().min(1).max(20_000).optional(),
+    outputPath: filePath.optional().describe("Write the brief to this workspace path."),
+    overwrite: z.boolean().optional(),
+    record: z.boolean().optional().describe("Record the brief in the workspace design memory (default false)."),
+  }).strict(),
+  "case.toSkill": z.object({
+    id: z.string().min(1).max(128),
+    name: z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/).optional(),
+    outputPath: filePath.optional().describe("Write SKILL.md to this workspace path."),
+    overwrite: z.boolean().optional(),
+    record: z.boolean().optional().describe("Store the skill in the workspace case-skill store (default true)."),
+  }).strict(),
+  "memory.list": empty,
+  "memory.export": z.object({
+    outputPath: filePath.optional(),
+    overwrite: z.boolean().optional(),
+  }).strict(),
+  "memory.import": z.object({
+    path: filePath.describe("A bundle from memory.export or a browser snapshot."),
+    mode: z.enum(["merge", "replace"]).optional(),
+    overwrite: z.boolean().optional(),
+  }).strict(),
+
+  "outcome.accept": z.object({
+    jobId,
+    detail: z.string().max(500).optional(),
+    confirm: z.literal(true).describe("The user, not the agent, made this decision."),
+  }).strict(),
+  "outcome.reject": z.object({
+    jobId,
+    detail: z.string().max(500).optional(),
+    confirm: z.literal(true).describe("The user, not the agent, made this decision."),
+  }).strict(),
+  "evidence.get": z.object({ jobId }).strict(),
+  "evidence.export": z.object({
+    jobId,
+    outputPath: filePath.optional(),
+    overwrite: z.boolean().optional(),
+  }).strict(),
+
+  "drawing.inspect": z.object({ path: filePath }).strict(),
+  "drawing.interpret": z.object({
+    path: filePath,
+    provider: z.string().min(1).max(64).optional(),
+    model: z.string().min(1).max(128).optional(),
+    hint: z.string().max(4000).optional(),
+    timeoutMs: timeoutMs.optional(),
+  }).strict(),
+  "drawing.extrude": z.object({
+    path: filePath,
+    heightMm: z.number().finite().positive().max(10_000),
+    outputDirectory: filePath.optional(),
+    basename: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/).optional(),
+    center: z.boolean().optional(),
+    scale: z.number().finite().positive().max(10_000).optional(),
+    preview: z.boolean().optional(),
+    overwrite: z.boolean().optional().describe("Replace existing artifacts with the same name."),
+    timeoutMs: timeoutMs.optional(),
+  }).strict(),
+
+  "watch.start": z.object({
+    sourcePath: filePath,
+    jobId: z.string().min(1).max(128).optional().describe("Job the browser workspace has open; recorded on every event."),
+    debounceMs: z.number().int().min(50).max(10_000).optional(),
+    once: z.boolean().optional().describe("Build once and return instead of watching."),
+    open: z.boolean().optional().describe("Open the workspace in a browser after the bridge starts."),
+    port: z.number().int().min(1).max(65_535).optional(),
+    outputDirectory: filePath.optional(),
+    preview: z.boolean().optional(),
+    maxBuilds: z.number().int().min(1).max(10_000).optional(),
+    bridge: z.boolean().optional().describe("Serve the read-only local bridge for the browser (default true)."),
+  }).strict(),
+  "watch.sync": z.object({
+    sourcePath: filePath,
+    baseSha256: z.string().regex(/^[a-f0-9]{64}$/).describe("Hash of the source the edit was based on."),
+    source: scadSource.optional(),
+    values: parameterValues.optional(),
+    resolve: z.enum(["abort", "keep-file", "apply-incoming"]).optional(),
+  }).strict()
+    .refine((value) => value.source !== undefined || value.values !== undefined, {
+      message: "Provide source or values.",
+    })
+    .refine((value) => value.source === undefined || value.values === undefined, {
+      message: "Provide source or values, not both.",
+    }),
+} as const;
+
+export type OperationName = keyof typeof schemas;
+
+export const OPERATION_NAMES = Object.keys(schemas) as OperationName[];
+
+export interface OperationDefinition {
+  name: OperationName;
+  group: CapabilityGroup;
+  summary: string;
+  requiresLLM: boolean;
+  requiresDatabase: boolean;
+  requiresNetwork: boolean;
+  input: z.ZodType;
+  interfaces: CapabilityInterfaces;
+  limitations?: string[];
+}
+
+const ALL: CapabilityInterfaces = { sdk: true, cli: true, mcp: true, http: true };
+const NO_MCP: CapabilityInterfaces = { sdk: true, cli: true, mcp: false, http: true };
+const LOCAL_ONLY: CapabilityInterfaces = { sdk: true, cli: true, mcp: false, http: false };
+
+interface Meta {
+  group: CapabilityGroup;
+  summary: string;
+  llm?: boolean;
+  db?: boolean;
+  net?: boolean;
+  interfaces?: CapabilityInterfaces;
+  limitations?: string[];
+}
+
+const meta: Record<OperationName, Meta> = {
+  "capabilities": { group: "runtime", summary: "Implemented capabilities and runtime availability." },
+  "doctor": { group: "runtime", summary: "Runtime diagnostics with actionable messages." },
+  "version": { group: "runtime", summary: "Engine and schema versions." },
+  "tools.list": { group: "runtime", summary: "List operations with availability and requirements." },
+  "tools.schema": { group: "runtime", summary: "JSON Schema for one operation input." },
+
+  "compile": { group: "direct", summary: "Compile OpenSCAD source and report diagnostics." },
+  "render": {
+    group: "direct",
+    summary: "Render STL and PNG from OpenSCAD source.",
+    limitations: ["An artifact that already exists is never replaced unless overwrite is true."],
+  },
+  "inspect": { group: "direct", summary: "Measure bounds, topology and components of an STL." },
+  "validate": { group: "direct", summary: "Run deterministic checks against an STL." },
+  "preview": { group: "direct", summary: "Project an STL into a PNG preview." },
+  "parameters.extract": { group: "direct", summary: "Extract editable parameters from OpenSCAD source." },
+  "parameters.update": { group: "direct", summary: "Write parameter values into OpenSCAD source." },
+  "rebuild": {
+    group: "direct",
+    summary: "Apply parameters and render the result.",
+    limitations: ["An artifact that already exists is never replaced unless overwrite is true."],
+  },
+  "export": {
+    group: "direct",
+    summary: "Export artifacts, including STEP.",
+    limitations: ["STEP is a faceted B-rep tessellated from the mesh, not an analytic B-rep."],
+  },
+
+  "assembly.inspect": { group: "assembly", summary: "Validate a specification and summarise parts, instances and declared requirements." },
+  "assembly.verify": {
+    group: "assembly",
+    summary: "Verify supplied STL meshes against an assembly specification.",
+    limitations: [
+      "The verifier measures the supplied STL bytes; it does not compile or render OpenSCAD.",
+      "No user-confirmed requirement contract is supplied, so the requirements layer stays NOT_RUN.",
+      "Synchronous checkers run to their own budgets; a timeout or cancellation takes effect at the next stage boundary.",
+    ],
+  },
+  "assembly.verifyBundle": {
+    group: "assembly",
+    summary: "Verify an exported assembly ZIP for internal consistency.",
+    limitations: ["Internal consistency only: no signature, no origin authentication and no recomputed geometry evidence."],
+  },
+  "assembly.collision": {
+    group: "assembly",
+    summary: "Pairwise interference of placed instances at the declared pose.",
+    limitations: ["Declared pose only; a textual contact claim leaves an intersection undecided, never tolerated."],
+  },
+  "assembly.clearance": {
+    group: "assembly",
+    summary: "Measure a declared fit at sampled stations.",
+    limitations: ["Only the sampled axial stations are measured; without bounds the measurement carries no verdict."],
+  },
+  "assembly.motion": {
+    group: "assembly",
+    summary: "Sampled rigid motion evidence for one connection.",
+    limitations: ["Only the sampled angles are covered; torque, friction, play and continuous clearance are not modelled."],
+  },
+  "assembly.removal": {
+    group: "assembly",
+    summary: "Declared-pose removal evidence.",
+    limitations: ["Sampled rigid poses only; transport, support, tools and physical reversibility are not checked."],
+  },
+  "assembly.toolAccess": {
+    group: "assembly",
+    summary: "Sampled tool access evidence.",
+    limitations: ["Finite sampled tool positions only; not a continuous sweep or a hand clearance."],
+  },
+
+  "job.create": {
+    group: "agent",
+    summary: "Create a managed CAD job.",
+    llm: true,
+    db: true,
+    net: true,
+    limitations: [
+      "Creating a job writes a row and makes no model call; running it needs a provider.",
+      "A requested provider is resolved against the environment connections and the file-backed provider directory; an unconfigured provider is rejected with the available ids.",
+      "An unsupported reasoning effort is rejected; a supported one is recorded on the job and applied to that model only.",
+      "maxRepairs is the job's own repair budget and overrides AGENTSCAD_MAX_AUTO_REPAIRS for job.process and job.repair.",
+      "noWeb is recorded on the job and disables both research paths for every run of that job.",
+    ],
+  },
+  "job.process": {
+    group: "agent",
+    summary: "Run a managed job to completion.",
+    llm: true,
+    db: true,
+    net: true,
+    limitations: ["Runs the full managed pipeline, including model calls and bounded repair."],
+  },
+  "job.get": { group: "agent", summary: "Read one job.", db: true },
+  "job.list": { group: "agent", summary: "List jobs.", db: true },
+  "job.cancel": { group: "agent", summary: "Cancel a running job.", db: true },
+  "job.clarify": {
+    group: "agent",
+    summary: "Answer a clarification request.",
+    db: true,
+    limitations: ["The answer is an interpretation id or label from the stored intent, not free text."],
+  },
+  "job.edit": { group: "agent", summary: "Change parameters or source and rebuild.", db: true },
+  "job.repair": {
+    group: "agent",
+    summary: "Run bounded repair on a job.",
+    llm: true,
+    db: true,
+    net: true,
+    limitations: ["One repair round per call; the call is refused when the job's repair budget is exhausted."],
+  },
+  "job.visualRepair": {
+    group: "agent",
+    summary: "Run a visual review and repair turn.",
+    llm: true,
+    db: true,
+    net: true,
+    limitations: ["Needs a vision-capable model and a rendered STL that produces a bounded four-view review."],
+  },
+  "job.logs": { group: "agent", summary: "Read execution logs.", db: true },
+  "job.artifacts": { group: "agent", summary: "List job artifacts.", db: true },
+  "job.events": { group: "agent", summary: "Stream job progress events.", db: true, interfaces: NO_MCP },
+
+  "version.list": { group: "version", summary: "List job versions.", db: true },
+  "version.get": { group: "version", summary: "Read one version.", db: true },
+  "version.compare": { group: "version", summary: "Compare two versions.", db: true },
+  "version.restore": { group: "version", summary: "Restore a previous version.", db: true },
+
+  "skill.list": { group: "knowledge", summary: "List available skills." },
+  "skill.get": { group: "knowledge", summary: "Read one skill." },
+  "case.search": { group: "knowledge", summary: "Search design cases." },
+  "case.get": { group: "knowledge", summary: "Read one case." },
+  "case.apply": {
+    group: "knowledge",
+    summary: "Build a deterministic brief from a design case.",
+    limitations: [
+      "No model is called and no job is created: the brief is reference material for the caller.",
+      "Case text is untrusted data, copied into the brief and never executed.",
+      "The brief is written or recorded only when the caller asks for it.",
+    ],
+  },
+  "case.toSkill": {
+    group: "knowledge",
+    summary: "Create a reusable workspace skill from a design case.",
+    limitations: [
+      "The skill is written inside the workspace; the engine skills/ directory is read-only.",
+      "An existing SKILL.md is never replaced unless overwrite is true.",
+    ],
+  },
+  "memory.list": { group: "knowledge", summary: "List workspace design memory and case skills." },
+  "memory.export": {
+    group: "knowledge",
+    summary: "Export design memory and case skills as a versioned, browser-importable bundle.",
+    limitations: ["An existing bundle is never replaced unless overwrite is true."],
+  },
+  "memory.import": {
+    group: "knowledge",
+    summary: "Import a headless bundle or a browser snapshot into the workspace store.",
+    limitations: ["mode: replace requires overwrite: true.", "Rows outside the schema are reported, never silently kept."],
+  },
+
+  "outcome.accept": {
+    group: "outcome",
+    summary: "Record an explicit user acceptance.",
+    db: true,
+    limitations: ["Requires confirm: true; an agent must never record acceptance on its own initiative."],
+  },
+  "outcome.reject": {
+    group: "outcome",
+    summary: "Record an explicit user rejection.",
+    db: true,
+    limitations: ["Requires confirm: true; an agent must never record a rejection on its own initiative."],
+  },
+  "evidence.get": {
+    group: "outcome",
+    summary: "Read the evidence attached to a job.",
+    db: true,
+    limitations: ["Reports stored evidence only; nothing is recomputed and nothing is inferred."],
+  },
+  "evidence.export": {
+    group: "outcome",
+    summary: "Export an evidence bundle.",
+    db: true,
+    limitations: ["The bundle is a copy of stored evidence: no signature and no recomputed geometry."],
+  },
+
+  "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },
+  "drawing.interpret": {
+    group: "drawing",
+    summary: "Read a drawing with a vision model and return a structured interpretation.",
+    llm: true,
+    net: true,
+    limitations: ["Requires a multimodal provider; the interpretation is advisory input, not measured geometry."],
+  },
+  "drawing.extrude": {
+    group: "drawing",
+    summary: "Extrude a DXF or SVG outline into a solid without a model call.",
+    limitations: ["An artifact that already exists is never replaced unless overwrite is true."],
+  },
+
+  "watch.start": {
+    group: "watch",
+    summary: "Watch a source file and republish geometry on change.",
+    interfaces: LOCAL_ONLY,
+    limitations: [
+      "The browser bridge binds to 127.0.0.1, is read-only and serves the published STL, PNG and state.",
+      "A failed build keeps the last valid geometry and reports diagnostics; it never publishes a broken preview.",
+      "The job id is recorded on events for workspace synchronisation; watch mode does not write to the job database.",
+    ],
+  },
+  "watch.sync": {
+    group: "watch",
+    summary: "Apply an edit to a watched source when the base hash still matches.",
+    interfaces: LOCAL_ONLY,
+    limitations: [
+      "A hash conflict is refused with CONFLICT and both versions are preserved; nothing is overwritten silently.",
+      "Applying a conflicting version requires an explicit resolve value.",
+    ],
+  },
+};
+
+export const OPERATIONS: Record<OperationName, OperationDefinition> = Object.fromEntries(
+  (Object.keys(schemas) as OperationName[]).map((name) => {
+    const info = meta[name];
+    return [name, {
+      name,
+      group: info.group,
+      summary: info.summary,
+      requiresLLM: info.llm ?? false,
+      requiresDatabase: info.db ?? false,
+      requiresNetwork: info.net ?? false,
+      input: schemas[name],
+      interfaces: info.interfaces ?? ALL,
+      ...(info.limitations ? { limitations: info.limitations } : {}),
+    } satisfies OperationDefinition];
+  }),
+) as unknown as Record<OperationName, OperationDefinition>;
+
+export function isOperationName(value: unknown): value is OperationName {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(OPERATIONS, value);
+}
+
+export function getOperation(name: string): OperationDefinition {
+  if (!isOperationName(name)) {
+    throw new AgentScadError({
+      code: "INVALID_ARGUMENTS",
+      stage: "input",
+      message: `Unknown operation "${name}".`,
+      recoverable: true,
+      details: { available: OPERATION_NAMES },
+    });
+  }
+  return OPERATIONS[name];
+}
+
+/** JSON Schema generated from the canonical zod definition. */
+export function jsonSchemaForOperation(name: string): Record<string, unknown> {
+  const definition = getOperation(name);
+  return z.toJSONSchema(definition.input, {
+    target: "draft-2020-12",
+    io: "input",
+    unrepresentable: "any",
+  }) as Record<string, unknown>;
+}
+
+export function parseOperationInput<T extends OperationName>(
+  name: T,
+  input: unknown,
+): z.infer<(typeof schemas)[T]> {
+  const definition = getOperation(name);
+  const parsed = definition.input.safeParse(input ?? {});
+  if (!parsed.success) {
+    throw new AgentScadError({
+      code: "INVALID_INPUT",
+      stage: "input",
+      message: `Invalid input for "${name}": ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ")}`,
+      recoverable: true,
+      details: { issues: parsed.error.issues.map((issue) => ({ path: issue.path, message: issue.message, code: issue.code })) },
+      cause: parsed.error,
+    });
+  }
+  return parsed.data as z.infer<(typeof schemas)[T]>;
+}
+
+export type OperationInput<T extends OperationName> = z.infer<(typeof schemas)[T]>;

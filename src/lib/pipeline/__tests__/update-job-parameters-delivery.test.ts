@@ -10,8 +10,12 @@ if (process.env.AGENTSCAD_PARAM_DELIVERY_CHILD !== "1") {
       path.join(process.cwd(), "src", "app", "api", "jobs", "[id]", "repair", "route.ts"),
       "utf8",
     );
-    expect(repairRouteSource).toContain("jobId: id");
-    expect(repairRouteSource).toContain("evaluateDeliveryDecision");
+    expect(repairRouteSource).toContain("await repairJob(id, jobAccessFilter(access)");
+    const repairService = readFileSync(
+      path.join(process.cwd(), "src", "lib", "pipeline", "job-agent-services.ts"), "utf8",
+    ).split("export async function repairJob(")[1].split("export async function visualRepairJob(")[0];
+    expect(repairService).toMatch(/validateRenderedArtifacts\(\{\s*jobId,/);
+    expect(repairService).toContain("evaluateDeliveryDecision(");
 
     const directory = mkdtempSync(path.join(os.tmpdir(), "agentscad-param-delivery-"));
     writeFileSync(path.join(directory, "test.db"), "");

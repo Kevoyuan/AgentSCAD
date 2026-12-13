@@ -8,6 +8,8 @@ The Composer compares new design text with locally saved case skills and up to 3
 
 The browser stores these separately in `agentscad.case-skills.v1` and `agentscad.rebuild-memory.v1`. Clearing rebuild history in Settings leaves saved case skills intact. Clearing site data removes both. These references are separate from the experimental learned observations below.
 
+Settings -> Data can export both keys to one JSON file and import such a file back. Importing replaces the keys the file carries after validating every row, a file that is not a memory snapshot is refused without writing anything, and nothing is uploaded anywhere. The file format is the one `memory.export` writes headlessly, so a workspace bundle and a browser export are interchangeable.
+
 ## Current Memory Layers
 
 | Layer | Current source | Reliability boundary |

@@ -1,6 +1,7 @@
 'use client'
 
 import { forgetRebuilds } from './design-memory'
+import { MemoryTransferPanel } from './MemoryTransferPanel'
 import { toast } from 'sonner'
 import { useI18n } from '@/components/i18n-provider'
 
@@ -204,6 +205,7 @@ export function SettingsSheet({
                       } catch { toast.error(t('Failed')) }
                     }}>{t('Clear rebuild memory')}</button>
                 </div>
+                <MemoryTransferPanel />
               </TabsContent>
             )}
           </div>
