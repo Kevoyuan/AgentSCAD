@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Module } from '../Module'
-import { Verdict, Stepper, RevCell, OutputRow } from '../instrument'
+import { Verdict, DimensionControl, RevCell, OutputRow } from '../instrument'
 import { resolveParameterSchema, effectiveParameterValues, parameterBoundingBox, parameterWallThickness, isInternalParameter } from '../parameter-schema'
 import { readRenderLog, measuredBoundingBox, measuredWallThickness } from '../mesh-facts'
 import { Job, ValidationResult } from '@/components/cad/types'
@@ -161,12 +161,21 @@ describe('C2 · instrument primitives', () => {
     expect(html).toContain('border border-current')
   })
 
-  test('stepper renders minus, value and plus, and shows the value even when disabled', () => {
+  test('slider and decimal input share the disabled value and bounds', () => {
     const html = renderToStaticMarkup(
-      <Stepper label="壁厚" value={2.4} min={0} max={12} step={0.1} disabled />
+      <DimensionControl label="壁厚" value={2.4} min={0} max={12} step={0.1} disabled />
     )
-    expect(html).toContain('−')
-    expect(html).toContain('＋')
+    expect(html).toContain('type="range"')
+    expect(html).toContain('col-span-full row-start-2')
+    expect(html).toContain('max-[959px]:col-span-1')
+    expect(html).toContain('max-[959px]:row-span-2')
+    expect(html).toContain('max-[959px]:h-[30px]')
+    expect(html).toContain('max-[959px]:h-11')
+    expect(html).toContain('[@media(pointer:coarse)]:h-11')
+    expect(html).toContain('inputMode="decimal"')
+    expect(html).toContain('min="0" max="12" step="0.1"')
+    expect(html.match(/value="2.4"/g)).toHaveLength(2)
+    expect(html).not.toContain('<button')
     expect(html).toContain('2.4')
     expect(html).toContain('aria-label="壁厚"')
     expect(html).toContain('disabled')

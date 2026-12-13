@@ -113,7 +113,7 @@ describe("verifyAssembly", () => {
     const reportPath = path.join(os.tmpdir(), `agentscad-two-part-${Date.now()}.json`);
     try {
       const proc = Bun.spawn(
-        ["bun", "bin/agentscad-verify.ts", "--spec", "examples/verify/two-part-hinge/verify.json", "--out", reportPath],
+        ["bun", "scripts/agentscad-verify.ts", "--spec", "examples/verify/two-part-hinge/verify.json", "--out", reportPath],
         { cwd: process.cwd(), stdout: "pipe", stderr: "pipe" },
       );
       const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
@@ -145,7 +145,7 @@ describe("verifyAssembly", () => {
       }));
       const reportPath = path.join(root, "report.json");
       const proc = Bun.spawn(
-        ["bun", "bin/agentscad-verify.ts", "--spec", path.join(root, "bundle.json"), "--out", reportPath],
+        ["bun", "scripts/agentscad-verify.ts", "--spec", path.join(root, "bundle.json"), "--out", reportPath],
         { cwd: process.cwd(), stdout: "pipe", stderr: "pipe" },
       );
       const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
@@ -160,7 +160,7 @@ describe("verifyAssembly", () => {
       expect(report.evidence.topology?.status).toBe("PASS");
 
       const strictProc = Bun.spawn(
-        ["bun", "bin/agentscad-verify.ts", "--spec", path.join(root, "bundle.json"), "--strict"],
+        ["bun", "scripts/agentscad-verify.ts", "--spec", path.join(root, "bundle.json"), "--strict"],
         { cwd: process.cwd(), stdout: "pipe", stderr: "pipe" },
       );
       const strictExit = await strictProc.exited;

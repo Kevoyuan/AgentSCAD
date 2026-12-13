@@ -6,7 +6,7 @@ For setup failures and common runtime issues, see [Troubleshooting](./TROUBLESHO
 
 For the normative workflow rules (merge gate, evidence semantics, branch cleanup, and planned agent runs), see [Development Rules](./DEVELOPMENT_RULES.md).
 
-Reviewed third-party license obligations are tracked in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Run `bun run license:audit` before changing package dependencies or OpenSCAD library policy.
+Reviewed third-party license obligations are tracked in [THIRD_PARTY_NOTICES.md](./legal/THIRD_PARTY_NOTICES.md). Run `bun run license:audit` before changing package dependencies or OpenSCAD library policy.
 
 ## Windows PowerShell Setup
 
@@ -47,6 +47,8 @@ Local development saves custom Provider Settings to `.agentscad/providers.json`.
 | `PROVIDER_SETTINGS_SECRET` | Vercel | Encrypts per-browser provider settings in an HttpOnly session cookie. Generate at least 32 random characters; rotating it invalidates saved sessions. |
 | `PROVIDER_BASE_URL_ALLOWLIST` | Optional | Comma-separated exact HTTPS base URLs for trusted custom providers in production. |
 | `AGENTSCAD_LLM_TIMEOUT_MS` | Optional | Application-level model timeout in milliseconds. Unset or `0` disables it; positive values are opt-in. Hosting platforms may still enforce their own function duration limit. |
+| `AGENTSCAD_MAX_AUTO_REPAIRS` | Optional | Automatic repair budget. Defaults to 1, accepts 0 to disable, caps at 60. |
+| `AGENTSCAD_AUTO_VISUAL_REPAIR` | Optional | Set to `1` for an advisory visual probe and up to one visual feedback turn within the repair budget. |
 | `AGENTSCAD_TEMPLATE_FALLBACK` | Optional demo only | Set to `true` only for deterministic legacy-template diagnostics. Disabled by default and never required for arbitrary/freeform CAD. |
 
 Built-in production presets are already trusted. To enable a custom OpenAI-compatible endpoint, add its exact base URL, without a trailing slash, for example:

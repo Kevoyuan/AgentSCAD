@@ -43,7 +43,7 @@ The app may use external OpenSCAD libraries only through the reviewed manifest a
   boundary.
 
 Keep the detailed compliance notes in
-[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and
+[`THIRD_PARTY_NOTICES.md`](./legal/THIRD_PARTY_NOTICES.md) and
 [`docs/OPENSCAD_LIBRARIES.md`](./OPENSCAD_LIBRARIES.md).
 
 ## Reply For AgentSCAD Issue #6
@@ -56,7 +56,7 @@ Thanks for the pointer. We have handled the library/license side in the repo:
 - Approved OpenSCAD libraries are tracked in `skills/scad-library-policy/manifest.json`.
 - Default library install excludes GPL libraries.
 - NopSCADlib is cataloged but requires explicit opt-in via `bun run scad:libs:install:gpl`.
-- License notes are documented in `THIRD_PARTY_NOTICES.md` and `docs/OPENSCAD_LIBRARIES.md`.
+- License notes are documented in `docs/legal/THIRD_PARTY_NOTICES.md` and `docs/OPENSCAD_LIBRARIES.md`.
 
 For the OpenSCAD website, AgentSCAD is not itself an OpenSCAD `include`/`use` library, so I will not claim it as a normal library entry. The best upstream request is to ask `openscad/openscad.github.com` whether AI/coupled OpenSCAD tools should be listed on the website, or whether they prefer a separate section from `libraries.html`.
 ```

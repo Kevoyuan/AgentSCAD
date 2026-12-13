@@ -254,7 +254,7 @@ export function MainWorkspace() {
   const [moduleStates, setModuleStates] = useState<Record<string, ModuleState>>(DEFAULT_MODULE_STATES)
   const [highestZIndex, setHighestZIndex] = useState(30)
   /**
-   * Parameter edits are a draft, not a write. The steppers move immediately; the
+   * Parameter edits are a draft, not a write. The controls move immediately; the
    * design is only rebuilt when the composer's action is pressed, which is what
    * keeps "preview" and "built artifact" distinguishable (DESIGN.md section 5).
    */
@@ -712,6 +712,24 @@ export function MainWorkspace() {
 
   type SheetId = 'slots' | 'params' | 'decision' | 'checks' | 'readout'
   const [activeSheet, setActiveSheet] = useState<SheetId | null>(null)
+  // Reserve only the height actually occupied by the open phone sheet.
+  const [sheetHeight, setSheetHeight] = useState(0)
+  useEffect(() => {
+    setSheetHeight(0)
+    if (!isNarrow || !activeSheet || isSpaceHidden || state.showComposer) return
+    const sheet = document.getElementById(activeSheet)
+    if (!sheet) return
+    const measure = () => setSheetHeight(sheet.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(sheet)
+    return () => observer.disconnect()
+  }, [isNarrow, activeSheet, isSpaceHidden, state.showComposer, selectedJobId, state.selectedJob?.state])
+
+  const phoneViewerBottom = isSpaceHidden || state.showComposer
+    ? composerHeight + 14
+    : sheetBottom + sheetHeight
+
 
   /*
    * The slots rail and the readout plate share the left column, and the readout
@@ -1392,7 +1410,7 @@ export function MainWorkspace() {
               zIndex={viewerState.zIndex}
               style={{
                 // DESIGN.md section 3: the canvas IS the application.
-                inset: isNarrow ? '48px 0 116px 0' : 0,
+                inset: isNarrow ? `48px 0 min(${phoneViewerBottom}px, calc(100dvh - 144px)) 0` : 0,
                 background: 'none',
                 border: 'none',
                 borderRadius: 0,
@@ -1450,18 +1468,23 @@ export function MainWorkspace() {
           {(!isNarrow || activeSheet === 'params' || activeSheet === 'decision' || activeSheet === 'checks') && (
           <div
             id="right-column"
-            style={isNarrow ? { bottom: sheetBottom } : undefined}
+            style={isNarrow ? {
+              bottom: sheetBottom,
+              maxHeight: `min(42dvh, max(144px, calc(100dvh - ${sheetBottom + 200}px)))`,
+            } : undefined}
             data-testid="right-column"
             className={cn(
               'absolute flex flex-col gap-[10px] pointer-events-auto overflow-hidden',
               isNarrow
-                ? 'left-2 right-2 top-auto w-auto max-h-[max(220px,calc(55dvh-200px))]'
+                ? 'left-2 right-2 top-auto w-auto'
                 : 'right-4 top-[70px] w-[262px] bottom-[128px]'
             )}
           >
             {state.selectedJob && isModuleVisible('params') && !isAsking && (!isNarrow || activeSheet === 'params') && (
               <Module
                 id="params"
+                draggable={!isNarrow}
+                headerClassName={isNarrow ? 'py-0 pr-0 [&_.cv]:border-transparent' : undefined}
                 flow
                 title={t("Dimensions")}
                 /* No schema yet is a dash, not a sentence: the module is 262px wide and
@@ -1481,7 +1504,7 @@ export function MainWorkspace() {
                   paramsState.isFree
                     ? undefined
                     : isNarrow
-                      ? { maxHeight: 'max(220px, calc(55dvh - 200px))' }
+                      ? { maxHeight: '100%' }
                       : { maxHeight: '52%' }
                 }
               >
@@ -1539,7 +1562,7 @@ export function MainWorkspace() {
                   checksState.isFree
                     ? undefined
                     : isNarrow
-                      ? { maxHeight: 'max(220px, calc(55dvh - 200px))' }
+                      ? { maxHeight: '100%' }
                       : undefined
                 }
               >

@@ -228,12 +228,8 @@ describe("Milestone M3 Adversarial Challenge: 3D Viewport Grounding & STL Downlo
       expect(viewerCode).toContain("gridHelper.position.y = -0.01");
     });
 
-    test("DEFECT / UNVERIFIED CLAIM: gridHelper material depthWrite is NOT set to false in code", () => {
-      // Worker M3 claimed: "将辅助网格下沉 10 微米：gridHelper.position.y = -0.01，同时材质开启 depthWrite: false"
-      // Check whether depthWrite is configured anywhere in three-d-viewer.tsx
-      const hasDepthWriteFalse = viewerCode.includes("depthWrite = false") || viewerCode.includes("depthWrite: false");
-      // This assertion proves empirically whether the worker's claim holds or failed to be implemented!
-      expect(hasDepthWriteFalse).toBe(false);
+    test("the grid does not write depth over the model", () => {
+      expect(viewerCode).toContain("gridHelper.material.depthWrite = false");
     });
 
     test("GridHelper default material in Three.js has depthWrite = true", () => {
@@ -271,10 +267,11 @@ describe("Milestone M3 Adversarial Challenge: 3D Viewport Grounding & STL Downlo
     );
 
     test("ResizeObserver attaches to viewport container and cancels prior RAF", () => {
-      expect(viewerCode).toContain("const resizeObserver = new ResizeObserver");
+      expect(viewerCode).toContain("resizeObserver = new ResizeObserver");
       expect(viewerCode).toContain("if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)");
       expect(viewerCode).toContain("resizeObserver.observe(container)");
-      expect(viewerCode).toContain("resizeObserver.disconnect()");
+      expect(viewerCode).toContain("rnd.setSize(width, height)");
+      expect(viewerCode).toContain("resizeObserver?.disconnect()");
     });
 
     test("Debounce logic executes only once for rapid burst of resize events", async () => {

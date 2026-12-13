@@ -5,8 +5,8 @@ import { useI18n } from '@/components/i18n-provider'
 /*
  * 尺寸 — DESIGN.md section 6, "Dimensions".
  *
- * Parameters are instrument readings, not a web form: a label, a stepper, a unit.
- * Editing a stepper is a *preview*. Nothing is written until the composer's action
+ * Parameters are instrument readings, not a web form: a label, a slider and numeric input, a unit.
+ * Editing a slider and numeric input is a *preview*. Nothing is written until the composer's action
  * rebuilds the design, which is what makes the composer's staleness line honest
  * ("参数已改，需重建") and what keeps preview state distinguishable from the
  * built artifact (DESIGN.md acceptance criteria 5).
@@ -27,7 +27,7 @@ import * as React from 'react'
 import { ChevronDown, ChevronRight, RotateCcw, Search, X } from 'lucide-react'
 import { Job } from '@/components/cad/types'
 import { cn } from '@/lib/utils'
-import { EmptyNote, PendingRows, Stepper } from './instrument'
+import { EmptyNote, PendingRows, DimensionControl } from './instrument'
 import { resolveParameterSchema, parameterUnit } from './parameter-schema'
 import { jobDetailsFailed, jobDetailsPending, jobHasBeenBuilt } from './job-detail-state'
 
@@ -94,13 +94,13 @@ export function DimensionsModule({
      */
     if (jobDetailsPending(job)) {
       return (
-        <div className="px-[11px] pb-[11px]">
+        <div className="px-[11px] pb-[11px] max-[959px]:pb-1">
           <PendingRows rows={3} label={t("Loading dimensions…")} />
         </div>
       )
     }
     return (
-      <div className="px-[11px] pb-[11px]">
+      <div className="px-[11px] pb-[11px] max-[959px]:pb-1">
         <EmptyNote>
           {jobDetailsFailed(job)
             ? t("Could not load this part's dimensions.")
@@ -146,13 +146,10 @@ export function DimensionsModule({
     return (
       <div
         key={param.key}
-        /* Three fixed columns, not a label and a floating cluster.
-           The old row was `1fr auto` with the stepper and the unit pushed to the
-           right edge, so the label sat 60-90px away from the number it named and the
-           units did not line up between rows. Now every row shares one grid: the
-           label column, a 104px stepper column, and a 24px unit column that forms a
-           single vertical rule down the plate. */
-        className="grid grid-cols-[minmax(0,1fr)_104px_24px] items-center gap-x-2 min-h-[32px]"
+        className={cn(
+          'grid grid-cols-[minmax(0,1fr)_76px_24px] items-center gap-x-1.5 min-h-[32px] py-0.5',
+          typeof value === 'number' && 'max-[959px]:grid-cols-[minmax(0,1fr)_60px_20px] max-[959px]:grid-rows-[16px_44px] max-[959px]:gap-x-1 max-[959px]:py-0',
+        )}
         title={title}
       >
         <span
@@ -172,7 +169,7 @@ export function DimensionsModule({
             onChange={event => onDraft(param.key, event.target.checked)}
             className="h-7 w-7 justify-self-end accent-[var(--shell-signal-soft)]"
           />
-        ) : <Stepper
+        ) : <DimensionControl
           label={param.label}
           value={value}
           min={param.min}
@@ -186,7 +183,8 @@ export function DimensionsModule({
         />}
         <span
           className={cn(
-            'text-right font-mono text-[10px] tabular-nums',
+            'col-start-3 row-start-1 text-right font-mono text-[10px] tabular-nums',
+            typeof value === 'number' && 'max-[959px]:row-span-2 max-[959px]:text-[11px]',
             isChanged ? 'text-[var(--shell-signal-soft)]' : 'text-[var(--shell-text-label)]'
           )}
           title={parameterUnit(param) || undefined}
@@ -198,7 +196,7 @@ export function DimensionsModule({
   }
 
   return (
-    <div className="px-[11px] pb-[11px]">
+    <div className="px-[11px] pb-[11px] max-[959px]:pb-1">
       {/* Search the instrument, not the scrollbar. Appears only when the list is
           long enough that scanning it is the actual problem. */}
       {showFilter && (

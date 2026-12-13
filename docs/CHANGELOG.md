@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+- Moved the Chinese quick start, design records and license notices under `docs/`. The contributor guide now lives under `.github/`.
+- Use `package.json` for the project version. The mesh verifier moved to `scripts/` and keeps its `bun run verify` entry point.
+
 ### Added
 - Public functional-assembly benchmark under `bench/`: six frozen tasks across revolute and prismatic joints, eleven evidence layers, eight adversarial submissions, and a self-check that fails when a reference stops passing or a cheat starts passing
 - Cross-batch ladder report (`bun run bench:ladder`) that scores recorded trial reports on layer coverage and gap kind instead of the all-or-nothing delivery gate

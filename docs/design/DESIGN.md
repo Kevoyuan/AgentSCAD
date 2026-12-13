@@ -226,7 +226,7 @@ Persistent modules:
 | Brand | `AGENTSCAD · 零件名 · LEDs` | Identity, run state, provider and OpenSCAD availability |
 | Density | `面板 全览/调参/看模型` | Density preset, layout reset, revision number |
 | Slots | `零件槽位` | The design list. Not a table, not cards: numbered rows |
-| Dimensions | `尺寸` | Parameter steppers. The only always-editable module |
+| Dimensions | `尺寸` | Sliders and decimal fields. The only always-editable module |
 | Checks | `检验` | Verdicts, outputs, revision indicator |
 | Readout | `读数` | Bounding box, wall thickness, triangle count, artifact state |
 | Composer | `说一句话改这个零件…` | The prompt line **and** the primary action |
@@ -1013,7 +1013,7 @@ canvas gutter     16px
 module gap        10px
 module padding    8–11px
 composer          min(620px, max(320px, 100vw - 456px)), centred, bottom 16px
-control height    22px (stepper) · 28px (composer action) · 44px (touch target)
+control height    28px (dimension field) · 28px (composer action) · 44px (touch target)
 ```
 
 The readout module stays pinned bottom-left, independent of the composer. The two are
@@ -1047,7 +1047,7 @@ Do not add glow. Do not nest cards. Do not give a module a shadow *and* a colour
 
 ```text
 3px     pick hotspots (--radius-sm)
-4px     steppers, output buttons, small controls (--radius-md)
+4px     dimension fields, output buttons, small controls (--radius-md)
 6px     inputs, the composer field (--radius-lg)
 9px     floating modules (--radius-xl, 2xl, 3xl)
 999px   the circular action, status dots
@@ -1077,14 +1077,19 @@ size       sm (26px) / md (32px) / lg (44px)
 
 The circular action is a variant (`action="circle"`), not a one-off.
 
-### Steppers
+### Dimension controls
 
 ```text
-[ −   163.4   + ] mm
+Rod Length              [ 28 ] mm
+───────────────●─────────────────
 ```
 
-22px tall, 1px border, mono value, tabular figures, right-aligned. Focus raises the border
-to signal. A changed value turns the border signal-orange.
+Place a full-width slider below the label, right-aligned decimal field and unit.
+On phones, stack the label and slider in the flexible left column. Center the
+value and unit beside them so each row fits in 60px with 44px touch targets.
+Both edit the same draft. Use the slider for broad changes and the field for
+precise entry. Use 28px desktop controls and 44px touch targets. Highlight
+changed values and focused controls with the signal color.
 
 ### Output buttons
 
@@ -1394,7 +1399,7 @@ On phones, position the sheet bar and panels using the measured composer height.
 
 Under `@media (pointer: coarse)`:
 - Brand controls (`#brand button`), density and command buttons (`#controls button`, `#cmd button`), ViewCube buttons (`#view-cube button`), and design row controls (`[data-testid="design-row"] button`) expand to 44px tall hit areas via vertical pseudo-element expansion (`::after`). Expansion is strictly vertical so adjacent controls sitting shoulder-to-shoulder horizontally do not steal taps from each other.
-- Module collapse controls and numeric steppers use physical 44px touch targets. The narrow composer action uses a 44px touch target around a 28px visible control.
+- Module collapse controls and dimension controls use physical 44px touch targets. The narrow composer action uses a 44px touch target around a 28px visible control.
 - Interactive fields and chips that cannot use pseudo-elements (`#cmd input`, `#slots input`, `#slots button`, empty-state preset buttons) enforce a physical minimum height of 44px (and minimum width of 44px for buttons).
 
 ---

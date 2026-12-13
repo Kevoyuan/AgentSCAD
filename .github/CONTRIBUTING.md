@@ -62,7 +62,7 @@ Then configure your own provider/key under **Settings → Providers → Test →
    git checkout -b fix/issue-description
    ```
 
-2. **Make your changes**, following the architecture rules in [AGENTS.md](./AGENTS.md).
+2. **Make your changes**, following [AGENTS.md](../AGENTS.md) and the [development rules](../docs/DEVELOPMENT_RULES.md).
 
 3. **Run the checks** before committing:
    ```bash
@@ -91,7 +91,7 @@ Keep these in mind when contributing:
 - **Test the deterministic parts**: Unit tests for `src/lib/tools/`, `src/lib/validation/`, and `src/lib/pipeline/`.
 - **Separate evidence levels**: `DELIVERED` means artifacts are available; it does not mean the design matches the request or that a user accepted it.
 
-See [ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full design context.
+See [ARCHITECTURE.md](../docs/ARCHITECTURE.md) for the full design context.
 
 ## Code Style
 
@@ -115,4 +115,4 @@ Use the [GitHub Issues](https://github.com/Kevoyuan/AgentSCAD/issues) page. Pick
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the [MIT License](./LICENSE).
+By contributing, you agree that your contributions will be licensed under the [MIT License](../LICENSE).

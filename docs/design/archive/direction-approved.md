@@ -1,7 +1,8 @@
 # Design Direction Approval · 设计方向批准归档
 
+> 历史原型记录。当前配色、布局与交互规范见[设计系统](../DESIGN.md)。
+
 - **批准时间**: 2026-09-17 11:00 (Local Time)
-- **用户原话**: `方向二更酷，但是最好不要蓝紫色 /huashu-design`
 - **选定方向**: **方向二 · 空间无界画布 (Spatial Boundless Canvas · Shapr3D × Apple VisionOS Pro 纯净悬浮工坊)**
 - **调优要求**: **彻底去除蓝紫色**，替换为深邃中性黑曜石石墨背景（#0A0D10）、超精细高斯模糊磨砂玻璃（Frosted Neutral Glass HUD）、搭配精密工业级暖琥珀/太阳橙（Amber/Solar `#F59E0B`）与测绘祖母绿（Emerald `#10B981`），实现零 AI Slop 的精密工业 CAD 体验。
 
@@ -11,19 +12,19 @@
 
 ### 方向一 · 🎲 秒数轮盘与现实融合
 - **定位**: 【工业物理标杆 · Teenage Engineering × 徕卡精密测绘】
-- **原型文件**: `design-demos/direction-1-teenage-engineering.html`
-- **视觉截图**: `design-demos/direction-1-preview.png`
+- **原型文件**: `demos/direction-1-teenage-engineering.html`
+- **视觉截图**: `demos/direction-1-preview.png`
 
 ### 方向二 · 🏆 现实参照与先锋计算 (已选定 & 色彩重构)
 - **定位**: 【空间无界画布 · Shapr3D × Apple VisionOS Pro 纯净悬浮工坊】
-- **原型文件**: `design-demos/direction-2-spatial-floating.html`
-- **初始截图**: `design-demos/direction-2-preview.png`
+- **原型文件**: `demos/direction-2-spatial-floating.html`
+- **初始截图**: `demos/direction-2-preview.png`
 - **调优状态**: 已完成色板全面净化（Purge all blue/purple），成功落地中性钛金与暖琥珀高精测绘质感。
 
 ### 方向三 · 🧠 顶级定制与极客哲学
 - **定位**: 【黑曜石高密终端 · Linear × Blender 4.0 Pro 极客暗黑工坊】
-- **原型文件**: `design-demos/direction-3-cyber-terminal.html`
-- **视觉截图**: `design-demos/direction-3-preview.png`
+- **原型文件**: `demos/direction-3-cyber-terminal.html`
+- **视觉截图**: `demos/direction-3-preview.png`
 
 ---
 
