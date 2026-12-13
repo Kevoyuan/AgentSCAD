@@ -51,7 +51,7 @@ jobs:
 
       - name: Unit tests
         env:
-          AGENTSCAD_OPENSCAD_BACKEND: wasm
+          AGENTSCAD_TEST_CLI_BACKEND: wasm
           AGENTSCAD_MESH_VALIDATOR_PYTHON: /tmp/agentscad-mesh-ci/bin/python
         run: |
           python3 -m venv /tmp/agentscad-mesh-ci

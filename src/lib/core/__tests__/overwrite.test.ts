@@ -166,6 +166,10 @@ describe("the same guard through every interface", () => {
     const run = (extra: string[]) =>
       spawnSync(process.execPath, [CLI, "render", "model.scad", "--out", "cli", "--json", "--workspace", workspace, ...extra], {
         cwd: process.cwd(),
+        env: {
+          ...process.env,
+          AGENTSCAD_OPENSCAD_BACKEND: process.env.AGENTSCAD_TEST_CLI_BACKEND ?? process.env.AGENTSCAD_OPENSCAD_BACKEND,
+        },
         encoding: "utf8",
       });
     const refused = run([]);

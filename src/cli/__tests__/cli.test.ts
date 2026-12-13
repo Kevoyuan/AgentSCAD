@@ -18,6 +18,10 @@ interface CliResult {
 function runCli(args: string[]): CliResult {
   const result = spawnSync(process.execPath, [CLI, ...args, "--workspace", workspace], {
     cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGENTSCAD_OPENSCAD_BACKEND: process.env.AGENTSCAD_TEST_CLI_BACKEND ?? process.env.AGENTSCAD_OPENSCAD_BACKEND,
+    },
     encoding: "utf8",
   });
   return {
