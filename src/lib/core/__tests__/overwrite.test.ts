@@ -165,7 +165,7 @@ describe("the same guard through every interface", () => {
     await seed("cli/model.stl");
     const run = (extra: string[]) =>
       spawnSync(process.execPath, [CLI, "render", "model.scad", "--out", "cli", "--json", "--workspace", workspace, ...extra], {
-        cwd: workspace,
+        cwd: process.cwd(),
         encoding: "utf8",
       });
     const refused = run([]);

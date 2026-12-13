@@ -17,7 +17,7 @@ interface CliResult {
 
 function runCli(args: string[]): CliResult {
   const result = spawnSync(process.execPath, [CLI, ...args, "--workspace", workspace], {
-    cwd: workspace,
+    cwd: process.cwd(),
     encoding: "utf8",
   });
   return {

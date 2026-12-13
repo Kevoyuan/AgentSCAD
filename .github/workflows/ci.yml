@@ -46,8 +46,12 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      - name: Install OpenSCAD WASM runtime
+        run: bun run runtime:openscad:install
+
       - name: Unit tests
         env:
+          AGENTSCAD_OPENSCAD_BACKEND: wasm
           AGENTSCAD_MESH_VALIDATOR_PYTHON: /tmp/agentscad-mesh-ci/bin/python
         run: |
           python3 -m venv /tmp/agentscad-mesh-ci
@@ -55,7 +59,7 @@ jobs:
           bun run test:unit
 
       - name: License audit
-        run: bun run runtime:openscad:install && bun run license:audit
+        run: bun run license:audit
 
       - name: OpenSCAD WASM integration
         run: bun run test:wasm
