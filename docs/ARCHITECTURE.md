@@ -35,6 +35,33 @@ Model requests go to the configured provider. Product and standards lookups can 
 | Std Library | Reusable OpenSCAD modules (plates, brackets, enclosures, fasteners) | `openscad_lib/agentscad_std.scad`, `openscad_lib/README.md` |
 | Memory | Job state, version history, artifacts, browser references and experimental learned patterns | `src/components/cad/workspace/design-memory.ts`, `prisma/schema.prisma`, `src/lib/version-tracker.ts`, `src/lib/improvement-analyzer.ts` |
 | Workspace UI | CAD viewport, job queue, Composer, execution trace and parameter editing | `src/components/cad/`, `src/app/` |
+| Headless core | Operation registry, contracts, shared response envelope, workspace path resolution and exit codes | `src/lib/core/` |
+| Headless entry points | CLI, MCP stdio server and SDK over the same core operations | `src/cli/agentscad.ts`, `src/mcp/server.ts`, `src/sdk/index.ts` |
+| Assembly checks | Eight deterministic assembly operations over supplied STL meshes, with no rendering | `src/lib/core/assembly/` |
+| Knowledge | Read-only skills and design cases resolved from the engine corpus | `src/lib/core/knowledge/` |
+
+## Headless interfaces
+
+The web app is not the only caller. `src/lib/core/` owns the operation registry, the
+contract types, the shared response envelope and workspace path resolution. The CLI, the
+MCP stdio server and the TypeScript SDK each call the same core operation through
+`runOperation` and return the same envelope, so the same operation and evidence rows
+reach a terminal, an MCP client and in-process code.
+
+| Interface | Entry point | Run it |
+|---|---|---|
+| CLI | `src/cli/agentscad.ts` | `bun run agentscad` |
+| MCP stdio server | `src/mcp/server.ts` | `bun run agentscad:mcp` |
+| SDK | `src/sdk/index.ts` (`createAgentSCAD`) | import from a checkout |
+
+They run from a checkout under Bun. Direct, assembly and knowledge operations need no
+database, no network, no model call and no browser. The assembly group
+(`src/lib/core/assembly/`) is a set of deterministic checkers over supplied STL meshes
+and renders nothing. The knowledge group (`src/lib/core/knowledge/`) is read-only and
+resolves skills and design cases from the engine installation root, never from the
+caller's workspace or the current directory; `AGENTSCAD_KNOWLEDGE_ROOT` relocates the
+corpus. See [CLI](./integrations/CLI.md), [SDK](./integrations/SDK.md),
+[MCP](./integrations/MCP.md) and [security boundaries](./integrations/SECURITY.md).
 
 ## Runtime Workflow
 

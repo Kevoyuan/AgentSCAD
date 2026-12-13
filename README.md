@@ -107,6 +107,27 @@ The [verifier](./docs/VERIFY_CLI.md) checks meshes against a specification and r
 
 [Full report](./docs/BENCHMARK_REPORT.md) · [Reproduction steps](./bench/README.md) · [Evidence scope](./docs/EVIDENCE_MODEL.md) · [Failure atlas](./docs/FAILURE_ATLAS.md)
 
+## Use AgentSCAD from coding agents
+
+The same CAD engine also runs outside the workspace, from a checkout under [Bun](https://bun.sh):
+
+- **CLI** — `bun run agentscad` runs `src/cli/agentscad.ts`.
+- **MCP stdio server** — `bun run agentscad:mcp` runs `src/mcp/server.ts`.
+- **TypeScript SDK** — `src/sdk/index.ts` exports `createAgentSCAD`.
+
+```bash
+bun run agentscad -- doctor --json
+bun run agentscad -- render model.scad --out out --json
+bun run agentscad -- verify --spec examples/verify/two-part-hinge/verify.json --out report.json
+bun run agentscad -- cases search hinge --limit 5 --json
+```
+
+Every interface calls the same core operation and returns the same response envelope. Direct, assembly and knowledge operations need no database, network, model call or browser. The `agentscad` npm name is not published, so `npx agentscad` does not exist.
+
+A local distributable is available: `bun scripts/package/build-distribution.ts` packs `dist/agentscad-<version>.tgz`, and `npm install ./dist/agentscad-<version>.tgz` installs the `agentscad` CLI, the `agentscad-mcp` server and the `agentscad/sdk` package outside the repository (Bun runtime, not published).
+
+[CLI](./docs/integrations/CLI.md) · [SDK](./docs/integrations/SDK.md) · [MCP](./docs/integrations/MCP.md) · [Examples](./docs/integrations/EXAMPLES.md) · [Agent skill](./docs/integrations/AGENT_SKILL.md) · [Remote MCP](./docs/integrations/REMOTE_MCP.md) · [Packaging](./docs/integrations/PACKAGING.md) · [Security boundaries](./docs/integrations/SECURITY.md) · [Agent integration verification record](./docs/AGENT_INTEGRATION.md)
+
 ## Development and contributions
 
 Built with Next.js, React, TypeScript and Three.js. Rendering uses native OpenSCAD or WASM. Hosted deployments use PostgreSQL and Vercel Blob.

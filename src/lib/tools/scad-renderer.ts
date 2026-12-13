@@ -17,7 +17,6 @@ import {
   resolveCsgBackend,
   usesOpenScadWasm,
 } from "@/lib/tools/openscad-backend";
-import { db } from "@/lib/db";
 import { buildOpenScadExecEnv } from "@/lib/tools/scad-library-resolver";
 import {
   prepareScadForWasm,
@@ -42,6 +41,16 @@ import {annotateScadCompileError} from "./scad-compile-error";
 import type { RenderedArtifacts, RenderLog } from "@/lib/harness/types";
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * The job pipeline is the only database consumer in this module, and only on an
+ * ephemeral runtime. Loading Prisma lazily keeps direct headless operations free
+ * of a generated client and of DATABASE_URL.
+ */
+async function loadDb() {
+  const { db } = await import("@/lib/db");
+  return db;
+}
 
 export interface ScadExecutionOptions {
   signal?: AbortSignal;
@@ -440,6 +449,7 @@ export async function renderScadArtifacts(
 ): Promise<RenderedArtifacts> {
   await assertActive?.();
   if (isEphemeralRuntime()) {
+    const db = await loadDb();
     const job = await db.job.findUnique({
       where: { id: jobId },
       select: { state: true },
@@ -500,6 +510,7 @@ export async function renderScadArtifacts(
       throw error;
     }
     if (isEphemeralRuntime() && artifactPathnames) {
+      const db = await loadDb();
       const job = await db.job.findUnique({
         where: { id: jobId },
         select: { state: true },

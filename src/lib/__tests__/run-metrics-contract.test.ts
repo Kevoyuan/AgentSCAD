@@ -138,9 +138,11 @@ describe('llmCallCount accumulates instead of overwriting', () => {
   test('the visual repair route opens its own counting scope', () => {
     // Visual repair happens in a later, separate HTTP request, so it is outside
     // the pipeline's scope — and it makes two model calls of its own.
-    expect(visualRepairRoute).toContain('withLlmCallMeter(() => handleVisualRepair(')
-    expect(visualRepairRoute).toContain('const calls = llmCallsThisRun()')
-    expect(visualRepairRoute).toContain('llmCallCount: { increment: calls }')
-    expect(visualRepairRoute.match(/llmCallCount:/g)).toHaveLength(1)
+    expect(visualRepairRoute).toContain('await visualRepairJob(id, jobAccessFilter(access))')
+    const visualRepairService = read('src/lib/pipeline/job-agent-services.ts').split('export async function visualRepairJob(')[1]
+    expect(visualRepairService).toContain('withLlmCallMeter(async () =>')
+    expect(visualRepairService).toContain('const calls = llmCallsThisRun()')
+    expect(visualRepairService).toContain('llmCallCount: { increment: calls }')
+    expect(visualRepairService.match(/llmCallCount:/g)).toHaveLength(1)
   })
 })

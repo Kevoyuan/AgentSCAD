@@ -1,5 +1,4 @@
 import fs from "fs/promises";
-import sharp from "sharp";
 
 const WIDTH = 800;
 const HEIGHT = 600;
@@ -100,10 +99,19 @@ export function inspectBinaryStl(buffer: Buffer): {
   return { triangleCount, triangles };
 }
 
+/** Preview size in pixels. Defaults keep the historical 800x600 output. */
+export interface PreviewSizeOptions {
+  width?: number;
+  height?: number;
+}
+
 export async function renderBinaryStlPreview(
   stlBuffer: Buffer,
-  pngFilePath: string
+  pngFilePath: string,
+  options: PreviewSizeOptions = {}
 ): Promise<{ triangleCount: number }> {
+  const width = options.width ?? WIDTH;
+  const height = options.height ?? HEIGHT;
   const { triangleCount, triangles } = inspectBinaryStl(stlBuffer);
   let minX = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -118,11 +126,11 @@ export async function renderBinaryStlPreview(
     }
   }
   const scale = Math.min(
-    (WIDTH - MARGIN * 2) / Math.max(maxX - minX, 0.001),
-    (HEIGHT - MARGIN * 2) / Math.max(maxY - minY, 0.001)
+    (width - MARGIN * 2) / Math.max(maxX - minX, 0.001),
+    (height - MARGIN * 2) / Math.max(maxY - minY, 0.001)
   );
-  const offsetX = (WIDTH - (maxX - minX) * scale) / 2 - minX * scale;
-  const offsetY = (HEIGHT - (maxY - minY) * scale) / 2 - minY * scale;
+  const offsetX = (width - (maxX - minX) * scale) / 2 - minX * scale;
+  const offsetY = (height - (maxY - minY) * scale) / 2 - minY * scale;
 
   const polygons = triangles
     // The camera looks from the positive (1, 1, 1) direction, so larger
@@ -145,15 +153,19 @@ export async function renderBinaryStlPreview(
     .join("");
 
   const svg = Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}"><rect width="100%" height="100%" fill="#f4f8fa"/><g>${polygons}</g></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#f4f8fa"/><g>${polygons}</g></svg>`
   );
+  // sharp is an optional native dependency: load it lazily so that an
+  // installation without sharp still starts and reports a dependency error.
+  const { default: sharp } = await import("sharp");
   await sharp(svg).png({ compressionLevel: 9 }).toFile(pngFilePath);
   return { triangleCount };
 }
 
 export async function renderStlFilePreview(
   stlFilePath: string,
-  pngFilePath: string
+  pngFilePath: string,
+  options: PreviewSizeOptions = {}
 ): Promise<{ triangleCount: number }> {
-  return renderBinaryStlPreview(await fs.readFile(stlFilePath), pngFilePath);
+  return renderBinaryStlPreview(await fs.readFile(stlFilePath), pngFilePath, options);
 }

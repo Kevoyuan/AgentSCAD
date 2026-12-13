@@ -175,6 +175,66 @@ OPENSCAD_BIN=openscad bun run test:openscad
 There is no GitHub Actions job for it, so CI cannot fail on a native OpenSCAD regression. Run `bun run native:gate` for a changed-only pass, or `bun run native:gate --full` before a release, on changes that touch SCAD generation, parametric rebuild, STL, assembly, collision or export.
 
 
+## Headless engine core (CLI, SDK, MCP)
+
+`src/lib/core/` is the shared headless core: the operation registry, contract types,
+response envelope, workspace path resolution and exit codes. Direct, assembly and
+knowledge operations run with no database, no network, no model call and no browser.
+This is a separate surface from the product verifier: `bun run verify` and
+`bun run cad:assembly:verify` keep their own entry points and exit codes.
+
+```bash
+bun run agentscad -- doctor --json                          # src/cli/agentscad.ts
+bun run agentscad -- tools list --implemented-only --json
+bun run agentscad -- schema render --json                   # exact input schema
+bun run agentscad:mcp -- --workspace . --profile modeling   # src/mcp/server.ts
+```
+
+The SDK is `src/sdk/index.ts` (`createAgentSCAD`). All three entry points call the same
+operation through `runOperation` and return the same envelope, so an input-schema or
+evidence change reaches every interface at once. Read the input schema with
+`agentscad schema <operation>` instead of keeping a second copy.
+
+`capabilities` reports `implemented` (a handler exists) and `available` (every declared
+requirement is satisfied now) as separate fields with an actionable
+`unavailableReason`; a missing runtime dependency makes an implemented operation
+unavailable rather than removing it.
+
+### Assembly group
+
+`src/lib/core/assembly/` holds eight operations: `assembly.inspect`, `assembly.verify`,
+`assembly.verifyBundle`, `assembly.collision`, `assembly.clearance`,
+`assembly.motion`, `assembly.removal` and `assembly.toolAccess`. They read a
+specification plus the STL meshes it names (`specPath`, optional `partsDir`, optional
+`parts`) and render nothing. Part paths resolve from the operation's `parts` map, then
+the bundle's `parts` map, then `partsDir/<partId>.stl`. The supplied fixture is
+`examples/verify/two-part-hinge/`.
+
+Evidence is five-state (`PASS`, `FAIL`, `SKIP`, `ERROR`, `NOT_RUN`) and `NOT_RUN` is
+never promoted. A measured `FAIL` is a completed verification with a `FAIL` row, not an
+error. The checkers are synchronous CPU work, so a timeout or cancellation takes effect
+at the next stage boundary. Sampled poses and sampled stations are not continuous or
+physical evidence. `assembly.verify` returns a summary unless `detail: "full"`;
+`--strict` exits 6 when a `NOT_RUN` row exists. `assembly.verifyBundle` checks the
+internal consistency of an archive (entries, digests, declarations) only: it does not
+authenticate the producer and does not recompute geometry evidence.
+
+### Knowledge group and the knowledge root
+
+`src/lib/core/knowledge/` reads skills and design cases from the engine installation
+root, never from the caller's workspace and never from the current working directory.
+`AGENTSCAD_KNOWLEDGE_ROOT` relocates the corpus, and an operation's environment wins
+over the process environment. Every knowledge result states
+`knowledgeSource: "engine" | "env"` and paths relative to the knowledge root, and case
+text is marked `untrusted: true`. A missing corpus is `CAPABILITY_UNAVAILABLE` (stage
+`knowledge`, exit code 3) and appears as a `knowledge-corpus` check in `doctor`.
+
+The external agent skill lives in `agent-skills/agentscad/`, not `skills/`: the internal
+skill registry test requires every directory under `skills/` to be declared in
+`skills/manifest.json`, and an external integration skill must stay distinct from the
+internal prompt skills. The verification record for these interfaces is
+[Agent integration](./AGENT_INTEGRATION.md).
+
 ## Assembly ZIP integrity verification
 
 After downloading a generated assembly ZIP, run:

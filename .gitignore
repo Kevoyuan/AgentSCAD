@@ -22,6 +22,8 @@ node_modules
 
 # production
 /build
+# local distributable (scripts/package/build-distribution.ts)
+/dist/
 
 # misc
 .DS_Store

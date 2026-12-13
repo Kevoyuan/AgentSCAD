@@ -107,6 +107,27 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 
 [完整评测报告](../BENCHMARK_REPORT.md) · [复现命令](../../bench/README.md) · [证据范围](../EVIDENCE_MODEL.md) · [失败案例](../FAILURE_ATLAS.md)
 
+## 在编码智能体中调用 AgentSCAD
+
+同一套 CAD 引擎也能脱离工作台，在 [Bun](https://bun.sh) 下的仓库副本中运行：
+
+- **CLI** —— `bun run agentscad` 运行 `src/cli/agentscad.ts`。
+- **MCP stdio 服务** —— `bun run agentscad:mcp` 运行 `src/mcp/server.ts`。
+- **TypeScript SDK** —— `src/sdk/index.ts` 导出 `createAgentSCAD`。
+
+```bash
+bun run agentscad -- doctor --json
+bun run agentscad -- render model.scad --out out --json
+bun run agentscad -- verify --spec examples/verify/two-part-hinge/verify.json --out report.json
+bun run agentscad -- cases search hinge --limit 5 --json
+```
+
+三种接口调用同一个核心操作并返回同一种响应结构。直接、装配和知识操作都不需要数据库、网络、模型调用或浏览器。`agentscad` 这个 npm 包尚未发布，因此不存在 `npx agentscad`。
+
+另有本地分发包：`bun scripts/package/build-distribution.ts` 会打出 `dist/agentscad-<version>.tgz`，`npm install ./dist/agentscad-<version>.tgz` 可在仓库外安装 `agentscad` CLI、`agentscad-mcp` 服务和 `agentscad/sdk`（仅支持 Bun，未发布）。远程 MCP 默认关闭，启用方式见 [REMOTE_MCP](../integrations/REMOTE_MCP.md)。
+
+[CLI](../integrations/CLI.md) · [SDK](../integrations/SDK.md) · [MCP](../integrations/MCP.md) · [示例](../integrations/EXAMPLES.md) · [智能体技能](../integrations/AGENT_SKILL.md) · [远程 MCP](../integrations/REMOTE_MCP.md) · [打包](../integrations/PACKAGING.md) · [安全边界](../integrations/SECURITY.md) · [集成验证记录](../AGENT_INTEGRATION.md)
+
 ## 开发与贡献
 
 基于 Next.js、React、TypeScript 和 Three.js，使用原生 OpenSCAD 或 WASM 渲染。托管部署使用 PostgreSQL 和 Vercel Blob。

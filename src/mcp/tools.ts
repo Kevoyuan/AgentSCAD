@@ -1,0 +1,349 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  compactResponse,
+  OPERATIONS,
+  type AgentScadResponse,
+  type OperationName,
+} from "@/lib/core/contracts";
+import { runOperation } from "@/lib/core/run-operation";
+import { resolveWorkspacePath } from "@/lib/core/workspace/paths";
+import { readEngineVersion } from "@/lib/core/runtime/operations";
+
+/**
+ * The MCP tool layer, shared by the stdio server and the remote server.
+ *
+ * A transport owns no CAD logic: every tool calls `runOperation`, so the
+ * remote transport reuses the same handlers, schemas and annotations. The
+ * caller may narrow the exposed operation list (a remote token does that with
+ * its scopes) and may inject its own `run` function to enforce a budget and
+ * write an audit entry around every call.
+ */
+
+export const TOOL_NAMES: Partial<Record<OperationName, string>> = {
+  "capabilities": "agentscad_capabilities",
+  "doctor": "agentscad_doctor",
+  "version": "agentscad_version",
+  "tools.list": "agentscad_tools_list",
+  "tools.schema": "agentscad_tools_schema",
+  "compile": "cad_compile",
+  "render": "cad_render",
+  "inspect": "cad_inspect",
+  "validate": "cad_validate",
+  "preview": "cad_preview",
+  "parameters.extract": "cad_parameters",
+  "parameters.update": "cad_edit_parameters",
+  "rebuild": "cad_rebuild",
+  "export": "cad_export",
+  "drawing.inspect": "cad_drawing_inspect",
+  "drawing.extrude": "cad_drawing_extrude",
+  "assembly.inspect": "cad_inspect_assembly",
+  "assembly.verify": "cad_verify_assembly",
+  "assembly.verifyBundle": "cad_verify_bundle",
+  "assembly.collision": "cad_check_collision",
+  "assembly.clearance": "cad_check_clearance",
+  "assembly.motion": "cad_check_motion",
+  "assembly.removal": "cad_check_removal",
+  "assembly.toolAccess": "cad_check_tool_access",
+  "skill.list": "cad_list_skills",
+  "skill.get": "cad_get_skill",
+  "case.search": "cad_search_cases",
+  "case.get": "cad_get_case",
+  "case.apply": "cad_apply_case",
+  "case.toSkill": "cad_case_to_skill",
+  "memory.list": "cad_list_memory",
+  "memory.export": "cad_export_memory",
+  "memory.import": "cad_import_memory",
+  "job.create": "cad_create",
+  "job.get": "cad_job_status",
+  "job.list": "cad_job_list",
+  "job.cancel": "cad_job_cancel",
+  "job.logs": "cad_job_logs",
+  "job.edit": "cad_job_edit",
+  "job.artifacts": "cad_job_artifacts",
+  "job.process": "cad_job_run",
+  "job.clarify": "cad_job_clarify",
+  "job.repair": "cad_job_repair",
+  "job.visualRepair": "cad_visual_repair",
+  "version.list": "cad_history",
+  "version.get": "cad_get_version",
+  "version.compare": "cad_compare_versions",
+  "version.restore": "cad_restore_version",
+  "outcome.accept": "cad_accept_job",
+  "outcome.reject": "cad_reject_job",
+  "evidence.get": "cad_get_evidence",
+  "evidence.export": "cad_export_evidence",
+};
+
+export const READ_ONLY = new Set<OperationName>([
+  "capabilities",
+  "doctor",
+  "version",
+  "tools.list",
+  "tools.schema",
+  "inspect",
+  "validate",
+  "parameters.extract",
+  "assembly.inspect",
+  "assembly.verifyBundle",
+  "assembly.collision",
+  "assembly.clearance",
+  "assembly.motion",
+  "assembly.removal",
+  "assembly.toolAccess",
+  "skill.list",
+  "skill.get",
+  "case.search",
+  "case.get",
+  "memory.list",
+  "job.get",
+  "job.list",
+  "job.logs",
+  "job.artifacts",
+  "version.list",
+  "version.get",
+  "version.compare",
+  "evidence.get",
+]);
+
+/**
+ * Tools that write only when the caller names an output path, and never replace
+ * an existing file without an explicit overwrite flag. They are not read-only,
+ * and they are not destructive either.
+ */
+export const WRITES_ON_REQUEST = new Set<OperationName>(["preview", "assembly.verify"]);
+
+export const PROFILES: Record<string, OperationName[]> = {
+  core: ["capabilities", "doctor", "version", "tools.list", "tools.schema"],
+  modeling: [
+    "capabilities",
+    "doctor",
+    "version",
+    "tools.list",
+    "tools.schema",
+    "compile",
+    "render",
+    "preview",
+    "parameters.extract",
+    "parameters.update",
+    "rebuild",
+    "export",
+    "drawing.inspect",
+    "drawing.extrude",
+  ],
+  verification: [
+    "capabilities",
+    "doctor",
+    "version",
+    "tools.list",
+    "tools.schema",
+    "inspect",
+    "validate",
+    "export",
+    "drawing.inspect",
+    "drawing.extrude",
+    "assembly.inspect",
+    "assembly.verify",
+    "assembly.verifyBundle",
+    "assembly.collision",
+    "assembly.clearance",
+    "assembly.motion",
+    "assembly.removal",
+    "assembly.toolAccess",
+  ],
+  agent: [
+    "capabilities",
+    "doctor",
+    "version",
+    "tools.list",
+    "tools.schema",
+    "skill.list",
+    "skill.get",
+    "case.search",
+    "case.get",
+    "case.apply",
+    "case.toSkill",
+    "memory.list",
+    "memory.export",
+    "memory.import",
+    "job.create",
+    "job.get",
+    "job.list",
+    "job.cancel",
+    "job.logs",
+    "job.artifacts",
+    "job.clarify",
+    "job.repair",
+    "job.visualRepair",
+    "version.list",
+    "version.compare",
+    "version.restore",
+    "evidence.get",
+    "evidence.export",
+  ],
+  full: Object.keys(TOOL_NAMES) as OperationName[],
+};
+
+export const MAX_TEXT_BYTES = 256 * 1024;
+export const MAX_BINARY_BYTES = 1024 * 1024;
+const TEXT_EXTENSIONS = new Set([".scad", ".json", ".step", ".stp", ".txt", ".md", ".off", ".wrl", ".dxf", ".svg"]);
+const MIME_BY_EXTENSION: Record<string, string> = {
+  ".png": "image/png",
+  ".stl": "model/stl",
+  ".step": "model/step",
+  ".stp": "model/step",
+  ".3mf": "model/3mf",
+  ".scad": "text/plain",
+  ".json": "application/json",
+};
+
+export type RunOperationFn = (
+  operation: OperationName,
+  args: unknown,
+  signal?: AbortSignal,
+) => Promise<AgentScadResponse<unknown>>;
+
+export interface McpServerOptions {
+  /** Absolute workspace root every path is resolved against. */
+  workspace: string;
+  /** Explicit operation list; defaults to the profile's list. */
+  operations?: readonly OperationName[];
+  profile?: string;
+  /** Injected execution path; defaults to the shared runner. */
+  run?: RunOperationFn;
+  /** Register the workspace file resource (default true). */
+  resources?: boolean;
+  maxTextBytes?: number;
+  maxBinaryBytes?: number;
+}
+
+export function profileOperations(profile: string): OperationName[] {
+  const list = PROFILES[profile];
+  if (!list) {
+    throw new Error(
+      "Unknown profile " + profile + ". Use one of: " + Object.keys(PROFILES).join(", ") + ".",
+    );
+  }
+  return list;
+}
+
+export function toolResult(response: AgentScadResponse<unknown>) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(compactResponse(response)) }],
+    isError: response.errors.length > 0,
+  };
+}
+
+export async function createAgentScadMcpServer(options: McpServerOptions): Promise<McpServer> {
+  const workspace = path.resolve(options.workspace);
+  const operations = options.operations ?? profileOperations(options.profile ?? "modeling");
+  const run: RunOperationFn =
+    options.run ??
+    ((operation, args, signal) =>
+      runOperation(operation, args ?? {}, {
+        workspace,
+        ...(signal ? { signal } : {}),
+      }));
+  const maxTextBytes = options.maxTextBytes ?? MAX_TEXT_BYTES;
+  const maxBinaryBytes = options.maxBinaryBytes ?? MAX_BINARY_BYTES;
+
+  const server = new McpServer({
+    name: "agentscad",
+    version: await readEngineVersion(),
+  });
+
+  for (const operation of operations) {
+    const toolName = TOOL_NAMES[operation];
+    if (!toolName) continue;
+    const definition = OPERATIONS[operation];
+    const readOnly = READ_ONLY.has(operation);
+    const writesOnRequest = WRITES_ON_REQUEST.has(operation);
+    server.registerTool(
+      toolName,
+      {
+        title: definition.summary,
+        description:
+          definition.summary +
+          (definition.limitations ? " Limitations: " + definition.limitations.join(" ") : "") +
+          (definition.group === "knowledge"
+            ? " Reads the engine knowledge corpus (relocate it with AGENTSCAD_KNOWLEDGE_ROOT); result paths are relative to that corpus, not to the workspace."
+            : " Paths are resolved inside the workspace.") +
+          " Returns the AgentSCAD response envelope as JSON text.",
+        inputSchema: definition.input,
+        annotations: {
+          readOnlyHint: readOnly,
+          destructiveHint: !readOnly && !writesOnRequest,
+          idempotentHint: readOnly || writesOnRequest,
+          openWorldHint: false,
+        },
+      },
+      async (args: unknown, extra: { signal?: AbortSignal }) => {
+        const response = await run(operation, args ?? {}, extra.signal);
+        return toolResult(response);
+      },
+    );
+  }
+
+  if (options.resources !== false) {
+    server.registerResource(
+      "workspace-file",
+      new ResourceTemplate("agentscad://file/{+path}", {
+        list: async () => {
+          const directory = path.join(workspace, ".agentscad", "out");
+          const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
+          const resources = await Promise.all(
+            entries
+              .filter((entry) => entry.isFile())
+              .slice(0, 100)
+              .map(async (entry) => {
+                const stat = await fs.stat(path.join(directory, entry.name)).catch(() => null);
+                return {
+                  uri: "agentscad://file/.agentscad/out/" + entry.name,
+                  name: entry.name,
+                  mimeType: MIME_BY_EXTENSION[path.extname(entry.name).toLowerCase()],
+                  ...(stat ? { size: stat.size } : {}),
+                };
+              }),
+          );
+          return { resources };
+        },
+      }),
+      {
+        title: "Workspace file",
+        description:
+          "Read a file inside the AgentSCAD workspace. Text up to 256 KB, binary up to 1 MB. " +
+          "Larger artifacts are referenced by path instead of being inlined.",
+      },
+      async (uri, variables) => {
+        const requested = Array.isArray(variables.path) ? variables.path.join("/") : String(variables.path ?? "");
+        const filePath = await resolveWorkspacePath({ workspace }, requested, { mustExist: true });
+        const stat = await fs.stat(filePath);
+        const extension = path.extname(filePath).toLowerCase();
+        const mimeType = MIME_BY_EXTENSION[extension] ?? (TEXT_EXTENSIONS.has(extension) ? "text/plain" : "application/octet-stream");
+        if (TEXT_EXTENSIONS.has(extension)) {
+          if (stat.size > maxTextBytes) {
+            throw new Error("File is " + stat.size + " bytes; the text limit is " + maxTextBytes + ".");
+          }
+          return {
+            contents: [{ uri: uri.href, mimeType, text: await fs.readFile(filePath, "utf8") }],
+          };
+        }
+        if (stat.size > maxBinaryBytes) {
+          throw new Error("File is " + stat.size + " bytes; the binary limit is " + maxBinaryBytes + ".");
+        }
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType,
+              blob: (await fs.readFile(filePath)).toString("base64"),
+            },
+          ],
+        };
+      },
+    );
+  }
+
+  return server;
+}

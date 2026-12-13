@@ -26,6 +26,22 @@ The CAD skills are Markdown prompt contracts and reference material, not separat
 
 A saved case skill is a parameterized template in the current browser. The Composer can suggest it for a similar request. Attaching the reference sends an example with the job. `resolveCaseSkill` checks the stored name and example before including them as reference material. Saving a case leaves the repository skill files unchanged. See [memory](./MEMORY.md).
 
+## External agent skill and the knowledge corpus
+
+`agent-skills/agentscad/` is the integration skill for external coding agents. It
+documents the headless CLI, SDK and MCP surfaces rather than the internal generation
+prompts. It is deliberately not under `skills/`: the internal skill registry test
+requires every directory under `skills/` to be declared in `skills/manifest.json`, and
+an external integration skill must stay distinct from the internal prompt skills.
+
+The knowledge operations (`skill.list`, `skill.get`, `case.search`, `case.get`) are
+read-only and resolve skills and design cases from the engine installation root, never
+from the caller's workspace or the current working directory. `AGENTSCAD_KNOWLEDGE_ROOT`
+relocates the corpus, and every result states `knowledgeSource: "engine" | "env"` with
+paths relative to that root. Documents are capped at 64 KiB, case text is marked
+`untrusted: true`, and `case.search` ranks examples and patterns only: a recorded
+failure can be read with `case.get`, but it is not ranked.
+
 ## Skill Boundary
 
 Skills describe how a model should reason about CAD generation, repair, visual review, and library usage. A skill affects behavior only when a code path explicitly loads or injects it.

@@ -53,6 +53,8 @@ const JobCompare = dynamic(() => import('@/components/cad/job-compare').then(m =
 import { useWorkspaceState } from './useWorkspaceState'
 import { JobListPanel } from './JobListPanel'
 import { ViewerPanel } from './ViewerPanel'
+import { WatchViewportPanel } from './watch/WatchViewportPanel'
+import { useWatchTarget } from './watch/useWatchBridge'
 import { InspectorPanel } from './InspectorPanel'
 import { SettingsSheet, type SettingsTab } from './SettingsSheet'
 import { LanguageSelect } from '@/components/cad/language-panel'
@@ -172,6 +174,14 @@ export function MainWorkspace() {
   const { t } = useI18n()
 
   const state = useWorkspaceState()
+
+  /*
+   * Watch mode: `agentscad watch <file> --open` sends the browser here with
+   * ?watch=<bridgeUrl>&source=<path>. When a loopback bridge is named, the
+   * viewport subscribes to it instead of showing the selected job; everything
+   * else in the workspace keeps working.
+   */
+  const watch = useWatchTarget()
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers')
   const [providerRevision, setProviderRevision] = useState(0)
   const [cases, setCases] = useState(false)
@@ -1423,6 +1433,14 @@ export function MainWorkspace() {
               draggable={false}
               bodyClassName="h-full p-0"
             >
+              {watch.target || watch.error ? (
+                <WatchViewportPanel
+                  target={watch.target}
+                  configError={watch.error}
+                  viewCommand={{ azimuth: camera.azimuth, elevation: camera.elevation, nonce: viewNonce, fit: fitNonce }}
+                  onViewChange={handleViewChange}
+                />
+              ) : (
               <ViewerPanel
                 viewCommand={{ azimuth: camera.azimuth, elevation: camera.elevation, nonce: viewNonce, fit: fitNonce }}
                 onViewChange={handleViewChange}
@@ -1449,6 +1467,7 @@ export function MainWorkspace() {
                 hasParts={state.allJobs.length > 0}
                 failureActionIsSolid={failureActionIsSolid}
               />
+              )}
             </Module>
           )}
 

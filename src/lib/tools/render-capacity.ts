@@ -1,10 +1,13 @@
-import {
-  BlobNotFoundError,
-  del,
-  head,
-  list,
-  put,
-} from "@vercel/blob";
+type BlobModule = typeof import("@vercel/blob");
+let blobModule: Promise<BlobModule> | null = null;
+/**
+ * @vercel/blob is optional: it is needed only for the serverless render
+ * capacity control, so it is loaded on first use instead of at module load.
+ */
+function blob(): Promise<BlobModule> {
+  blobModule ??= import("@vercel/blob");
+  return blobModule;
+}
 import { isEphemeralRuntime } from "@/lib/runtime-environment";
 
 const MAX_SERVERLESS_RENDERS_PER_MINUTE = 20;
@@ -52,11 +55,11 @@ export async function claimRenderCapacitySlot(
 
 async function cleanupExpiredCapacitySlots(now: number): Promise<void> {
   try {
-    const result = await list({ prefix: CONTROL_PREFIX, limit: 1000 });
+    const result = await (await blob()).list({ prefix: CONTROL_PREFIX, limit: 1000 });
     const expired = result.blobs
       .filter((blob) => blob.uploadedAt.getTime() < now - 2 * 60_000)
       .map((blob) => blob.pathname);
-    if (expired.length > 0) await del(expired);
+    if (expired.length > 0) await (await blob()).del(expired);
   } catch (error) {
     console.warn("Unable to clean expired render capacity slots:", error);
   }
@@ -73,7 +76,7 @@ export async function enforceServerlessRenderCapacity(): Promise<void> {
   const now = Date.now();
   const claimedSlot = await claimRenderCapacitySlot(
     async (pathname) => {
-      await put(pathname, "1", {
+      await (await blob()).put(pathname, "1", {
         access: "public",
         addRandomSuffix: false,
         allowOverwrite: false,
@@ -84,10 +87,10 @@ export async function enforceServerlessRenderCapacity(): Promise<void> {
     MAX_SERVERLESS_RENDERS_PER_MINUTE,
     async (pathname) => {
       try {
-        await head(pathname);
+        await (await blob()).head(pathname);
         return true;
       } catch (error) {
-        if (error instanceof BlobNotFoundError) {
+        if (error instanceof (await blob()).BlobNotFoundError) {
           return false;
         }
         throw error;

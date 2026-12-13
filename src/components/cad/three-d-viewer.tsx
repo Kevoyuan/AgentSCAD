@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Job, parseJSON, safeNum } from './types'
 import { ViewerControls, useViewerControls } from './viewer-controls'
 import { applyStlDisplayColors } from './stl-display-colors'
+import { cameraPositionForSnapshot, snapshotFromCamera, type CameraSnapshot } from './workspace/watch/camera-preserve'
 import { useTheme } from 'next-themes'
 
 // ─── Rounded Rectangle Shape ──────────────────────────────────────────────────
@@ -418,11 +419,20 @@ export function ThreeDViewer({
   hasStl,
   viewCommand,
   onViewChange,
+  preserveCamera,
 }: {
   job: Job
   onDownloadStl?: () => void
   isDownloadingStl?: boolean
   hasStl?: boolean
+  /*
+   * Watch mode swaps the mesh on every accepted generation, and a rebuild of this
+   * scene would otherwise be born on the canonical isometric stop at the fitted
+   * distance. With this set the direction the user is watching from and their
+   * zoom relative to the fitted framing survive the swap. Off by default, so no
+   * existing viewport changes behaviour.
+   */
+  preserveCamera?: boolean
   /* DESIGN.md section 4: the ViewCube and the viewport share one camera. The cube
      cannot own orientation, so the camera is commanded from outside. */
   viewCommand?: ViewCommand | null
@@ -472,6 +482,12 @@ export function ThreeDViewer({
   const lastFitRef = useRef<number>(0)
   const reportRef = useRef(onViewChange)
   reportRef.current = onViewChange
+
+  /* Read through a ref so the geometry effect does not re-run when the flag flips. */
+  const preserveCameraRef = useRef(preserveCamera ?? false)
+  preserveCameraRef.current = preserveCamera ?? false
+  const cameraSnapshotRef = useRef<CameraSnapshot | null>(null)
+  const fitDistanceRef = useRef<number>(0)
 
   /* ViewCube -> camera: the cube only ever commands, it never owns orientation.
      Declared with the other hooks, above every early return. */
@@ -698,7 +714,10 @@ export function ThreeDViewer({
         controls.addEventListener('change', () => {
           const cam = cameraRef.current
           const target = controls.target
-          if (!cam || !target || !reportRef.current) return
+          if (!cam || !target) return
+          const snapshot = snapshotFromCamera(cam.position, target, fitDistanceRef.current)
+          if (snapshot) cameraSnapshotRef.current = snapshot
+          if (!reportRef.current) return
           const dx = cam.position.x - target.x
           const dy = cam.position.y - target.y
           const dz = cam.position.z - target.z
@@ -878,6 +897,31 @@ export function ThreeDViewer({
         // otherwise long phone-case models disappear into the background.
         const fitted = fitCameraToObject(THREE, camera, controls, mainGroup, { width: w, height: h })
         recordViewportFit(mountRef.current, fitted)
+        fitDistanceRef.current = fitted.dist
+
+        /*
+         * Preserve the camera across a geometry swap (watch mode). The part is
+         * re-framed - a model that grew must still fit the safe rectangle - but it
+         * is seen from the direction the user was watching from, at the same zoom
+         * relative to that framing. The snapshot is kept on the ref, so it survives
+         * the teardown this effect performs when the mesh URL changes.
+         */
+        const carried = preserveCameraRef.current ? cameraSnapshotRef.current : null
+        if (carried) {
+          const restored = cameraPositionForSnapshot(fitted.center, fitted.dist, carried, {
+            min: controls.minDistance,
+            max: controls.maxDistance,
+          })
+          camera.position.set(restored.x, restored.y, restored.z)
+          camera.up.set(0, 1, 0)
+          camera.lookAt(controls.target)
+          controls.update()
+          cameraSnapshotRef.current = snapshotFromCamera(camera.position, controls.target, fitted.dist) ?? carried
+          reportRef.current?.({
+            azimuth: carried.azimuth,
+            elevation: carried.elevation,
+          })
+        }
         scene.fog = new THREE.Fog(
           fieldToken('--shell-canvas-deep', fieldIsDark ? 0x0E0D0C : 0xEDE9E1),
           Math.max(fitted.dist * 1.6, fitted.maxDim * 2.2, 220),

@@ -83,7 +83,15 @@ export const STALE_REPAIR_LEASE_MS = 6 * 60_000;
  * AGENTSCAD_MAX_AUTO_REPAIRS=60. The hard cap prevents a misconfigured run
  * from spending an unbounded number of model calls.
  */
-export function resolveMaxAutoRepairs(env: Record<string, string | undefined> = process.env): number {
+export function resolveMaxAutoRepairs(
+  env: Record<string, string | undefined> = process.env,
+  jobMaxRepairs?: number | null,
+): number {
+  // A job-level budget (job.create maxRepairs) wins over the environment
+  // default: the caller was explicit, and job.repair enforces the same limit.
+  if (typeof jobMaxRepairs === "number" && Number.isInteger(jobMaxRepairs) && jobMaxRepairs >= 0) {
+    return Math.min(jobMaxRepairs, 60);
+  }
   const raw = env.AGENTSCAD_MAX_AUTO_REPAIRS;
   if (raw === undefined || raw.trim() === "") return 1;
   const trimmed = raw.trim();
@@ -96,6 +104,30 @@ export function resolveMaxAutoRepairs(env: Record<string, string | undefined> = 
 }
 
 export { isBenchmarkModelBlocker };
+
+/**
+ * Headless settings recorded by job.create on the JOB_CREATED log entry.
+ *
+ * They are read from the log rather than a column so an existing database
+ * needs no migration, and so a browser-created job keeps its behaviour.
+ */
+export interface JobCreationSettings {
+  noWeb: boolean;
+  maxRepairs: number | null;
+}
+
+export function readJobCreationSettings(logs: string | null | undefined): JobCreationSettings {
+  try {
+    const first = (JSON.parse(logs ?? "[]") as Array<Record<string, unknown>>)[0];
+    if (!first || first.event !== "JOB_CREATED") return { noWeb: false, maxRepairs: null };
+    return {
+      noWeb: first.noWeb === true,
+      maxRepairs: typeof first.maxRepairs === "number" ? first.maxRepairs : null,
+    };
+  } catch {
+    return { noWeb: false, maxRepairs: null };
+  }
+}
 
 /** A bounded output cut-off is retryable: the next step can ask for a smaller patch. */
 export function isRetryableRepairError(error: unknown): boolean {
@@ -230,6 +262,13 @@ async function runCadJob(
     throw new Error(`Job not found with id: ${jobId}`);
   }
   restoreJobEffort(job.executionLogs);
+  const jobSettings = readJobCreationSettings(job.executionLogs);
+  // noWeb disables both research paths: the pre-intake stage and the
+  // combined-turn research tool. The environment override is a second guard so
+  // no other caller of the research tool can dial out for this job.
+  const researchEnv = jobSettings.noWeb
+    ? { ...process.env, AGENTSCAD_WEB_RESEARCH: "off" }
+    : undefined;
   // Benchmark-only: do not let the legacy assembly contract gate block a
   // geometry/feature measurement. Production behavior stays unchanged.
   const benchmarkGeometryOnly = process.env.AGENTSCAD_BENCHMARK_GEOMETRY_ONLY === "1";
@@ -339,7 +378,12 @@ async function runCadJob(
       currentStage = "research";
       sendEvent({ state: "NEW", step: "researching", message: "Checking external references for this request..." });
       try {
-        const requestResearch = await runtime.invoke("research", { request: inputRequest, model: job.modelId, signal: executionAbort.signal });
+        const requestResearch = await runtime.invoke("research", {
+          request: inputRequest,
+          model: job.modelId,
+          signal: executionAbort.signal,
+          ...(researchEnv ? { env: researchEnv } : {}),
+        });
         const researched = requestResearch.status === "OK" || requestResearch.status === "PARTIAL";
         await updateJob({
           where: { id: jobId },
@@ -375,7 +419,7 @@ async function runCadJob(
         return null;
       }
     };
-    if (route.research) requestResearch = await research();
+    if (route.research && !jobSettings.noWeb) requestResearch = await research();
 
     sendEvent({ state: "NEW", step: "starting", message: "Starting job processing pipeline..." });
     await demoDelay();
@@ -619,7 +663,7 @@ async function runCadJob(
             generationPlanCheckpoint = createPlan();
             return generationPlanCheckpoint.plan;
           },
-          research: route.allowSearch && detectSearchBackend() ? async () => {
+          research: !jobSettings.noWeb && route.allowSearch && detectSearchBackend() ? async () => {
             requestResearch = await research();
             await assertExecution();
             currentStage = "generate";
@@ -1207,11 +1251,11 @@ async function runCadJob(
     });
     let wasRepaired = false;
 
-    if ((criticalFailures.length > 0 || visualRepairPending) && resolveMaxAutoRepairs() > 0) {
+    if ((criticalFailures.length > 0 || visualRepairPending) && resolveMaxAutoRepairs(process.env, jobSettings.maxRepairs) > 0) {
       // Validation-driven repair loop. The product default is one attempt;
       // AGENTSCAD_MAX_AUTO_REPAIRS can raise it to CADAM's 60-step ceiling.
       let currentRetryCount = job.retryCount ?? 0;
-      const maxAutoRepairs = resolveMaxAutoRepairs();
+      const maxAutoRepairs = resolveMaxAutoRepairs(process.env, jobSettings.maxRepairs);
       let repairedSuccessfully = false;
       let latestQuality = validationQuality;
       let repairConversation: Parameters<typeof cadTools.repair>[0]["conversation"];

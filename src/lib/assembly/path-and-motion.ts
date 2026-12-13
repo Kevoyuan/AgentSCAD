@@ -212,7 +212,7 @@ function resolveJoint(input: {
   return { joint: { spec, connection, axis, movingInstanceIds: [...moving], otherInstanceIds: others } };
 }
 
-function loadMeshes(spec: AssemblySpec, buffers: Record<string, Buffer>, instanceIds: string[]): { meshes: Map<string, Bvh> } | { error: string } {
+export function loadMeshes(spec: AssemblySpec, buffers: Record<string, Buffer>, instanceIds: string[]): { meshes: Map<string, Bvh> } | { error: string } {
   const byInstance = new Map<string, Bvh>();
   const cache = new Map<string, Bvh>();
   for (const instanceId of instanceIds) {
@@ -252,7 +252,7 @@ interface PoseVerdict {
   tolerated: number;
 }
 
-function evaluatePose(options: {
+export function evaluatePose(options: {
   spec: AssemblySpec;
   meshes: Map<string, Bvh>;
   movingInstanceIds: string[];
