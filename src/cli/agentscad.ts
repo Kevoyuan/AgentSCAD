@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import path from "node:path";
 import { readFileSync } from "node:fs";
 import {
   AgentScadError,
@@ -45,8 +46,13 @@ Direct CAD (no model call, no database, no network):
   agentscad export <file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>]
                         [--step-schema AP214|AP203] [--product-name <name>] [--overwrite]
 
-Drawing input (deterministic, no model call):
+Drawing and STEP input (local Python setup required for build and step):
+  agentscad drawing build <image> [--hint <text>] [--no-repair] [--out <new-dir>]
+  agentscad step inspect <file.step|file.stp>
+  agentscad step edit <file.step|file.stp> "<instruction>" [--no-vision] [--out <new-dir>]
+    Build and edit support --provider <id> and --model <id>. Edit can send views on ambiguous matches.
   agentscad drawing inspect <file>
+  agentscad drawing interpret <image> [--draft] [--provider <id>] [--model <id>] [--hint <text>]
   agentscad drawing extrude <file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>]
                                      [--center] [--scale <n>] [--no-preview] [--overwrite]
 
@@ -124,6 +130,9 @@ const BOOLEAN_FLAGS = new Set([
   "strict",
   "dry-run",
   "overwrite",
+  "draft",
+  "no-vision",
+  "no-repair",
   "no-preview",
   "no-web",
   "recheck",
@@ -435,12 +444,41 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           ...(has(args, "overwrite") ? { overwrite: true } : {}),
         },
       };
+    case "step": {
+      const file = requirePositional(args, 2, "a STEP file");
+      if (args.positionals[1] === "inspect") return {operation:"step.inspect",input:{path:file}};
+      if (args.positionals[1] !== "edit") throw new UsageError("Use step inspect or step edit.");
+      return {operation:"step.edit",input:{
+        path:file, instruction:requirePositional(args,3,"an edit instruction"),
+        outputDirectory:flag(args,"out"), model:flag(args,"model"), provider:flag(args,"provider"),
+        vision:!has(args,"no-vision"),
+      }};
+    }
     case "drawing": {
-      const sub = requirePositional(args, 1, "a subcommand (inspect | extrude)");
+      if (args.positionals[1] === "build") {
+        return {operation:"drawing.build",input:{
+          path:requirePositional(args,2,"a drawing image"),hint:flag(args,"hint"),
+          outputDirectory:flag(args,"out"),model:flag(args,"model"),provider:flag(args,"provider"),
+          repair:!has(args,"no-repair"),
+        }};
+      }
+      const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude)");
       if (sub === "inspect") {
         return {
           operation: "drawing.inspect",
           input: { path: requirePositional(args, 2, "a drawing file") },
+        };
+      }
+      if (sub === "interpret") {
+        return {
+          operation: "drawing.interpret",
+          input: {
+            path: requirePositional(args, 2, "a drawing image"),
+            provider: flag(args, "provider"),
+            model: flag(args, "model"),
+            hint: flag(args, "hint"),
+            draft: has(args, "draft"),
+          },
         };
       }
       if (sub === "extrude") {
@@ -820,6 +858,14 @@ async function main(): Promise<number> {
   }
 
   const args = parseArgs(argv);
+  // The installed launcher starts Bun in its own runtime directory.
+  const caller = process.env.AGENTSCAD_CALLER_DIRECTORY;
+  if (caller) {
+    args.flags.workspace = [path.resolve(caller, flag(args, "workspace") ?? ".")];
+    const from = flag(args, "from");
+    if (from) args.flags.from = [path.resolve(caller, from)];
+    delete process.env.AGENTSCAD_CALLER_DIRECTORY;
+  }
   const json = has(args, "json");
   const quiet = has(args, "quiet");
   const strict = has(args, "strict");

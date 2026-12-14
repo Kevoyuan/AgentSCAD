@@ -1,0 +1,81 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from build123d import Box, Cylinder, Pos, export_step
+from edit import edit, slot_openings
+
+
+class EditingTest(unittest.TestCase):
+    def check_edit(self, shape, request, expected):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "input.step"
+            export_step(shape, path)
+            original = path.read_bytes()
+            edit(path, request, folder)
+            self.assertEqual(original, path.read_bytes())
+            self.assertTrue((folder / "output.step").exists())
+            report = json.loads((folder / "report.json").read_text())
+            self.assertAlmostEqual(report["measured"], expected, places=4)
+            self.assertLess(report["outsideChangeMm3"], 0.001)
+
+    def test_slot(self):
+        from build123d import SlotOverall, extrude
+
+        shape = Box(40, 40, 10) - extrude(SlotOverall(22, 6), amount=20, both=True)
+        slots = list(slot_openings(shape))
+        self.assertEqual(len(slots), 2)
+        self.assertAlmostEqual(slots[0]["length"], 22)
+        self.assertAlmostEqual(slots[0]["width"], 6)
+
+    def test_faceted_bore(self):
+        from build123d import RegularPolygon, extrude
+
+        shape = Box(50, 30, 5) - extrude(
+            RegularPolygon(radius=6, side_count=24), amount=10, both=True
+        )
+        self.check_edit(shape, "Shrink the diameter of the largest bore by 2mm.", 10)
+
+    def test_resize(self):
+        shape = Box(40, 40, 10) - Cylinder(6, 20)
+        self.check_edit(shape, "Shrink the diameter of the largest bore by 5mm.", 7)
+        self.check_edit(
+            shape, "Widen the central bore along the Z axis by 2mm in diameter.", 14
+        )
+
+    def test_extend(self):
+        self.check_edit(
+            Box(30, 20, 10) - Cylinder(3, 20),
+            "Extend the furthest surface in the +Z direction by 10 mm.",
+            15,
+        )
+
+    def test_remove(self):
+        shape = (
+            Box(60, 40, 10)
+            - Pos(-10, 0, 0) * Cylinder(3, 20)
+            - Pos(10, 0, 0) * Cylinder(3, 20)
+        )
+        self.check_edit(
+            shape,
+            "On the furthest face in the +Z direction, remove these two holes.",
+            0,
+        )
+
+    def test_spacing(self):
+        shape = (
+            Box(60, 40, 10)
+            - Pos(-10, 0, 0) * Cylinder(3, 20)
+            - Pos(10, 0, 0) * Cylinder(3, 20)
+        )
+        self.check_edit(
+            shape,
+            "Two holes with axes collinear with Z aligned along the X axis. Increase their spacing from 20mm apart to 30mm apart.",
+            30,
+        )
+        with self.assertRaisesRegex(ValueError, "found 2"):
+            self.check_edit(
+                shape, "Increase the diameter of the largest bore by 1mm.", 7
+            )

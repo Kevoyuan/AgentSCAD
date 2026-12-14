@@ -1,20 +1,26 @@
 # agentscad CLI
 
-The unified headless CLI. Every command runs a shared core operation and prints the
-shared response envelope. Nothing in the CLI calls a model, opens a network connection
-or needs a database.
+The CLI shares its operations and JSON response format with the core engine.
+Drawing generation and optional visual fallback use model providers. Managed jobs use SQLite.
 
 ## Running it
 
-From a checkout, before any npm publication:
+Install from the checkout on macOS or Linux with Python 3, Bun, uv and OpenSCAD on PATH.
 
 ```bash
-bun run agentscad -- --help
-bun run agentscad -- doctor --json
+python3 scripts/package/install-cli.py
+agentscad --version
+agentscad doctor --json
 ```
 
-`npx agentscad` is a future target: the `agentscad` package name is not published
-(registry returns 404). Node compatibility is untested; the CLI runs under Bun.
+The installer creates a snapshot in `~/.local/share/agentscad` and places the
+launcher in `~/.local/bin`. Add that directory to PATH if needed. Run the
+installer again after changing the source. It preserves the CLI database and
+provider settings. The checkout and installed CLI use separate databases and
+settings. Export provider credentials such as `DEEPSEEK_API_KEY` in your shell.
+Bun starts in the installed runtime, while input paths, output paths and
+relative `--workspace` values use the caller's directory. The source entry point
+`bun run agentscad -- --help` remains available for development.
 
 From the local distributable (see [PACKAGING.md](./PACKAGING.md)), after
 `npm install ./agentscad-<version>.tgz`, the same CLI runs as `npx agentscad` from
@@ -48,10 +54,45 @@ the install directory. That package is Bun-only and unpublished.
 | `agentscad rebuild <file|-> [--set k=v]... [--out <dir>] [--name <base>] [--no-preview]` | `rebuild` |
 | `agentscad export <file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>] [--step-schema AP214|AP203] [--product-name <name>] [--overwrite]` | `export` |
 
-### Drawing input
+### Drawing and STEP input
+
+The user installer includes the Python runtime. For development from source, install the [Composer dependencies](../../README.md#import-a-drawing-or-edit-a-step-file) or set `AGENTSCAD_CAD_PYTHON`. Use `--workspace <directory>` to select a different root for relative file paths.
+
+```bash
+agentscad drawing build plate.png --hint "Dimensions in mm" --out plate-build --no-repair --json
+agentscad step inspect plate-build/model.step --json
+agentscad step edit plate-build/model.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out smaller-bore --json
+```
+
+Build and edit require a new output directory. Defaults are the filename stem
+followed by `-build` or `-edit`. Results include model.step, model.stl and
+summary.json. Build adds model.scad. Review `reviewRequired` and the diagnostics
+before using a result. The checker reads the exported solid locally.
+Use trusted drawings because build executes generated OpenSCAD.
+
+Build defaults to DeepSeek Flash with up to one repair. Set `--provider` and
+`--model` to select another configured vision model. The same options apply
+to the optional visual fallback for ambiguous STEP edits, which sends part
+views and candidate dimensions to the provider. Use `--no-vision` for offline
+editing. STEP inspection runs locally. For planar faceted models, matching regular
+openings with at least 12 sides on opposite faces are treated as possible
+bores. Their diameter uses the circumscribed circle. Resizing replaces that
+polygonal bore with a circular one. Inspect the reported facet count first. The CLI caches model results under
+`.agentscad/cli-cache`. Repeated requests can reuse the cache with a new
+output directory.
+
+
+With `DEEPSEEK_API_KEY` configured, use `agentscad drawing interpret part.png --provider env-deepseek --draft --json`.
+This defaults to `deepseek-flash` with thinking disabled. The optional draft adds
+`result.scad` to the same response. Review this untrusted source before rendering.
+Use `result.usage` for provider-reported token counts when available.
 
 | Command | Operation |
 |---|---|
+| `agentscad drawing build <image> [--hint <text>] [--no-repair] [--out <new-dir>]` | `drawing.build` |
+| `agentscad step inspect <file.step>` | `step.inspect` |
+| `agentscad step edit <file.step> "<instruction>" [--no-vision] [--out <new-dir>]` | `step.edit` |
+| `agentscad drawing interpret <image> [--draft] [--provider <id>] [--model <id>] [--hint <text>]` | `drawing.interpret` |
 | `agentscad drawing inspect <file>` | `drawing.inspect` |
 | `agentscad drawing extrude <file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale n] [--no-preview]` | `drawing.extrude` |
 

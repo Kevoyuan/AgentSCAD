@@ -1,6 +1,7 @@
 'use client'
 
 import { matchReference, rememberRebuild } from './design-memory'
+import { CadImport, ImportFiles } from './CadImport'
 import { AgentTrace } from './AgentTrace'
 import { composerIntent } from './composer-intent'
 import { CaseMemory } from '../case-memory'
@@ -1746,6 +1747,7 @@ export function MainWorkspace() {
               running={state.processingJobId === selectedJobId}
               events={state.traceJobId === selectedJobId && (!state.isProcessing || state.processingJobId === selectedJobId) ? state.pipelineEvents : []}
             />}
+            {state.selectedJob?.generationPath?.startsWith('import-') && <ImportFiles key={state.selectedJob.id} job={state.selectedJob} />}
             {answer?.id === selectedJobId && <div className="mb-1 max-h-[30dvh] overflow-auto overscroll-contain rounded-md bg-[var(--shell-module-solid)] p-3 text-xs select-text whitespace-pre-wrap break-words">
               <button className="float-right px-2" aria-label={t('Close')} onClick={() => setAnswer(undefined)}>×</button>
               {answer.text}
@@ -1816,6 +1818,17 @@ export function MainWorkspace() {
               <div className={cn("flex items-center gap-1 rounded-[5px] border border-[color:var(--shell-border)] bg-[var(--shell-well)] px-1 py-1 max-[959px]:py-0 focus-within:border-[var(--shell-signal)]",
                 state.newJobModelId && "max-[959px]:flex-wrap max-[959px]:gap-y-0 max-[959px]:pt-1 max-[959px]:[&>textarea]:flex-none max-[959px]:[&>textarea]:w-full max-[959px]:[&>#build]:ml-auto"
               )}>
+                {!state.isProcessing && !isSaving && !state.isCreating && <CadImport
+                  model={state.newJobModelId} prompt={floatingPrompt}
+                  onJob={async job => {
+                    await state.loadJobs()
+                    await state.selectJob(job)
+                    state.setNewJobText('')
+                    state.setShowComposer(false)
+                    setIsSpaceHidden(false)
+                    setActiveSheet(null)
+                  }}
+                />}
                 <textarea
                   id="prompt"
                   data-composer-textarea

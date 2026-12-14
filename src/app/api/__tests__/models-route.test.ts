@@ -4,7 +4,7 @@ import {
   buildModelCatalog,
   isModelMultimodal,
   mergeModelDiscovery,
-} from "@/app/api/models/route";
+} from "@/lib/workspace-models";
 import type {
   ProviderConfig,
   PublicProviderConfig,

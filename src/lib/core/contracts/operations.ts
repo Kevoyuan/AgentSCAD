@@ -12,6 +12,13 @@ const parameterValues = z.record(identifier, scalar);
 const jobId = z.string().min(1).max(128);
 const empty = z.object({}).strict();
 
+const importFields = {
+  path: filePath,
+  outputDirectory: filePath.optional(),
+  provider: z.string().trim().min(1).max(64).optional(),
+  model: z.string().trim().min(1).max(128).optional(),
+};
+
 const sourceFields = {
   source: scadSource.optional().describe("OpenSCAD source text."),
   sourcePath: filePath.optional().describe("Path to a .scad file inside the workspace."),
@@ -252,8 +259,12 @@ const schemas = {
     overwrite: z.boolean().optional(),
   }).strict(),
 
+  "drawing.build": z.object({...importFields, hint: z.string().max(4000).optional(), repair:z.boolean().optional()}).strict(),
+  "step.inspect": z.object({path:filePath}).strict(),
+  "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000), vision:z.boolean().optional()}).strict(),
   "drawing.inspect": z.object({ path: filePath }).strict(),
   "drawing.interpret": z.object({
+    draft: z.boolean().optional(),
     path: filePath,
     provider: z.string().min(1).max(64).optional(),
     model: z.string().min(1).max(128).optional(),
@@ -514,6 +525,9 @@ const meta: Record<OperationName, Meta> = {
     limitations: ["The bundle is a copy of stored evidence: no signature and no recomputed geometry."],
   },
 
+  "drawing.build": {group:"drawing",interfaces:LOCAL_ONLY,llm:true,net:true,summary:"Build and check a drawing with the local Composer pipeline."},
+  "step.inspect": {group:"drawing",interfaces:LOCAL_ONLY,summary:"Inspect STEP solids and analytic features offline."},
+  "step.edit": {group:"drawing",interfaces:LOCAL_ONLY,summary:"Edit STEP geometry locally with optional vision fallback.", limitations:["Ambiguous targets can send views to the selected provider unless vision is false."]},
   "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },
   "drawing.interpret": {
     group: "drawing",

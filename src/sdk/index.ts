@@ -14,6 +14,7 @@ import type {
   CompileResult,
   DrawingExtrudeResult,
   DrawingInspectResult,
+  DrawingInterpretResult,
   ExportResult,
   ExtractParametersResult,
   InspectResult,
@@ -172,6 +173,10 @@ export interface AgentSCAD {
     input: OperationInput<"drawing.inspect">,
     options?: CallOptions,
   ): Promise<AgentScadResponse<DrawingInspectResult>>;
+  interpretDrawing(
+    input: OperationInput<"drawing.interpret">,
+    options?: CallOptions,
+  ): Promise<AgentScadResponse<DrawingInterpretResult>>;
   extrudeDrawing(
     input: OperationInput<"drawing.extrude">,
     options?: CallOptions,
@@ -287,6 +292,7 @@ export function createAgentSCAD(options: AgentSCADOptions = {}): AgentSCAD {
     checkToolAccess: (input, callOptions) => call<AssemblyToolAccessResult>("assembly.toolAccess", input, callOptions),
 
     inspectDrawing: (input, callOptions) => call<DrawingInspectResult>("drawing.inspect", input, callOptions),
+    interpretDrawing: (input, callOptions) => call<DrawingInterpretResult>("drawing.interpret", input, callOptions),
     extrudeDrawing: (input, callOptions) => call<DrawingExtrudeResult>("drawing.extrude", input, callOptions),
 
     listSkills: (callOptions) => call<SkillListResult>("skill.list", {}, callOptions),
@@ -344,6 +350,7 @@ export type {
   CompileResult,
   DrawingExtrudeResult,
   DrawingInspectResult,
+  DrawingInterpretResult,
   ExportResult,
   ExtractParametersResult,
   InspectResult,

@@ -3,8 +3,8 @@
 Status: local integration verified on 2026-12-13. CLI, SDK, stdio MCP and the
 browser watch subscriber were exercised locally. The package requires Bun.
 Managed jobs require a source installation with Prisma and a database.
-Remote MCP is disabled by default and uses scoped bearer tokens. OAuth and
-`drawing.interpret` remain open. No registry publication or deployment.
+Remote MCP is disabled by default and uses scoped bearer tokens. OAuth remains open.
+Drawing interpretation has a local provider fixture. Live vision quality remains unverified.
 
 ## Latest independent checks
 
@@ -75,7 +75,7 @@ extraction, contracts and interfaces, not new CAD algorithms.
 | `src/lib/db.ts` | `new PrismaClient()` at module load | Unchanged. Only operations that declare `requiresDatabase` may load it. |
 | `src/lib/pipeline/*`, `version-tracker.ts`, `outcome/*` | Direct Prisma use | Managed operations reuse the existing services. |
 | `src/lib/auth.ts`, `job-session.ts` | `NextRequest`, cookies, `API_SECRET` bearer | HTTP layer only. `API_SECRET` is an administrator path and must not be handed to external agents. |
-| `src/lib/provider-settings.ts` | `next/headers` cookies | Blocker for `drawing.interpret`: the model router resolves providers through the web session layer, and no headless provider path is verified. |
+| `src/lib/provider-settings.ts` | environment and file providers | Headless drawing requests use the configured model router. |
 | Design memory and case skills | Browser localStorage | No server-side equivalent; needs an explicit persistence decision (Phase 7). |
 
 ### Existing command-line surface to preserve
@@ -137,7 +137,7 @@ Legend: `yes` exposed, `-` not exposed. Status: `done`, `partial`, `todo`, `bloc
 | export STEP | `src/lib/core/step` | yes | yes | yes | - | unit + openscad | none | done | Faceted B-rep tessellated from the STL, not an analytic B-rep. Structural read-back only; no CAD kernel is installed here. |
 | drawing.inspect | `detectDrawingKind` + sharp metadata | yes | yes | yes | - | unit | sharp for pixel size | done | Identifies image, PDF, DXF and SVG; reports what can be read. |
 | drawing.extrude | OpenSCAD `import()` + `linear_extrude` | yes | yes | yes | - | openscad | OpenSCAD | done | DXF and SVG only. No dimension is read from the drawing. |
-| drawing.interpret | `hasImageInput` in model router | - | - | - | - | - | vision provider | blocked | Needs a headless provider path; `provider-settings.ts` depends on `next/headers`. No authorised paid call to verify it. |
+| drawing.interpret | model router | yes | yes | - | - | CLI fixture | vision provider | partial | Structured drawing observations and reusable job request. |
 | verify assembly (spec + STL) | `verifyAssembly` | yes | yes | yes | - | unit | none | done | Measures the supplied STL bytes; nothing is compiled or rendered. Without a user-confirmed contract the requirements layer stays `NOT_RUN`. A declared but absent file is `IO_ERROR` (exit 1); an unresolvable or non-binary STL is `INVALID_INPUT` (exit 2). |
 | verify assembly bundle (ZIP) | `verifyAssemblyBundle` | yes | yes | yes | - | unit | none | done | Internal consistency only: no signature, no origin authentication, no recomputed geometry evidence. |
 | assembly checks (collision, clearance, motion, removal, tool access) | `src/lib/assembly/*`, `declared-pose-collision.ts` | yes | yes | yes | - | unit | none | done | Sampled poses and sampled stations only. A textual contact claim leaves an intersection undecided; it is never tolerated. |
@@ -172,7 +172,7 @@ Legend: `yes` exposed, `-` not exposed. Status: `done`, `partial`, `todo`, `bloc
 | 8 | Remote MCP and authentication | done as a scoped resource server, disabled by default: Streamable HTTP, ten scopes, out-of-band tokens, origin validation, body cap, rate limit, concurrency gate, audit log, RFC 9728 metadata. No authorization server, no OAuth, per-token job ownership (section 13) |
 | 9 | Packaging and distribution | done locally: one package, three entry points, built and verified by a real clean-installation test. Nothing is published; Node and `npx` are untested (section 12) |
 | Extra | STEP export | done |
-| Extra | Drawing to generation input | partial: `drawing.inspect` and `drawing.extrude` are done; `drawing.interpret` is blocked |
+| Extra | Drawing to generation input | CLI and SDK expose a reviewable job request through `drawing.interpret`. |
 
 ## 6. Contracts (implemented)
 
@@ -277,8 +277,8 @@ Measured on this machine with OpenSCAD 2026.10.11. These are single runs, not a 
   files. The three skips are pre-existing.
 - **STEP output can only be checked structurally here.** No CAD kernel (FreeCAD,
   OpenCASCADE, cadquery, OCP, trimesh) is installed.
-- **`drawing.interpret` is blocked** on a headless provider path; `provider-settings.ts`
-  imports `next/headers`. No authorised paid model call exists to verify a vision path.
+- **Drawing interpretation** uses a single bounded request. The CLI test exercises
+  a local provider fixture. Real drawings still require a configured vision model.
 - **A declared but absent input file is `IO_ERROR` (exit 1) in every operation**, because
   the shared workspace boundary classifies a missing file that way. An unresolvable part
   path, or an STL that is not a binary mesh, is `INVALID_INPUT` (exit 2).
@@ -540,8 +540,8 @@ Remaining work, in the order it should be done:
 1. **Managed HTTP routes** now delegate to shared services. See section 15.
 2. **Watch mode**: the workspace now subscribes to the 127.0.0.1 bridge (see
    [integrations/WATCH.md](integrations/WATCH.md)). Verify the camera pose numerically in a browser.
-3. **`drawing.interpret`**: blocked on a headless provider path (`provider-settings.ts`
-   imports `next/headers`) and on an authorised paid call.
+3. **`drawing.interpret`**: measure extraction quality against annotated drawings
+   with a live vision provider.
 4. **Remote MCP**: persistent token storage before mounting in a Next route.
 
 Nothing is committed: the whole headless work is an uncommitted working tree, and a commit

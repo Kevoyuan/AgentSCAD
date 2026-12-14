@@ -73,6 +73,34 @@ bun run dev
 
 本地模式使用 SQLite 和本机文件，密钥保存在 `.agentscad/providers.json`。模型请求会发往所选服务商。在需求中写明 `不联网` 可跳过外部检索，仍可能调用模型。
 
+## 导入工程图或编辑 STEP
+
+在本地工作台点击输入框旁的**回形针**，可拖入最大 32 MB 的文件。每次导入都会新建任务。首次使用，请在仓库根目录用 [uv](https://docs.astral.sh/uv/) 安装 Python 依赖。
+
+```bash
+uv venv --python 3.12 .agentscad/python
+uv pip install --python .agentscad/python/bin/python 'build123d==0.10.0' 'cadquery-ocp<8' trimesh manifold3d scipy opencv-python-headless pyyaml
+```
+
+- **PNG、JPEG、WebP 图纸**。选择视觉模型，按需补充单位或视图说明，点击「从图纸建模」。系统生成 OpenSCAD、测量网格并对照图纸投影，可选一次自动修复。展开「测量结果」查看实测尺寸和待确认项。
+- **STEP、STP 实体**。输入英文指令，例如 `Shrink the diameter of the largest bore by 5mm.`，将最大孔的直径缩小 5 mm。当前支持单实体的部分孔径、孔距调整、移除孔和端面延伸。匹配失败时可将投影视图和候选尺寸发送至视觉模型。关闭视觉匹配即可离线编辑。
+
+![工作台中的 STEP 编辑结果，回读孔径为 7 mm](../images/agentscad-step-import.png)
+
+「STEP」和「导入报告」下载导入时的快照。工作台执行本地实体回读检查。批量评测和官方有效性检查见 [CADGenBench 运行说明](../../bench/cadgenbench/README.md)。请在本地使用可信文件，工作台会执行生成的 OpenSCAD，并在 `.agentscad/import-cache` 缓存模型响应。
+
+macOS 或 Linux 用户可在仓库根目录安装[命令行工具](../integrations/CLI.md#running-it)。安装器会准备独立的 Python 环境。确认 `~/.local/bin` 在 PATH 中后，就能在任意设计目录直接运行 `agentscad`。
+
+```bash
+python3 scripts/package/install-cli.py
+```
+
+```bash
+agentscad drawing build plate.png --out plate-build --json
+agentscad step inspect plate-build/model.step --json
+agentscad step edit plate-build/model.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out smaller-bore
+```
+
 ## 智能体如何工作
 
 ```mermaid

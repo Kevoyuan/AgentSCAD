@@ -63,6 +63,7 @@ environment for the knowledge corpus).
 | `updateParameters(input)` | `parameters.update` |
 | `rebuild(input)` | `rebuild` |
 | `exportArtifacts(input)` | `export` |
+| `interpretDrawing(input)` | `drawing.interpret` |
 | `inspectDrawing(input)` | `drawing.inspect` |
 | `extrudeDrawing(input)` | `drawing.extrude` |
 | `inspectAssembly(input)` | `assembly.inspect` |
@@ -78,9 +79,13 @@ environment for the knowledge corpus).
 | `searchCases(input)` | `case.search` |
 | `getCase(input)` | `case.get` |
 
-Methods exist only for implemented operations. Jobs, versions, outcome and evidence
-operations, watch mode and `drawing.interpret` are not implemented; `run` returns a
-`NOT_IMPLEMENTED` envelope for them, and `capabilities()` reports them as unimplemented.
+### Reuse a drawing interpretation
+
+`interpretDrawing` sends a PNG, JPEG or WebP to the selected vision provider once.
+The longest image side is limited to 2048 pixels and the output budget is 3000 tokens.
+Save the JSON response to avoid another call. Review `result.spec` for conflicting
+dimensions and unreadable details. Pass `result.request` to `job.create` after review.
+The source SHA-256 identifies the original file. Confidence comes from the model.
 
 ## Typed results
 

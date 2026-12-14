@@ -1,0 +1,105 @@
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+import run
+
+
+class BatchTest(unittest.TestCase):
+    def test_official_editing_manifest(self):
+        from build123d import Box, Cylinder, export_step
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            case = data / "sample"
+            case.mkdir(parents=True)
+            (case / "description.yaml").write_text(
+                "task_type: editing\ndescription: Shrink the diameter of the largest bore by 2mm.\n"
+            )
+            source = case / "input.step"
+            export_step(Box(20, 20, 10) - Cylinder(5, 20), source)
+            checker = root / "checker.py"
+            checker.write_text(
+                "import sys\nfrom pathlib import Path\nassert Path(sys.argv[1]).is_file()"
+            )
+            out = root / "output"
+            argv = [
+                "run.py",
+                str(data),
+                str(out),
+                "--task",
+                "editing",
+                "--check",
+                str(checker),
+            ]
+            with patch.object(sys, "argv", argv):
+                run.main()
+            trial = next(out.glob("run-*"))
+            summary = json.loads((trial / "summary.json").read_text())
+            self.assertAlmostEqual(summary["sample"]["diagnostics"]["measured"], 8)
+            self.assertTrue((trial / "results/sample/output.step").is_file())
+
+    def test_cached_batch_skips_editing_and_isolates_failed_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            output = root / "output"
+            checker = root / "fixture.py"
+            checker.write_text(
+                "import sys\nsys.exit(1 if '/bad/' in sys.argv[1] else 0)"
+            )
+            for name in ("bad", "good", "edit"):
+                folder = data / name
+                folder.mkdir(parents=True)
+                task = "editing" if name == "edit" else "generation"
+                (folder / "description.yaml").write_text(f"task: {task}")
+                image = folder / "input.png"
+                cv2.imwrite(str(image), np.full((32, 32), 255, np.uint8))
+                digest = hashlib.sha256(image.read_bytes()).hexdigest()
+                cache = output / "work" / name / digest
+                cache.mkdir(parents=True)
+                run.save(
+                    cache / "draft.json",
+                    {
+                        "result": {
+                            "sha256": digest,
+                            "scad": "cube(10);",
+                            "spec": {"features": []},
+                        }
+                    },
+                )
+                run.save(
+                    cache / "constraints.json",
+                    {
+                        "result": {
+                            "size": [10, 10, 10],
+                            "holes": [],
+                            "views": [{"plane": "xy", "box": [0, 0, 1000, 1000]}],
+                        }
+                    },
+                )
+            argv = [
+                "run.py",
+                str(data),
+                str(output),
+                "--check",
+                str(checker),
+                "--no-repair",
+                "--limit",
+                "2",
+            ]
+            with patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
+                run.main()
+            trial = next(output.glob("run-*"))
+            summary = json.loads((trial / "summary.json").read_text())
+            self.assertIn("failure", summary["bad"])
+            self.assertEqual(summary["edit"], "SKIP editing")
+            self.assertFalse((trial / "results/bad/output.step").exists())
+            self.assertTrue((trial / "results/good/output.step").is_file())
