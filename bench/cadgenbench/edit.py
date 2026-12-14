@@ -406,6 +406,111 @@ def sha256_file(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def axis_planar_faces(shape):
+    """Geometry-based selection survives import ordering; no face IDs are required."""
+    for face in shape.faces().filter_by(GeomType.PLANE):
+        normal = tuple(face.normal_at())
+        i = max(range(3), key=lambda j: abs(normal[j]))
+        if any(abs(normal[j]) > 1e-8 for j in range(3) if j != i):
+            continue
+        yield face, {
+            "axis": AXES[i], "direction": 1 if normal[i] > 0 else -1,
+            "centerMm": list(face.center()), "areaMm2": face.area,
+            "wireCount": len(face.wires()),
+        }
+
+
+def find_planar_face(shape, axis, sign, center, area, wire_count=None):
+    matches = [
+        face for face, entry in axis_planar_faces(shape)
+        if entry["axis"] == axis and entry["direction"] == sign
+        and math.dist(entry["centerMm"], center) < EPS
+        and math.isclose(entry["areaMm2"], area, rel_tol=1e-8, abs_tol=EPS)
+        and (wire_count is None or wire_count == entry["wireCount"])
+    ]
+    if len(matches) != 1:
+        raise AmbiguousTarget(f"Expected one measured planar face, found {len(matches)}")
+    return matches[0]
+
+
+def planar_face_sweep(shape, axis, sign, center, area, distance):
+    """Extend from one measured cap, only into free space."""
+    from build123d import Compound
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
+
+    face = find_planar_face(shape, axis, sign, center, area)
+    i = AXES.index(axis)
+    center = list(face.center())
+    target = center.copy()
+    target[i] += sign * distance
+    sweep = Solid.extrude(face, face.normal_at() * distance)
+    if volume(shape.intersect(sweep)) > 0.001:
+        raise ValueError("Selected cap sweep touches unrelated source geometry")
+
+    # A volume-only intersection misses exact contact with a neighboring wall.
+    # An unblocked sweep intersects existing boundaries only in its base plane.
+    op = BRepAlgoAPI_Section(shape.wrapped, sweep.wrapped, False)
+    op.Build()
+    if not op.IsDone() or op.Shape().IsNull():
+        raise ValueError("Unable to verify selected cap sweep clearance")
+    section = Compound.cast(op.Shape())
+    if not section or (not section.edges() and not section.vertices()):
+        raise ValueError("Unable to witness the selected cap attachment boundary")
+    bounds = section.bounding_box()
+    if any(abs(tuple(point)[i] - center[i]) >= EPS for point in (bounds.min, bounds.max)):
+        raise ValueError("Selected cap sweep touches unrelated source geometry")
+
+    return sweep, {
+        "axis": axis, "direction": sign, "targetCenterMm": target,
+        "targetAreaMm2": face.area, "targetWireCount": len(face.wires()),
+        "volumeDelta": face.area * distance,
+    }
+
+
+def extend_planar_faces(shape, plans, *, single=False):
+    sweeps, caps = [], []
+    for plan in plans:
+        if not isinstance(plan, dict):
+            raise ValueError("Expected a measured planar face selector")
+        axis, sign = plan.get("axis"), plan.get("direction")
+        center = plan.get("expectedCenterMm")
+        area, distance = plan.get("expectedAreaMm2"), plan.get("distanceMm")
+        if (
+            axis not in tuple(AXES) or type(sign) is not int or sign not in (-1, 1)
+            or not isinstance(center, list) or len(center) != 3
+            or any(type(x) not in (int, float) or not math.isfinite(x) for x in center)
+            or type(area) not in (int, float) or not 0 < area <= 1e10
+            or type(distance) not in (int, float) or not EPS < distance <= 100000
+        ):
+            raise ValueError("Invalid measured planar face selector or extension distance")
+        sweep, cap = planar_face_sweep(shape, axis, sign, center, area, distance)
+        if any(sweep.distance_to(previous) < EPS for previous in sweeps):
+            raise ValueError("Selected sweeps intersect or touch each other")
+        sweeps.append(sweep)
+        caps.append(cap)
+    with SkipClean():
+        result = shape.fuse(*sweeps)
+    if single:
+        cap = caps[0]
+        return result, sweeps[0], {
+            "operation": "localPlanarExtend", **cap, "addOnly": True,
+            "expected": cap["targetCenterMm"][AXES.index(cap["axis"])],
+        }
+    return result, sweeps, {
+        "operation": "localPlanarExtends", "targetCaps": caps,
+        "expected": len(caps), "volumeDelta": sum(cap["volumeDelta"] for cap in caps),
+        "addOnly": True,
+    }
+
+
+def readback_local_cap(shape, face):
+    axis = face["axis"]
+    matched = find_planar_face(shape, axis, face["direction"],
+                               face["targetCenterMm"], face["targetAreaMm2"],
+                               face["targetWireCount"])
+    return tuple(matched.center())[AXES.index(axis)]
+
+
 def trim_to_axial_bounds(shape, axis, expected, target):
     """Remove only material outside two explicit, source-bound coordinate planes."""
     i = AXES.index(axis)
@@ -457,6 +562,13 @@ def from_structured_plan(shape, features, operation):
         return value
 
     kind = operation.get("kind")
+    if kind == "extendPlanarFace":
+        return extend_planar_faces(shape, [operation], single=True)
+    if kind == "extendPlanarFaces":
+        plans = operation.get("faces")
+        if not isinstance(plans, list) or not 2 <= len(plans) <= 16:
+            raise ValueError("Expected between 2 and 16 separately measured planar faces")
+        return extend_planar_faces(shape, plans)
     axis = operation.get("axis")
     if not isinstance(axis, str) or len(axis) != 1 or axis not in AXES:
         raise ValueError("The plan requires a STEP coordinate axis X, Y, or Z")
@@ -552,18 +664,24 @@ def verify_change(shape, after, region, actual, report, mark, *, coincident=Fals
     mark("removed")
     removed = verified_cut(shape, after, report, coincident=coincident)
     mark("volume")
+    if report.get("operation") in ("localPlanarExtend", "localPlanarExtends"):
+        for diff in (added, removed):
+            pieces = diff if isinstance(diff, list) else [diff]
+            if any(piece and not piece.is_valid for piece in pieces):
+                raise ValueError("Invalid material difference for selected planar face extension")
     removed_volume = volume(removed)
     added_volume = volume(added)
     delta = added_volume - removed_volume
     if report.get("removeOnly") and added_volume > 0.001:
         raise ValueError("Unexpected added material during removal-only edit")
     if report.get("addOnly") and removed_volume > 0.001:
-        raise ValueError("Unexpected removed material during planar extension")
+        raise ValueError(f"Unexpected removed material during planar extension: {removed_volume} mm³")
     if abs(actual - report["expected"]) > EPS or not math.isclose(
         delta, report["volumeDelta"], rel_tol=1e-5, abs_tol=0.001
     ):
         raise ValueError(
-            f"Readback mismatch: measured {actual}, volume change {delta}, expected {report}"
+            f"Readback mismatch: measured {actual} (expected {report['expected']}), "
+            f"volume change {delta} mm³ (expected {report['volumeDelta']} mm³)"
         )
     mark("outside")
     regions = region if isinstance(region, list) else [region]
@@ -659,7 +777,7 @@ def edit(source, description, folder, model=None, cache=None):
         and "facets" not in report["target"]
         and report["expected"] > report["target"]["diameter"]
     )
-    planar = report.get("addOnly", False)
+    planar = report["operation"] == "extend" and report.get("addOnly", False)
     if annular or planar:
         mark("precheck_dimension")
         if annular:
@@ -683,6 +801,11 @@ def edit(source, description, folder, model=None, cache=None):
         box = after.bounding_box()
         i = AXES.index(report["axis"])
         actual = tuple(box.max if report["expected"] > report["before"] else box.min)[i]
+    elif report["operation"] == "localPlanarExtend":
+        actual = readback_local_cap(after, report)
+    elif report["operation"] == "localPlanarExtends":
+        report["measuredCapsMm"] = [readback_local_cap(after, cap) for cap in report["targetCaps"]]
+        actual = len(report["measuredCapsMm"])
     elif report["operation"] == "axialTrim":
         box = after.bounding_box()
         i = AXES.index(report["axis"])

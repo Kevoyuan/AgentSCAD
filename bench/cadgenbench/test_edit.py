@@ -127,6 +127,97 @@ class EditingTest(unittest.TestCase):
                 edit(source, "", root)
             self.assertFalse((root / "output.step").exists())
 
+    def test_selected_local_cap_extends_without_moving_taller_neighbor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            base = Pos(0, 0, -1) * Box(40, 24, 2)
+            cap = Pos(-8, 0, 3) * Box(6, 8, 6)
+            neighbor = Pos(8, 0, 5) * Box(6, 8, 10)
+            export_step(base + cap + neighbor, source)
+            plan = {"version": 1, "sourceSha256": sha256_file(source), "operation": {
+                "kind": "extendPlanarFace", "axis": "Z", "direction": 1,
+                "expectedCenterMm": [-8, 0, 6], "expectedAreaMm2": 48, "distanceMm": 2,
+            }}
+            (root / "edit-plan.json").write_text(json.dumps(plan))
+            edit(source, "", root)
+            result = import_step(root / "output.step")
+            report = json.loads((root / "report.json").read_text())
+            self.assertAlmostEqual(report["measured"], 8)
+            self.assertAlmostEqual(report["measuredVolumeDelta"], 96)
+            self.assertLess(report["outsideChangeMm3"], 0.001)
+            self.assertAlmostEqual(result.bounding_box().max.Z, 10)
+            self.assertTrue(result.is_inside((-8, 0, 7)))
+            self.assertFalse(result.is_inside((-8, 0, 9)))
+
+    def test_selected_local_cap_blocks_bridge_and_stale_selector(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            base = Pos(0, 0, -1) * Box(40, 24, 2)
+            left = Pos(-6, 0, 2) * Box(4, 6, 4)
+            right = Pos(6, 0, 2) * Box(4, 6, 4)
+            export_step(base + left + right, source)
+            operation = {"kind": "extendPlanarFace", "axis": "X", "direction": 1,
+                         "expectedCenterMm": [-4, 0, 2], "expectedAreaMm2": 24, "distanceMm": 10}
+            for area, distance, diagnostic in [(25, 10, "Expected one measured planar face"),
+                                               (24, 10, "touches unrelated source"),
+                                               (24, 8, "touches unrelated source")]:
+                operation["expectedAreaMm2"] = area
+                operation["distanceMm"] = distance
+                (root / "edit-plan.json").write_text(json.dumps({
+                    "version": 1, "sourceSha256": sha256_file(source), "operation": operation,
+                }))
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    edit(source, "", root)
+                self.assertFalse((root / "output.step").exists())
+
+    def test_multiple_local_caps_extend_atomically_and_refuse_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            base = Pos(0, 0, -1) * Box(40, 24, 2)
+            left = Pos(-8, 0, 3) * Box(6, 8, 6)
+            right = Pos(8, 0, 3) * Box(6, 8, 6)
+            export_step(base + left + right, source)
+            first = {"axis": "Z", "direction": 1, "expectedCenterMm": [-8, 0, 6],
+                     "expectedAreaMm2": 48, "distanceMm": 2}
+            second = {**first, "expectedCenterMm": [8, 0, 6], "distanceMm": 3}
+            plan = {"version": 1, "sourceSha256": sha256_file(source),
+                    "operation": {"kind": "extendPlanarFaces", "faces": [first, first]}}
+            (root / "edit-plan.json").write_text(json.dumps(plan))
+            with self.assertRaisesRegex(ValueError, "Selected sweeps intersect or touch"):
+                edit(source, "", root)
+            self.assertFalse((root / "output.step").exists())
+            plan["operation"]["faces"] = [first, second]
+            (root / "edit-plan.json").write_text(json.dumps(plan))
+            edit(source, "", root)
+            report = json.loads((root / "report.json").read_text())
+            self.assertEqual(report["measuredCapsMm"], [8, 9])
+            self.assertAlmostEqual(report["measuredVolumeDelta"], 240)
+            self.assertLess(report["outsideChangeMm3"], 0.001)
+
+    def test_selected_annular_cap_preserves_the_open_bore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            geometry = (Pos(0, 0, -1) * Box(30, 30, 2)
+                        + Pos(0, 0, 3) * Cylinder(6, 6)) - Cylinder(3, 30)
+            export_step(geometry, source)
+            (root / "edit-plan.json").write_text(json.dumps({
+                "version": 1, "sourceSha256": sha256_file(source),
+                "operation": {"kind": "extendPlanarFace", "axis": "Z", "direction": 1,
+                              "expectedCenterMm": [0, 0, 6],
+                              "expectedAreaMm2": 27 * math.pi, "distanceMm": 2},
+            }))
+            edit(source, "", root)
+            result = import_step(root / "output.step")
+            report = json.loads((root / "report.json").read_text())
+            self.assertEqual(report["targetWireCount"], 2)
+            self.assertAlmostEqual(report["measuredVolumeDelta"], 54 * math.pi)
+            self.assertFalse(result.is_inside((0, 0, 7)))
+            self.assertTrue(result.is_inside((5, 0, 7)))
+
     def check_edit(self, shape, request, expected):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

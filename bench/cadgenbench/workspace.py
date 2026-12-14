@@ -59,7 +59,7 @@ def workspace(root):
         return host_build(root, next(folder.iterdir()), config["host"])
     if config.get("inspect"):
         from build123d import import_step
-        from edit import AXES, extreme_planes, inspect_features, sha256_file, slot_openings
+        from edit import AXES, axis_planar_faces, extreme_planes, inspect_features, sha256_file, slot_openings
 
         source = next(folder.iterdir())
         shape = import_step(source)
@@ -77,6 +77,7 @@ def workspace(root):
             "volumeMm3": shape.volume,
             "sourceSha256": sha256_file(source),
             "extremeFaces": extremes,
+            "planarFaces": [entry for _, entry in axis_planar_faces(shape)],
             "features": [dict(f, id=i) for i, f in enumerate(
                 [*inspect_features(shape), *slot_openings(shape)]
             )],

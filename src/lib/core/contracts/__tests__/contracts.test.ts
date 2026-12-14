@@ -77,6 +77,18 @@ describe("input validation", () => {
     expect(parsed.formats).toEqual(["stl", "step"]);
   });
 
+  test("STEP local face plans require measured selectors and allow a bounded batch", () => {
+    const face = { axis: "Y", direction: 1, expectedCenterMm: [0, 0, 2],
+      expectedAreaMm2: 12, distanceMm: 5 };
+    const plan = { version: 1, sourceSha256: "a".repeat(64) };
+    expect(parseOperationInput("step.edit", { path: "part.step",
+      plan: { ...plan, operation: { kind: "extendPlanarFaces", faces: [face, face] } },
+    }).plan?.operation.kind).toBe("extendPlanarFaces");
+    expect(() => parseOperationInput("step.edit", { path: "part.step",
+      plan: { ...plan, operation: { kind: "extendPlanarFace", ...face, expectedCenterMm: [0, 0] } },
+    })).toThrow(AgentScadError);
+  });
+
   test("STEP axial trim requires four explicit signed bounds in its plan", () => {
     const operation = { kind: "trimToAxialBounds", axis: "Z", expectedMinMm: -6,
       expectedMaxMm: 6, targetMinMm: -6, targetMaxMm: 3 } as const;

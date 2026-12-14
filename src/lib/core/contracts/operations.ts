@@ -61,6 +61,11 @@ const featureRef = {
   axis: stepAxis,
   centerMm: z.tuple([z.number(), z.number(), z.number()]),
 };
+const planarFaceSelection = z.object({
+  axis: stepAxis, direction: stepDirection,
+  expectedCenterMm: z.tuple([z.number(), z.number(), z.number()]),
+  expectedAreaMm2: length.max(1e10), distanceMm: stepLength.gt(0.0001),
+}).strict();
 export const stepEditPlan = z.object({
   version: z.literal(1),
   sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -69,6 +74,8 @@ export const stepEditPlan = z.object({
       expectedDiameterMm: stepLength, targetDiameterMm: stepLength }).strict(),
     z.object({ kind: z.literal("extendExtremeFace"), axis: stepAxis, direction: stepDirection,
       expectedPositionMm: z.number(), distanceMm: stepLength }).strict(),
+    planarFaceSelection.extend({ kind: z.literal("extendPlanarFace") }),
+    z.object({ kind: z.literal("extendPlanarFaces"), faces: z.array(planarFaceSelection).min(2).max(16) }).strict(),
     z.object({ kind: z.literal("trimToAxialBounds"), axis: stepAxis,
       expectedMinMm: z.number(), expectedMaxMm: z.number(),
       targetMinMm: z.number(), targetMaxMm: z.number() }).strict(),

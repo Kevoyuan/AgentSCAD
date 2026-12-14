@@ -37,6 +37,7 @@ Example plan (substitute the actual digest and features from inspection):
 |---|---|---|
 | `resizeBore` | Feature ID, axis, center and original bore diameter | Set one absolute diameter |
 | `extendExtremeFace` | Axis, direction (-1 or +1), original signed plane position, one planar face | Move that boundary outward by a positive distance |
+| `extendPlanarFace` / `extendPlanarFaces` | Axis, outward direction, centroid and area of each unique measured cap | Extrude one local profile, or 2–16 mutually disjoint profiles atomically, along their outward normals |
 | `trimToAxialBounds` | Axis and both original signed extrema | Remove only material outside two explicit target planes |
 | `thickenEndDisc` | Feature ID, axis, center, direction, original axial thickness and a complete circular datum face | Set a greater axial thickness |
 
@@ -44,6 +45,19 @@ A changed source digest or changed measured target invalidates the plan. Inspect
 the new source after each edit. A typed edit cannot combine a vision fallback
 or a model override. Unsupported operations such as editing threads, moving
 unbound faces, and replacing blends are not inferred.
+
+Use `planarFaces` from inspection for a non-extreme, axis-aligned cap
+or rib side. For one cap, provide `axis`, `direction`,
+`expectedCenterMm`, `expectedAreaMm2`, and `distanceMm`. For several,
+put those same selectors in `faces` under `extendPlanarFaces`. Outer and
+inner wires are swept together, so an annular cap leaves its axial hole open.
+The sweeps must be clear of source geometry past their attachment planes and
+clear of one another. The result is accepted only if every translated face
+reads back and the ordinary two-way material differences are consistent
+with the selected prisms. A wrong or ambiguous selection, new contact,
+non-axis-aligned face or inconclusive kernel measurement is refused rather
+than guessed. This adds material only; it is not a general face-move,
+feature-shortening, fillet, or thread operation.
 
 Use `trimToAxialBounds` only when the desired operation is a full-section cut,
 not when a boss, rib, or individual face needs moving. Supply `expectedMinMm`,

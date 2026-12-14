@@ -9,6 +9,8 @@ CAD Score. Private reference shapes were not used.
 |---|---|---|
 | 209 | Original STEP; typed +Z planar extension of 2.5 mm | CLI readback and official local validity passed. Exterior plane moved from 17.07681037013 to 19.57681037013 mm. Measured outside-region difference: 0 mm³. |
 | 238 | Original STEP (SHA-256 `614b3004651ca70199acfa51e6a2784781dbb4b19f9a6cea05a59ffa1e5e9785`); source-bound Z trim from approximately [-27.5, 27.5] to [-25, 25] mm | CLI readback measured thickness 50.0000002 mm with 0 mm³ outside-region change; the official local validity checker passed. Centered trim is an explicit interpretation of the underspecified anchoring, not a match claim against the private reference. |
+| 242 | Original STEP; four measured concentric annular end faces, each extended 10 mm outward to enlarge two 100 mm bosses symmetrically | All four requested end planes read back (120 mm spans), but full material-difference verification rejected the candidate. A single-end replay also failed the material check. Not counted as a valid delivery. |
+| 249 | Original STEP; two measured 25 mm rib widths, with the negative Y sides retained as explicit datums and the positive sides extended 5 mm | Both moved face planes read back at the requested 30 mm widths. The added material did not match the analytical prism estimate under the existing verification; an independent in-memory replay also differed, before STEP export. Not counted as a valid delivery. |
 | 247 | Original STEP; source-bound feature 25, bore diameter 298 → 310 mm | Structured CLI delivery passed. Readback diameter 310 mm; measured outside-region difference 0 mm³. |
 | 215 | Original STEP; source-bound 1 → 2 mm end-disc thickening | Pre-export verification passed. Readback Boolean difference was invalid, so the CLI refused delivery. Separating the parts at the original end plane proved the added prism but did not prove the unchanged interior. |
 | 104 | Original generated binary STL, SHA-256 `3c348c6d1d9e296b79ccb778eae61b960866a327c3fad8970601362efd8f4ba9` | Exact zero-area removal and seam subdivision produced one closed shell; official local validity passed. No source geometry was regenerated. |
@@ -29,3 +31,12 @@ surface bounds and printed a Z extent of 52.44 mm. Independent tight OCCT bounds
 (with and without triangulation reuse) and all exported STL vertices give
 50.0000002 mm and 50.0 mm respectively. The conservative box was not used as
 the edit's dimensional acceptance measurement.
+
+For the local cap/rib edit, tests cover a non-extreme cap next to a taller
+neighbor, an annular cap that preserves a through-hole, an atomic disjoint
+batch, a stale selector, duplicate sweeps, overlap, and zero-volume contact
+with another wall. #249's spline-edged faces gave 11,135.341 mm³ by default
+face area × travel, 11,135.135 mm³ with adaptive face-area integration, and
+11,134.525 mm³ for the actual swept solids and the in-memory added difference.
+The methods disagree before STEP export, so the 30 mm dimensional match
+alone is not evidence that the benchmark edit is verified.
