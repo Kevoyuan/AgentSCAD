@@ -71,7 +71,7 @@ export async function localImport(
   const project = path.resolve(import.meta.dir, "../../../..");
   const python =
     process.env.AGENTSCAD_CAD_PYTHON ||
-    path.join(project, ".agentscad/python/bin/python");
+    path.join(os.homedir(), ".local/share/agentscad/.agentscad/python/bin/python");
   const script = path.join(project, "bench/cadgenbench/workspace.py");
   if (
     !(await fs.access(script).then(

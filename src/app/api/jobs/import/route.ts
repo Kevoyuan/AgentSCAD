@@ -16,7 +16,7 @@ import {
 const execute = promisify(execFile);
 const python =
   process.env.AGENTSCAD_CAD_PYTHON ||
-  path.resolve(".agentscad/python/bin/python");
+  path.join(os.homedir(), ".local/share/agentscad/.agentscad/python/bin/python");
 const fail = (error: string, status = 400) =>
   NextResponse.json({ error }, { status });
 const active = new Set<string>();

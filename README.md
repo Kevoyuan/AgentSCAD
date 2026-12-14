@@ -78,8 +78,9 @@ Local mode uses SQLite and local files. Keys stay in `.agentscad/providers.json`
 In the local Composer, click the **paperclip** and drop a file up to 32 MB. Each import creates a new job. Install the optional Python tools from the repository root with [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv venv --python 3.12 .agentscad/python
-uv pip install --python .agentscad/python/bin/python 'build123d==0.10.0' 'cadquery-ocp<8' trimesh manifold3d scipy opencv-python-headless pyyaml
+cad_env="$HOME/.local/share/agentscad/.agentscad/python"
+test -x "$cad_env/bin/python" || uv venv --python 3.12 "$cad_env"
+uv pip install --python "$cad_env/bin/python" 'build123d==0.10.0' 'cadquery-ocp<8' trimesh manifold3d scipy opencv-python-headless pyyaml
 ```
 
 - **PNG, JPEG or WebP** — Choose a vision model, add an optional hint and select **Build from drawing**. AgentSCAD generates OpenSCAD, measures the mesh and compares projections with the drawing. You can enable one repair attempt. Review estimated dimensions and uncertain features in **Measurements**.
@@ -89,7 +90,7 @@ uv pip install --python .agentscad/python/bin/python 'build123d==0.10.0' 'cadque
 
 **STEP** and **Import report** download the original import snapshot. The local readback checks solid validity. See the [CADGenBench runner](./bench/cadgenbench/README.md) for batch evaluation and official validity checks. Use trusted files in a local environment. The workspace runs generated OpenSCAD and stores model responses in `.agentscad/import-cache`.
 
-Install the [CLI](./docs/integrations/CLI.md#running-it) once from the repository root on macOS or Linux. It includes a separate Python environment. With `~/.local/bin` on PATH, run the remaining commands from your design folder.
+Install the [CLI](./docs/integrations/CLI.md#running-it) once from the repository root on macOS or Linux. It includes the same Python environment. With `~/.local/bin` on PATH, run the remaining commands from your design folder.
 
 ```bash
 python3 scripts/package/install-cli.py

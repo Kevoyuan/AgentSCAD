@@ -46,7 +46,6 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
 }, {
   ignores: [
     "node_modules/**",
-    ".agentscad/python/**",
     // `distDir` can be redirected with AGENTSCAD_BUILD_DIR so a production build
     // and a running dev server stop fighting over `.next`. Whatever the build
     // directory is called, linting its output is pointless and slow — and the

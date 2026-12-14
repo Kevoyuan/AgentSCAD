@@ -78,8 +78,9 @@ bun run dev
 在本地工作台点击输入框旁的**回形针**，可拖入最大 32 MB 的文件。每次导入都会新建任务。首次使用，请在仓库根目录用 [uv](https://docs.astral.sh/uv/) 安装 Python 依赖。
 
 ```bash
-uv venv --python 3.12 .agentscad/python
-uv pip install --python .agentscad/python/bin/python 'build123d==0.10.0' 'cadquery-ocp<8' trimesh manifold3d scipy opencv-python-headless pyyaml
+cad_env="$HOME/.local/share/agentscad/.agentscad/python"
+test -x "$cad_env/bin/python" || uv venv --python 3.12 "$cad_env"
+uv pip install --python "$cad_env/bin/python" 'build123d==0.10.0' 'cadquery-ocp<8' trimesh manifold3d scipy opencv-python-headless pyyaml
 ```
 
 - **PNG、JPEG、WebP 图纸**。选择视觉模型，按需补充单位或视图说明，点击「从图纸建模」。系统生成 OpenSCAD、测量网格并对照图纸投影，可选一次自动修复。展开「测量结果」查看实测尺寸和待确认项。
@@ -89,7 +90,7 @@ uv pip install --python .agentscad/python/bin/python 'build123d==0.10.0' 'cadque
 
 「STEP」和「导入报告」下载导入时的快照。工作台执行本地实体回读检查。批量评测和官方有效性检查见 [CADGenBench 运行说明](../../bench/cadgenbench/README.md)。请在本地使用可信文件，工作台会执行生成的 OpenSCAD，并在 `.agentscad/import-cache` 缓存模型响应。
 
-macOS 或 Linux 用户可在仓库根目录安装[命令行工具](../integrations/CLI.md#running-it)。安装器会准备独立的 Python 环境。确认 `~/.local/bin` 在 PATH 中后，就能在任意设计目录直接运行 `agentscad`。
+macOS 或 Linux 用户可在仓库根目录安装[命令行工具](../integrations/CLI.md#running-it)。安装器会复用上述 Python 环境。确认 `~/.local/bin` 在 PATH 中后，就能在任意设计目录直接运行 `agentscad`。
 
 ```bash
 python3 scripts/package/install-cli.py
