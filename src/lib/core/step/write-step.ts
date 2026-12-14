@@ -258,6 +258,9 @@ export function writeStepFromWelded(welded: WeldedMesh, options: StepWriteOption
   if (welded.droppedDegenerate > 0) {
     limitations.push(`${welded.droppedDegenerate} degenerate triangle(s) were dropped before export.`);
   }
+  if (welded.reconciledCollinearSeams) {
+    limitations.push(`${welded.reconciledCollinearSeams} collinear seam(s) were reconciled by exact edge subdivision.`);
+  }
   if (reorientedShellCount > 0) {
     limitations.push(`${reorientedShellCount} closed shell(s) had inward winding and were re-oriented outward.`);
   }

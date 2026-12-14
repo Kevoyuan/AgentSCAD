@@ -279,6 +279,43 @@ describe("STEP writer", () => {
     expect(result.limitations.join(" ")).toContain("degenerate");
   });
 
+  test("drops an exactly collinear facet without rejecting an intact solid", () => {
+    const collinear = stlFrom([[[0, 0, 0], [5, 0, 0], [10, 0, 0]]]);
+    const result = writeStepFromStl(mergeStl(CUBE, collinear));
+    expect(result.droppedDegenerateTriangles).toBe(1);
+    expect(result.faceCount).toBe(12);
+    const parsed = parseStep(result.step);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.closedShellCount).toBe(1);
+  });
+
+  test("does not discard a narrow but nonzero triangular face", () => {
+    const thin = stlFrom([[[0, 0, 0], [5, 0.00001, 0], [10, 0, 0]]]);
+    const result = writeStepFromStl(thin);
+    expect(result.droppedDegenerateTriangles).toBe(0);
+    expect(result.faceCount).toBe(1);
+    expect(result.openShellCount).toBe(1);
+  });
+
+  test("subdivides only a collinear seam with exact opposed boundary evidence", () => {
+    const raw = parseStl(CUBE).coordinates;
+    const faces = Array.from({ length: raw.length / 9 }, (_, i) =>
+      [0, 3, 6].map(offset => Array.from(raw.slice(9 * i + offset, 9 * i + offset + 3))),
+    );
+    const [a, b, c] = faces.shift()!;
+    const middle = a.map((value, i) => (value + b[i]) / 2);
+    const split = [...faces, [a, middle, c], [middle, b, c]];
+    const unwitnessed = writeStepFromStl(stlFrom(split));
+    expect(unwitnessed.closedShellCount).toBe(0);
+    const repaired = writeStepFromStl(stlFrom([...split, [a, b, middle]]));
+    expect(repaired.closedShellCount).toBe(1);
+    expect(repaired.openShellCount).toBe(0);
+    expect(repaired.limitations.join(" ")).toContain("exact edge subdivision");
+    const parsed = parseStep(repaired.step);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.shells[0].signedVolumeMm3).toBeCloseTo(6000, 5);
+  });
+
   test("the triangle budget is enforced", () => {
     expect(() => writeStepFromStl(CUBE, { maxTriangles: 5 })).toThrow(StepWriteError);
   });
