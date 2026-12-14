@@ -59,16 +59,27 @@ def workspace(root):
         return host_build(root, next(folder.iterdir()), config["host"])
     if config.get("inspect"):
         from build123d import import_step
-        from edit import inspect_features, slot_openings
+        from edit import AXES, extreme_planes, inspect_features, sha256_file, slot_openings
 
-        shape = import_step(next(folder.iterdir()))
+        source = next(folder.iterdir())
+        shape = import_step(source)
         box = shape.bounding_box()
+        extremes = []
+        for axis in AXES:
+            for direction in (-1, 1):
+                position, targets = extreme_planes(shape, axis, direction)
+                extremes.append(dict(axis=axis, direction=direction, positionMm=position,
+                                     planarFaceCount=len(targets)))
         report = {
             "valid": shape.is_valid,
             "solids": len(shape.solids()),
             "sizeMm": list(box.size),
             "volumeMm3": shape.volume,
-            "features": [*inspect_features(shape), *slot_openings(shape)],
+            "sourceSha256": sha256_file(source),
+            "extremeFaces": extremes,
+            "features": [dict(f, id=i) for i, f in enumerate(
+                [*inspect_features(shape), *slot_openings(shape)]
+            )],
         }
         (root / "summary.json").write_text(json.dumps(report, indent=2))
         return
@@ -76,7 +87,7 @@ def workspace(root):
     model = config["model"]
     manifest = {
         "task_type": "editing" if editing else "generation",
-        "description": config["text"],
+        "description": "Structured STEP edit" if config.get("stepPlan") else config["text"],
     }
     (folder / "description.yaml").write_text(json.dumps(manifest))
     args = SimpleNamespace(
@@ -90,6 +101,7 @@ def workspace(root):
         no_repair=not config["repair"],
         hint=config["text"],
         feature_ids=config.get("featureIds"),
+        step_plan=config.get("stepPlan"),
     )
     try:
         summary = sample(args, folder)

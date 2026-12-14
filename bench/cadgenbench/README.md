@@ -53,6 +53,10 @@ faces in the writer's readback. The strict plane tolerance is unchanged.
 
 ## STEP editing
 
+For an external agent, use a [source-bound STEP plan](../../docs/integrations/STEP_EDIT_PLANS.md)
+when the intended geometric operation is known. The typed route does not
+depend on the benchmark wording or delegate verification to the model.
+
 Use the same command with `--task editing` for STEP inputs or `--task all` for a mixed batch.
 Each editing folder needs one STEP file and a description.yaml with
 `task_type: editing` and an English `description`. The editor uses build123d

@@ -53,6 +53,27 @@ export const hostConstraints = z.object({
   uncertain: z.array(label).max(64).optional(),
 }).strict();
 
+const stepAxis = z.enum(["X", "Y", "Z"]);
+const stepDirection = z.union([z.literal(-1), z.literal(1)]);
+const stepLength = length.max(100000);
+const featureRef = {
+  featureId: z.number().int().nonnegative(),
+  axis: stepAxis,
+  centerMm: z.tuple([z.number(), z.number(), z.number()]),
+};
+export const stepEditPlan = z.object({
+  version: z.literal(1),
+  sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  operation: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("resizeBore"), ...featureRef,
+      expectedDiameterMm: stepLength, targetDiameterMm: stepLength }).strict(),
+    z.object({ kind: z.literal("extendExtremeFace"), axis: stepAxis, direction: stepDirection,
+      expectedPositionMm: z.number(), distanceMm: stepLength }).strict(),
+    z.object({ kind: z.literal("thickenEndDisc"), ...featureRef, direction: stepDirection,
+      expectedThicknessMm: stepLength, targetThicknessMm: stepLength }).strict(),
+  ]),
+}).strict();
+
 const importFields = {
   path: filePath,
   outputDirectory: filePath.optional(),
@@ -305,7 +326,13 @@ const schemas = {
     constraints: hostConstraints.optional(), constraintsPath: filePath.optional(),
     hint: z.string().max(4000).optional(), repair:z.boolean().optional()}).strict(),
   "step.inspect": z.object({path:filePath}).strict(),
-  "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000), vision:z.boolean().optional(), featureIds:z.array(z.number().int().nonnegative()).min(1).max(2).optional()}).strict(),
+  "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000).optional(),
+    plan: stepEditPlan.optional(), planPath: filePath.optional(),
+    vision:z.boolean().optional(), featureIds:z.array(z.number().int().nonnegative()).min(1).max(2).optional()}).strict()
+    .refine(({instruction,plan,planPath}) => Number(!!instruction) + Number(!!plan) + Number(!!planPath) === 1,
+      "Provide exactly one of instruction, plan, or planPath.")
+    .refine(({plan,planPath,vision,featureIds,model,provider}) => !(plan || planPath) || !(vision || featureIds || model || provider),
+      "A structured plan does not accept vision, feature IDs, or a model override."),
   "drawing.inspect": z.object({ path: filePath }).strict(),
   "drawing.interpret": z.object({
     ...observations,
@@ -571,10 +598,10 @@ const meta: Record<OperationName, Meta> = {
   "drawing.build": {
     modelWhen: "neither source nor sourcePath is supplied",
     group: "drawing", interfaces: LOCAL_MCP, summary: "Build from source or sourcePath offline, or use a vision provider for generation."},
-  "step.inspect": {group:"drawing",interfaces:LOCAL_MCP,summary:"Inspect STEP solids and analytic features offline."},
+  "step.inspect": {group:"drawing",interfaces:LOCAL_MCP,summary:"Inspect STEP solids, source digest, analytic features, and extreme planar targets offline."},
   "step.edit": {
     modelWhen: "vision=true and local matching is ambiguous",
-    group: "drawing", interfaces: LOCAL_MCP, summary: "Edit STEP geometry locally with optional vision fallback.", limitations:["Offline by default. Set vision=true to allow sending views on ambiguous matches."]},
+    group: "drawing", interfaces: LOCAL_MCP, summary: "Apply a verified typed STEP edit plan or parse an English instruction.", limitations:["Typed plans are offline. For English only, vision=true permits sending views on ambiguous matches."]},
   "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },
   "drawing.interpret": {
     modelWhen: "neither spec nor specPath is supplied",

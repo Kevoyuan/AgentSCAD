@@ -126,7 +126,7 @@ const importHints: Partial<Record<OperationName, string>> = {
   "drawing.interpret": "Pass spec or specPath to validate your own observations offline. Without either, the image goes to a vision provider. Use cad_drawing_build for geometry.",
   "drawing.build": "Pass your OpenSCAD as source or sourcePath, plus optional constraints, to build offline. Without source the image goes to a model. Choose a new outputDirectory and check summary.json and model.step.",
   "step.inspect": "Read solids, dimensions and features before editing. No model calls.",
-  "step.edit": "Use an English instruction on a single solid. Offline by default. Retry ambiguous matches with featureIds from error details or explicitly enable vision. Choose a new outputDirectory and verify model.step with cad_step_inspect.",
+  "step.edit": "Offline by default. Pass a typed plan (or a planPath) bound to the source SHA and measured geometry from cad_step_inspect. English instructions remain available. Choose a new outputDirectory and verify model.step with cad_step_inspect.",
 };
 
 export const PROFILES: Record<string, OperationName[]> = {

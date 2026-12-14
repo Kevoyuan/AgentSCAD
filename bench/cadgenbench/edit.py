@@ -1,10 +1,12 @@
 """Constrained STEP edits. All lengths are in millimetres."""
 
+import hashlib
 import json
 import math
 import re
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from build123d import GeomType, Plane, Solid, export_step, import_step
@@ -168,25 +170,42 @@ def unique(items):
     return items[0]
 
 
-def extend(shape, axis, sign, distance):
+def extreme_planes(shape, axis, sign):
     i = AXES.index(axis)
-
     def extreme(part):
-        bbox = part.bounding_box()
-        return tuple(bbox.max if sign > 0 else bbox.min)[i]
-
+        bounds = part.bounding_box()
+        return tuple(bounds.max if sign > 0 else bounds.min)[i]
     before = extreme(shape)
-    face = unique(
-        [
-            f
-            for f in shape.faces().filter_by(GeomType.PLANE)
-            if tuple(f.normal_at())[i] * sign > 1 - 1e-8
-            and abs(extreme(f) - before) < EPS
-        ]
-    )
+    return before, [
+        f for f in shape.faces().filter_by(GeomType.PLANE)
+        if tuple(f.normal_at())[i] * sign > 1 - 1e-8 and abs(extreme(f) - before) < EPS
+    ]
+
+
+def extend(shape, axis, sign, distance, *, expected_position=None, disc=None, preserve_faces=False):
+    before, faces = extreme_planes(shape, axis, sign)
+    if expected_position is not None and abs(before - expected_position) >= EPS:
+        raise ValueError("Selected face position changed; inspect the original STEP again")
+    face = unique(faces)
+    if disc is not None:
+        center = tuple(face.center())
+        axis_index = AXES.index(axis)
+        if (
+            {edge.geom_type for edge in face.outer_wire().edges()} != {GeomType.CIRCLE}
+            or any(abs(center[j] - disc["center"][j]) >= EPS for j in range(3) if j != axis_index)
+            or not math.isclose(face.area, math.pi * (disc["diameter"] / 2) ** 2, rel_tol=1e-6, abs_tol=EPS)
+        ):
+            raise ValueError("The chosen cylinder does not end at a complete planar disc")
     region = Solid.extrude(face, face.normal_at() * distance)
+    if preserve_faces:
+        # A cap at the global extreme can only touch the new prism at the
+        # attachment plane. Preserve those coincident faces for proof below.
+        with SkipClean():
+            result = shape.fuse(region)
+    else:
+        result = shape.fuse(region)
     return (
-        shape.fuse(region),
+        result,
         region,
         {
             "operation": "extend",
@@ -194,6 +213,8 @@ def extend(shape, axis, sign, distance):
             "before": before,
             "expected": before + sign * distance,
             "volumeDelta": face.area * distance,
+            **({"addOnly": True} if preserve_faces else {}),
+            **({"discOriginalThicknessMm": disc["end"] - disc["start"]} if disc else {}),
         },
     )
 
@@ -224,7 +245,12 @@ def resize(shape, features, text, delta, *, absolute=False, selected=False):
         if (target - old) * delta <= 0:
             raise ValueError("Target diameter conflicts with requested direction")
         delta = target - old
-    new = old + delta
+    return resize_bore(shape, bore, old + delta)
+
+
+def resize_bore(shape, bore, new):
+    old = bore["diameter"]
+    delta = new - old
     if new <= 0:
         raise ValueError("Nonpositive target diameter")
     cutter = tube(bore, new)
@@ -375,6 +401,58 @@ def plan(shape, features, description, *, selected=False):
     raise ValueError("Unsupported STEP edit instruction")
 
 
+def sha256_file(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def from_structured_plan(shape, features, operation):
+    """Execute a typed edit against measured geometry, never through the prose matcher."""
+    def number(key, positive=False):
+        value = operation.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value) or (
+            positive and not (0 < value <= 100000)
+        ):
+            raise ValueError(f"Invalid plan value: {key}")
+        return value
+
+    kind = operation.get("kind")
+    axis = operation.get("axis")
+    if not isinstance(axis, str) or len(axis) != 1 or axis not in AXES:
+        raise ValueError("The plan requires a STEP coordinate axis X, Y, or Z")
+    sign = operation.get("direction")
+    if kind in ("extendExtremeFace", "thickenEndDisc") and (type(sign) is not int or sign not in (-1, 1)):
+        raise ValueError("The plan requires a direction of +1 or -1")
+    if kind == "extendExtremeFace":
+        return extend(shape, axis, sign, number("distanceMm", True),
+                      expected_position=number("expectedPositionMm"), preserve_faces=True)
+    if kind not in ("resizeBore", "thickenEndDisc"):
+        raise ValueError("This structured STEP operation is not implemented")
+    idx = operation.get("featureId")
+    if type(idx) is not int or not 0 <= idx < len(features):
+        raise ValueError("Invalid source feature ID; inspect the original STEP again")
+    feature = features[idx]
+    center = operation.get("centerMm")
+    if not isinstance(center, list) or len(center) != 3 or any(
+        type(x) not in (int, float) or not math.isfinite(x) for x in center
+    ):
+        raise ValueError("The plan requires the measured feature center from STEP inspection")
+    if feature["axis"] != axis or math.dist(center, feature["center"]) >= EPS:
+        raise ValueError("Feature geometry no longer matches the plan")
+    if kind == "resizeBore":
+        old, new = number("expectedDiameterMm", True), number("targetDiameterMm", True)
+        if feature["kind"] != "bore" or abs(feature["diameter"] - old) >= EPS:
+            raise ValueError("Selected bore does not match the measured original diameter")
+        if abs(new - old) < EPS:
+            raise ValueError("Target bore diameter is unchanged")
+        return resize_bore(shape, feature, new)
+    old, new = number("expectedThicknessMm", True), number("targetThicknessMm", True)
+    end = feature["end" if sign > 0 else "start"]
+    if feature["kind"] != "boss" or abs(feature["end"] - feature["start"] - old) >= EPS or new - old < EPS:
+        raise ValueError("The plan requires a measured cylindrical end disc and a thickness increase")
+    return extend(shape, axis, sign, new - old, expected_position=end, disc=feature, preserve_faces=True)
+
+
 def volume(shape):
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps
@@ -430,7 +508,10 @@ def verify_change(shape, after, region, actual, report, mark, *, coincident=Fals
     mark("removed")
     removed = verified_cut(shape, after, report, coincident=coincident)
     mark("volume")
-    delta = volume(added) - volume(removed)
+    removed_volume = volume(removed)
+    delta = volume(added) - removed_volume
+    if report.get("addOnly") and removed_volume > 0.001:
+        raise ValueError("Unexpected removed material during planar extension")
     if abs(actual - report["expected"]) > EPS or not math.isclose(
         delta, report["volumeDelta"], rel_tol=1e-5, abs_tol=0.001
     ):
@@ -473,12 +554,20 @@ def edit(source, description, folder, model=None, cache=None):
         stage, started = next_stage, now
         (folder / "timings.json").write_text(json.dumps({"active": stage, "seconds": timings}))
 
+    plan_path = folder / "edit-plan.json"
+    structured = json.loads(plan_path.read_text()) if plan_path.exists() else None
+    if structured is not None and (
+        not isinstance(structured, dict) or type(structured.get("version")) is not int
+        or structured["version"] != 1 or not isinstance(structured.get("operation"), dict)
+        or structured.get("sourceSha256") != sha256_file(source)
+    ):
+        raise ValueError("Structured edit plan version or source SHA-256 does not match")
     shape = import_step(source)
     if len(shape.solids()) != 1 or not shape.is_valid:
         raise ValueError("Expected a single valid solid")
     features = (
         inspect_features(shape)
-        if "diameter" in description.lower()
+        if structured or "diameter" in description.lower()
         else cylinders(shape)
     )
     (folder / "features.json").write_text(
@@ -494,8 +583,14 @@ def edit(source, description, folder, model=None, cache=None):
         features = [features[i] for i in indices]
         model = None
     try:
-        result, region, report = plan(shape, features, description, selected=ids.exists())
+        if structured:
+            result, region, report = from_structured_plan(shape, features, structured["operation"])
+            report["structuredPlan"] = structured
+        else:
+            result, region, report = plan(shape, features, description, selected=ids.exists())
     except AmbiguousTarget as exc:
+        if structured:
+            raise
         text = " ".join(description.lower().split())
         if not model or not ("spacing from" in text or "diameter" in text):
             (folder / "ambiguous.json").write_text(json.dumps({
@@ -517,11 +612,17 @@ def edit(source, description, folder, model=None, cache=None):
         and "facets" not in report["target"]
         and report["expected"] > report["target"]["diameter"]
     )
-    if annular:
+    planar = report.get("addOnly", False)
+    if annular or planar:
         mark("precheck_dimension")
-        diameter = matching(cylinders(result), report["target"])["diameter"]
+        if annular:
+            measured = matching(cylinders(result), report["target"])["diameter"]
+        else:
+            sign = 1 if report["expected"] > report["before"] else -1
+            bounds = result.bounding_box()
+            measured = tuple(bounds.max if sign > 0 else bounds.min)[AXES.index(report["axis"])]
         with SkipClean():
-            verify_change(shape, result, region, diameter, report.copy(),
+            verify_change(shape, result, region, measured, report.copy(),
                           lambda stage: mark("precheck_" + stage))
     mark("export")
     output = folder / "candidate.step"
@@ -562,12 +663,15 @@ def edit(source, description, folder, model=None, cache=None):
     (folder / "readback.json").write_text(json.dumps(report, indent=2))
     if "facets" in report.get("target", {}):
         report["diameterBasis"] = "Circumscribed diameter of regular polygon opening"
-    # Only use partial gluing for a complete annular subtraction proved by
-    # ordinary two-way booleans. Arbitrary solids can have crossing surfaces.
-    verify_change(shape, after, region, actual, report, mark, coincident=annular)
+    # Partial gluing is only a readback optimization for analytic edits whose
+    # in-memory change was already proved by ordinary two-way booleans.
+    with SkipClean() if planar else nullcontext():
+        verify_change(shape, after, region, actual, report, mark, coincident=annular or planar)
     mark("complete")
     report["timingsSeconds"] = timings
-    report["verification"] = "annular-precheck-and-glue-shift" if annular else "full"
+    report["verification"] = "annular-precheck-and-glue-shift" if annular else (
+        "planar-precheck-and-glue-shift" if planar else "full"
+    )
     (folder / "report.json").write_text(json.dumps(report, indent=2))
     output.rename(folder / "output.step")
 

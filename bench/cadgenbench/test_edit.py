@@ -5,10 +5,70 @@ import unittest
 from pathlib import Path
 
 from build123d import Box, Cylinder, Pos, export_step, import_step
-from edit import edit, slot_openings, verify_change
+from edit import edit, inspect_features, sha256_file, slot_openings, verify_change
 
 
 class EditingTest(unittest.TestCase):
+    def test_structured_edit_binds_source_and_feature_not_prose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            export_step(Box(45, 28, 8) - Pos(-10, 0, 0) * Cylinder(4, 12)
+                        - Pos(10, 0, 0) * Cylinder(4, 12), source)
+            feature_id, bore = next(
+                (i, f) for i, f in enumerate(inspect_features(import_step(source)))
+                if f["kind"] == "bore" and f["center"][0] > 0
+            )
+            plan = {"version": 1, "sourceSha256": "0" * 64, "operation": {
+                "kind": "resizeBore", "featureId": feature_id, "axis": bore["axis"],
+                "centerMm": bore["center"], "expectedDiameterMm": 8, "targetDiameterMm": 6,
+            }}
+            plan_file = root / "edit-plan.json"
+            plan_file.write_text(json.dumps(plan))
+            with self.assertRaisesRegex(ValueError, "source SHA-256"):
+                edit(source, "do not interpret this sentence", root)
+            self.assertFalse((root / "output.step").exists())
+            plan["sourceSha256"] = sha256_file(source)
+            plan["operation"]["centerMm"] = [-10, 0, 0]
+            plan_file.write_text(json.dumps(plan))
+            with self.assertRaisesRegex(ValueError, "Feature geometry"):
+                edit(source, "do not interpret this sentence", root)
+            self.assertFalse((root / "output.step").exists())
+            plan["operation"]["centerMm"] = bore["center"]
+            plan_file.write_text(json.dumps(plan))
+            edit(source, "do not interpret this sentence", root)
+            report = json.loads((root / "report.json").read_text())
+            self.assertEqual(report["structuredPlan"], plan)
+            self.assertAlmostEqual(report["measured"], 6)
+            self.assertLess(report["outsideChangeMm3"], 0.001)
+            after = [f for f in inspect_features(import_step(root / "output.step")) if f["kind"] == "bore"]
+            self.assertEqual(sorted(round(f["diameter"], 3) for f in after), [6, 8])
+
+    def test_structured_disc_verifies_precondition_and_changes_only_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            export_step(Box(20, 20, 10) + Pos(0, 0, -5.5) * Cylinder(5, 1), source)
+            feature_id, disc = next(
+                (i, f) for i, f in enumerate(inspect_features(import_step(source)))
+                if f["kind"] == "boss" and f["axis"] == "Z"
+            )
+            plan = {"version": 1, "sourceSha256": sha256_file(source), "operation": {
+                "kind": "thickenEndDisc", "featureId": feature_id, "axis": disc["axis"],
+                "centerMm": disc["center"], "direction": -1,
+                "expectedThicknessMm": 3, "targetThicknessMm": 2,
+            }}
+            plan_file = root / "edit-plan.json"
+            plan_file.write_text(json.dumps(plan))
+            with self.assertRaisesRegex(ValueError, "measured cylindrical end disc"):
+                edit(source, "", root)
+            plan["operation"]["expectedThicknessMm"] = 1
+            plan_file.write_text(json.dumps(plan))
+            edit(source, "", root)
+            report = json.loads((root / "report.json").read_text())
+            self.assertAlmostEqual(report["measured"], -7)
+            self.assertLess(report["outsideChangeMm3"], 0.001)
+
     def check_edit(self, shape, request, expected):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

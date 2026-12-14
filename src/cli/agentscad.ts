@@ -353,8 +353,11 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
       if (has(args, "features") && !/^\d+(,\d+)?$/.test(flag(args, "features") ?? "")) throw new UsageError("Use one or two comma-separated feature IDs.");
       if (args.positionals[1] === "inspect") return {operation:"step.inspect",input:{path:file}};
       if (args.positionals[1] !== "edit") throw new UsageError("Use step inspect or step edit.");
+      const planPath = flag(args, "plan");
+      if (has(args, "plan") && !planPath) throw new UsageError("Pass a workspace JSON file to --plan.");
+      if (planPath && args.positionals[3]) throw new UsageError("Choose --plan or an English edit instruction.");
       return {operation:"step.edit",input:{
-        path:file, instruction:requirePositional(args,3,"an edit instruction"),
+        path:file, ...(planPath ? {planPath} : {instruction:requirePositional(args,3,"an edit instruction or --plan <file>")}),
         outputDirectory:flag(args,"out"), model:flag(args,"model"), provider:flag(args,"provider"),
         vision:has(args,"vision") && !has(args,"no-vision"),
         featureIds:flag(args,"features")?.split(",").map(Number),

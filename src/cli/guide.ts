@@ -18,7 +18,7 @@ export const commands = {
   "export": ["export", "<file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>] [--step-schema AP214|AP203] [--product-name <name>] [--overwrite]", "plate.scad --format step,stl --out exports", "Requested artifacts, including faceted STEP when selected", "inspect"],
   "drawing build": ["drawing.build", "<image> [--source <scad>] [--spec <json>] [--constraints <json>] [--hint <text>] [--no-repair] [--out <new-dir>] [--provider <id>] [--model <id>]", "plate.png --source plate.scad --out plate-build", "model.scad, model.step, model.stl and summary.json in a new directory", "step inspect"],
   "step inspect": ["step.inspect", "<file.step|file.stp>", "part.step", "Solid count, dimensions and detected features", "step edit"],
-  "step edit": ["step.edit", "<file.step|file.stp> \"<instruction>\" [--features <id[,id]>] [--vision|--no-vision] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step \"Shrink the diameter of the largest bore by 5mm.\" --no-vision --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
+  "step edit": ["step.edit", "<file.step|file.stp> (\"<instruction>\" | --plan <json>) [--features <id[,id]>] [--vision|--no-vision] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step --plan edit.json --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
   "drawing inspect": ["drawing.inspect", "<file>", "plate.png", "File type and supported operations", "drawing interpret"],
   "drawing interpret": ["drawing.interpret", "<image> [--spec <json>] [--draft] [--provider <id>] [--model <id>] [--hint <text>]", "plate.png --spec observations.json", "Structured reading with uncertainties", "drawing build"],
   "drawing extrude": ["drawing.extrude", "<file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale <n>] [--no-preview] [--overwrite]", "outline.svg --height 5 --out solid", "Extruded geometry and preview by default", "inspect"],
@@ -131,7 +131,7 @@ export const USAGE = [
 ].join("\n\n");
 
 const tips: Partial<Record<Command, string>> = {
-  "step edit": "Use English for bore size, spacing, hole removal or planar extension on a single solid. On ambiguity, retry with --features and the returned candidate IDs. Check reviewRequired and the measured result.",
+  "step edit": "Use --plan for a typed, source-bound edit from step inspect. English remains available. Check reviewRequired and the measured result.",
   "step inspect": "Use .step or .stp. For an STL mesh use agentscad inspect. If Python is missing, set AGENTSCAD_CAD_PYTHON to the configured interpreter.",
   "drawing build": "Use a trusted PNG, JPEG or WebP. Generated OpenSCAD runs locally. Check summary.json for dimensions and reviewRequired. With --source, supply --constraints checks in mm. Without source, --no-repair only skips repair.",
   "drawing interpret": "Check uncertain dimensions before building. Use --spec for host observations or --draft to request model-generated source.",

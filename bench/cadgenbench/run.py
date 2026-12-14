@@ -117,6 +117,8 @@ def editing_sample(args, directory, request):
     )
     if getattr(args, "feature_ids", None):
         save(trial / "feature-ids.json", args.feature_ids)
+    if getattr(args, "step_plan", None):
+        save(trial / "edit-plan.json", args.step_plan)
     try:
         run(
             [

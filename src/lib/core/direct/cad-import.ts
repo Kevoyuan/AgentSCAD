@@ -1,5 +1,5 @@
 import { hostSource, invalidHost, readHostJson } from "./host-input";
-import { drawingSpec, hostConstraints } from "../contracts/operations";
+import { drawingSpec, hostConstraints, stepEditPlan } from "../contracts/operations";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -54,8 +54,11 @@ export async function localImport(
   if ((opts.spec && opts.specPath) || (opts.constraints && opts.constraintsPath)) invalidHost("Choose inline data or a workspace file.");
   const spec = opts.specPath ? drawingSpec.safeParse(await readHostJson(opts.specPath, ctx)) : undefined;
   const constraints = opts.constraintsPath ? hostConstraints.safeParse(await readHostJson(opts.constraintsPath, ctx)) : undefined;
+  const parsedPlan = opts.planPath ? stepEditPlan.safeParse(await readHostJson(opts.planPath, ctx)) : undefined;
   if (spec && !spec.success) invalidHost("Invalid drawing spec: " + spec.error.message.slice(0, 300));
   if (constraints && !constraints.success) invalidHost("Invalid constraints: " + constraints.error.message.slice(0, 300));
+  if (parsedPlan && !parsedPlan.success) invalidHost("Invalid STEP plan: " + parsedPlan.error.message.slice(0, 300));
+  const stepPlan = opts.plan ?? parsedPlan?.data;
   const destination = inspect
     ? undefined
     : await resolveWorkspacePath(
@@ -128,6 +131,7 @@ export async function localImport(
         cache,
         vision: opts.vision === true,
         featureIds: opts.featureIds,
+        stepPlan,
         host: scad ? { scad, spec: opts.spec ?? spec?.data, constraints: opts.constraints ?? constraints?.data } : undefined,
         repair: opts.repair !== false,
       }),
