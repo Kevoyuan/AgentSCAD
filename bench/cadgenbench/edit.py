@@ -420,9 +420,9 @@ def axis_planar_faces(shape):
         }
 
 
-def find_planar_face(shape, axis, sign, center, area, wire_count=None):
+def find_planar_face(shape, axis, sign, center, area, wire_count=None, catalog=None):
     matches = [
-        face for face, entry in axis_planar_faces(shape)
+        face for face, entry in (axis_planar_faces(shape) if catalog is None else catalog)
         if entry["axis"] == axis and entry["direction"] == sign
         and math.dist(entry["centerMm"], center) < EPS
         and math.isclose(entry["areaMm2"], area, rel_tol=1e-8, abs_tol=EPS)
@@ -433,12 +433,12 @@ def find_planar_face(shape, axis, sign, center, area, wire_count=None):
     return matches[0]
 
 
-def planar_face_sweep(shape, axis, sign, center, area, distance):
+def planar_face_sweep(shape, axis, sign, center, area, distance, catalog=None):
     """Extend from one measured cap, only into free space."""
     from build123d import Compound
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
 
-    face = find_planar_face(shape, axis, sign, center, area)
+    face = find_planar_face(shape, axis, sign, center, area, catalog=catalog)
     i = AXES.index(axis)
     center = list(face.center())
     target = center.copy()
@@ -462,6 +462,7 @@ def planar_face_sweep(shape, axis, sign, center, area, distance):
 
     return sweep, {
         "axis": axis, "direction": sign, "targetCenterMm": target,
+        "sourcePositionMm": center[i],
         "targetAreaMm2": face.area, "targetWireCount": len(face.wires()),
         "volumeDelta": face.area * distance,
     }
@@ -469,6 +470,7 @@ def planar_face_sweep(shape, axis, sign, center, area, distance):
 
 def extend_planar_faces(shape, plans, *, single=False):
     sweeps, caps = [], []
+    catalog = list(axis_planar_faces(shape))
     for plan in plans:
         if not isinstance(plan, dict):
             raise ValueError("Expected a measured planar face selector")
@@ -483,7 +485,7 @@ def extend_planar_faces(shape, plans, *, single=False):
             or type(distance) not in (int, float) or not EPS < distance <= 100000
         ):
             raise ValueError("Invalid measured planar face selector or extension distance")
-        sweep, cap = planar_face_sweep(shape, axis, sign, center, area, distance)
+        sweep, cap = planar_face_sweep(shape, axis, sign, center, area, distance, catalog)
         if any(sweep.distance_to(previous) < EPS for previous in sweeps):
             raise ValueError("Selected sweeps intersect or touch each other")
         sweeps.append(sweep)
@@ -503,11 +505,11 @@ def extend_planar_faces(shape, plans, *, single=False):
     }
 
 
-def readback_local_cap(shape, face):
+def readback_local_cap(shape, face, catalog=None):
     axis = face["axis"]
     matched = find_planar_face(shape, axis, face["direction"],
                                face["targetCenterMm"], face["targetAreaMm2"],
-                               face["targetWireCount"])
+                               face["targetWireCount"], catalog=catalog)
     return tuple(matched.center())[AXES.index(axis)]
 
 
@@ -658,6 +660,139 @@ def verified_cut(left, right, report, *, coincident=False):
     return result
 
 
+class ProofInconclusive(ValueError):
+    """The geometry kernel did not provide a usable proof."""
+
+
+class MaterialMismatch(ValueError):
+    """A valid material comparison measured a change beyond the allowed scope."""
+
+
+def strict_material_boolean(left, right, operation):
+    from build123d import Compound
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
+    from OCP.TopTools import TopTools_ListOfShape
+
+    args, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
+    args.Append(left.wrapped)
+    tools.Append(right.wrapped)
+    op = (BRepAlgoAPI_Cut if operation == "cut" else BRepAlgoAPI_Common)()
+    op.SetArguments(args)
+    op.SetTools(tools)
+    op.SetNonDestructive(True)
+    try:
+        op.Build()
+        if not op.IsDone() or op.Shape().IsNull():
+            raise ProofInconclusive(f"Kernel {operation} did not yield a shape")
+        result = Compound.cast(op.Shape())
+        if not result.is_valid:
+            raise ProofInconclusive(f"Kernel {operation} yielded invalid geometry")
+        return result
+    except ProofInconclusive:
+        raise
+    except (RuntimeError, ValueError) as exc:
+        raise ProofInconclusive(f"Kernel {operation} could not certify material") from exc
+
+
+def strict_material_cut(left, right):
+    return strict_material_boolean(left, right, "cut")
+
+
+def material_mass(shape):
+    measured = volume(shape)
+    if not math.isfinite(measured) or measured < 0:
+        raise ProofInconclusive("Kernel returned an invalid material volume")
+    return measured
+
+
+def prove_local_intent(source, reference, region, mark):
+    from build123d import Compound
+
+    prisms = region if isinstance(region, list) else [region]
+    intended = Compound(prisms)
+    mark("intent_differences")
+    added = strict_material_cut(reference, source)
+    removed = strict_material_cut(source, reference)
+    expected_mass = material_mass(intended)
+    added_mass, removed_mass = material_mass(added), material_mass(removed)
+    if not added.solids():
+        raise MaterialMismatch("Local STEP edit added no material")
+    mark("intent_compare_sweep")
+    outside = material_mass(strict_material_cut(added, intended))
+    missing = material_mass(strict_material_cut(intended, added))
+    if abs(added_mass - expected_mass - (outside - missing)) > 0.001:
+        raise ProofInconclusive("The predicted sweep and in-memory edit have inconsistent mass measurements")
+    if removed_mass + outside + missing > 0.001:
+        raise MaterialMismatch("The in-memory edit removed original material or differs from its swept profiles")
+    return {"addedMm3": added_mass, "removedMm3": removed_mass,
+            "sweptMm3": expected_mass, "outsideMm3": outside, "missingMm3": missing}
+
+
+def verify_partitioned_roundtrip(reference, candidate, axis, planes, mark):
+    """Compare every disjoint slab, using one global material error budget."""
+    if axis not in tuple(AXES) or not planes or len(planes) > 16:
+        raise ProofInconclusive("No bounded partition for this edit")
+    i = AXES.index(axis)
+    ref_bounds, actual_bounds = reference.bounding_box(), candidate.bounding_box()
+    low = [min(a, b) - 1 for a, b in zip(ref_bounds.min, actual_bounds.min)]
+    high = [max(a, b) + 1 for a, b in zip(ref_bounds.max, actual_bounds.max)]
+    limits = [low[i]]
+    for plane in sorted(set(planes)):
+        # Coplanar faces can differ by roundoff. Removing a redundant separator
+        # never removes material from the proof; the combined slab is still checked.
+        if limits[-1] + EPS < plane < high[i] - EPS:
+            limits.append(plane)
+    limits.append(high[i])
+    if len(limits) < 3:
+        raise ProofInconclusive("No interior partition plane for this proof")
+
+    cells = []
+    total_added = total_missing = 0.0
+    ref_total = candidate_total = 0.0
+    for cell_index, (a, b) in enumerate(zip(limits, limits[1:]), 1):
+        mark(f"roundtrip_cell_{cell_index}_clip")
+        origin, size = low.copy(), [hi - lo for lo, hi in zip(low, high)]
+        origin[i], size[i] = a, b - a
+        slab = Solid.make_box(*size, Plane(origin=origin))
+        try:
+            ref = strict_material_boolean(reference, slab, "common")
+            after = strict_material_boolean(candidate, slab, "common")
+            ref_mass, after_mass = material_mass(ref), material_mass(after)
+            # If both the signed accounting error and the symmetric difference
+            # were within 0.001 mm³, this gap could not exceed their sum.
+            # Do not spend a full Boolean trying to pass an impossible proof.
+            gap = after_mass - ref_mass
+            if abs(gap) > 0.002 + 1e-12:
+                raise ProofInconclusive(f"Roundtrip mass differs by {gap:.6g} mm³ before set comparison")
+            ref_total += ref_mass
+            candidate_total += after_mass
+            mark(f"roundtrip_cell_{cell_index}_difference")
+            has_ref, has_after = bool(ref.solids()), bool(after.solids())
+            if not has_ref or not has_after:
+                added = after_mass if has_after else 0
+                missing = ref_mass if has_ref else 0
+            else:
+                added = material_mass(strict_material_cut(after, ref))
+                missing = material_mass(strict_material_cut(ref, after))
+        except ProofInconclusive as exc:
+            raise ProofInconclusive(f"{axis} slab {a:g}..{b:g} mm: {exc}") from exc
+        # Neither an invalid Boolean nor cancellation across cells can pass.
+        total_added += added
+        total_missing += missing
+        if abs(after_mass - ref_mass - (added - missing)) > 0.001:
+            raise ProofInconclusive(f"Inconsistent material measurements in {axis} slab {a:g}..{b:g} mm")
+        if total_added + total_missing > 0.001:
+            raise MaterialMismatch(
+                f"STEP roundtrip changed material in or before {axis} slab {a:g}..{b:g} mm "
+                f"(added {total_added:g}, missing {total_missing:g} mm³)"
+            )
+        cells.append({"boundsMm": [a, b], "addedMm3": added, "missingMm3": missing})
+    if (abs(ref_total - material_mass(reference)) > 0.001
+            or abs(candidate_total - material_mass(candidate)) > 0.001):
+        raise ProofInconclusive("Partition material accounting does not close")
+    return {"axis": axis, "cells": cells, "addedMm3": total_added, "missingMm3": total_missing}
+
+
 def verify_change(shape, after, region, actual, report, mark, *, coincident=False):
     mark("added")
     added = verified_cut(after, shape, report, coincident=coincident)
@@ -789,6 +924,11 @@ def edit(source, description, folder, model=None, cache=None):
         with SkipClean():
             verify_change(shape, result, region, measured, report.copy(),
                           lambda stage: mark("precheck_" + stage))
+    caps = ([report] if report["operation"] == "localPlanarExtend"
+            else report.get("targetCaps", []))
+    partition_axis = caps[0]["axis"] if caps and len({cap["axis"] for cap in caps}) == 1 else None
+    if partition_axis:
+        report["inMemoryProof"] = prove_local_intent(shape, result, region, mark)
     mark("export")
     output = folder / "candidate.step"
     export_step(result, output)
@@ -804,7 +944,10 @@ def edit(source, description, folder, model=None, cache=None):
     elif report["operation"] == "localPlanarExtend":
         actual = readback_local_cap(after, report)
     elif report["operation"] == "localPlanarExtends":
-        report["measuredCapsMm"] = [readback_local_cap(after, cap) for cap in report["targetCaps"]]
+        catalog = list(axis_planar_faces(after))
+        report["measuredCapsMm"] = [
+            readback_local_cap(after, cap, catalog) for cap in report["targetCaps"]
+        ]
         actual = len(report["measuredCapsMm"])
     elif report["operation"] == "axialTrim":
         box = after.bounding_box()
@@ -841,24 +984,48 @@ def edit(source, description, folder, model=None, cache=None):
     (folder / "readback.json").write_text(json.dumps(report, indent=2))
     if "facets" in report.get("target", {}):
         report["diameterBasis"] = "Circumscribed diameter of regular polygon opening"
-    # Partial gluing is only a readback optimization for analytic edits whose
-    # in-memory change was already proved by ordinary two-way booleans.
-    with SkipClean() if planar else nullcontext():
-        verify_change(shape, after, region, actual, report, mark, coincident=annular or planar)
+    if partition_axis:
+        proof = verify_partitioned_roundtrip(
+            result, after, partition_axis, [cap["sourcePositionMm"] for cap in caps], mark,
+        )
+        report["roundtripProof"] = proof
+        # The certified in-memory outside change plus both readback directions
+        # must satisfy one shared budget, not one tolerance per operation.
+        intent = report["inMemoryProof"]
+        total = (intent["outsideMm3"] + intent["missingMm3"] + intent["removedMm3"]
+                 + proof["addedMm3"] + proof["missingMm3"])
+        if total > 0.001:
+            raise MaterialMismatch("Combined intent and roundtrip material differences exceed 0.001 mm³")
+        report.update(measured=actual, measuredVolumeDelta=intent["addedMm3"] - intent["removedMm3"],
+                      outsideChangeMm3=intent["outsideMm3"] + proof["addedMm3"] + proof["missingMm3"],
+                      verification="intended-sweep-and-partitioned-roundtrip")
+    else:
+        # Gluing is only a readback optimization for analytic edits already
+        # proved in memory by ordinary two-way booleans.
+        with SkipClean() if planar else nullcontext():
+            verify_change(shape, after, region, actual, report, mark, coincident=annular or planar)
+        report["verification"] = "annular-precheck-and-glue-shift" if annular else (
+            "planar-precheck-and-glue-shift" if planar else "full"
+        )
     mark("complete")
     report["timingsSeconds"] = timings
-    report["verification"] = "annular-precheck-and-glue-shift" if annular else (
-        "planar-precheck-and-glue-shift" if planar else "full"
-    )
     (folder / "report.json").write_text(json.dumps(report, indent=2))
     output.rename(folder / "output.step")
 
 
 if __name__ == "__main__":
-    edit(
-        Path(sys.argv[1]),
-        sys.argv[2],
-        Path(sys.argv[3]),
-        sys.argv[4] if len(sys.argv) > 4 else None,
-        Path(sys.argv[5]) if len(sys.argv) > 5 else None,
-    )
+    folder = Path(sys.argv[3])
+    try:
+        edit(
+            Path(sys.argv[1]),
+            sys.argv[2],
+            folder,
+            sys.argv[4] if len(sys.argv) > 4 else None,
+            Path(sys.argv[5]) if len(sys.argv) > 5 else None,
+        )
+    except (MaterialMismatch, ProofInconclusive) as exc:
+        status = "INCONCLUSIVE" if isinstance(exc, ProofInconclusive) else "MISMATCH"
+        (folder / "verification-error.json").write_text(json.dumps({
+            "status": status, "reason": str(exc),
+        }))
+        raise

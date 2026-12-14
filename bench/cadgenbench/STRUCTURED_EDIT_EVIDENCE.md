@@ -40,3 +40,24 @@ face area × travel, 11,135.135 mm³ with adaptive face-area integration, and
 11,134.525 mm³ for the actual swept solids and the in-memory added difference.
 The methods disagree before STEP export, so the 30 mm dimensional match
 alone is not evidence that the benchmark edit is verified.
+
+### Partitioned STEP readback
+
+A complete single-axis local edit now verifies the material inside each slab
+and the entire union of the slabs, after proving the intended sweep in memory.
+Tests include a correct STEP roundtrip, a moved wrong cap, a plugged through
+bore, equal-volume off-target changes with unchanged bounding dimensions, and
+an invalid difference deliberately injected into the kernel path.
+
+For #242 the first end slab (Y below −54.76579 mm) returned valid zero
+differences in both directions in the direct diagnostic. The central slab
+(Y from −54.76579 to 45.23421 mm), which is intended to be unchanged, had
+an independently measured readback mass difference of −0.62006 mm³ and an
+invalid Boolean. Its candidate is not a verified delivery. Default,
+OCCT LEAST mode, and no-pcurve STEP variation shifted the measured whole
+volume by −0.62107, +0.11431, and −4.66110 mm³, respectively; regularizing
+the B-rep produced an invalid readback. None was adopted as a fix.
+A synthetic annular control also passed the full AgentSCAD CLI and the local
+benchmark validity checker after extension from Z=6 to 8 mm. It verified the
+preserved hole and both material directions under the same production gate.
+This control is not a benchmark fixture or an improvement to the 81-case score.

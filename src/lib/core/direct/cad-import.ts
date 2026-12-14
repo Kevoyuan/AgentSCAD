@@ -154,12 +154,19 @@ export async function localImport(
         .readFile(path.join(root, "error.json"), "utf8")
         .catch(() => null);
       const ambiguity = conflict ? JSON.parse(conflict) : undefined;
+      const verificationRaw = await fs.readFile(path.join(root, "verification-error.json"), "utf8")
+        .then((text) => JSON.parse(text)).catch(() => null);
+      const verification = verificationRaw &&
+        ["INCONCLUSIVE", "MISMATCH"].includes(verificationRaw.status) &&
+        typeof verificationRaw.reason === "string" ? verificationRaw : null;
       const message = missing
         ? "Install the Python dependencies in README or set AGENTSCAD_CAD_PYTHON."
         : conflict
           ? ambiguity.conflicts.join(" · ") ||
             "No visual target selected."
-          : String(error).trim().split("\n").at(-1)?.slice(0, 500) ||
+          : verification
+            ? `${verification.status}: ${verification.reason}`
+            : String(error).trim().split("\n").at(-1)?.slice(0, 500) ||
             "CAD import failed.";
       return {
         result: null,
@@ -175,7 +182,9 @@ export async function localImport(
                 ? ("CLARIFICATION_REQUIRED" as const)
                 : ("VERIFICATION_FAILED" as const),
             stage: "drawing" as const,
-            ...(ambiguity?.candidates ? { details: { candidates: ambiguity.candidates } } : {}),
+            ...(ambiguity?.candidates
+              ? { details: { candidates: ambiguity.candidates } }
+              : verification ? { details: { verificationStatus: verification.status } } : {}),
             message,
             ...(drawing && !scad ? { suggestions: ["Supply source or sourcePath (--source part.scad) to build locally without a provider."] } : {}),
             recoverable: true,

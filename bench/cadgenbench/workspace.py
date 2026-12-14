@@ -107,6 +107,10 @@ def workspace(root):
     try:
         summary = sample(args, folder)
     except ValueError:
+        verification = root / "work/input/verification-error.json"
+        if verification.exists():
+            shutil.copyfile(verification, root / "verification-error.json")
+            raise
         ambiguous = root / "work/input/ambiguous.json"
         if ambiguous.exists():
             shutil.copyfile(ambiguous, root / "error.json")

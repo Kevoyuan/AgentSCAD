@@ -52,11 +52,18 @@ or rib side. For one cap, provide `axis`, `direction`,
 put those same selectors in `faces` under `extendPlanarFaces`. Outer and
 inner wires are swept together, so an annular cap leaves its axial hole open.
 The sweeps must be clear of source geometry past their attachment planes and
-clear of one another. The result is accepted only if every translated face
-reads back and the ordinary two-way material differences are consistent
-with the selected prisms. A wrong or ambiguous selection, new contact,
-non-axis-aligned face or inconclusive kernel measurement is refused rather
-than guessed. This adds material only; it is not a general face-move,
+clear of one another. For a common coordinate axis the verifier first proves
+in memory that the added material equals the explicit swept solids in both
+directions and that no original material was removed. It then intersects the
+validated in-memory solid and imported STEP with the same non-overlapping
+slabs at the original cap planes, verifies each slab in both directions,
+and checks conservation of the summed partition masses. The edit has one
+0.001 mm³ material-difference budget, not one budget per slab. The post-edit
+cap measurements must also pass. Mixed-axis batches retain whole-solid
+verification. A confirmed set difference reports `MISMATCH`; an invalid
+Boolean or conflicting mass checks report `INCONCLUSIVE`. Neither is
+delivered. Analytical face area times travel is retained for diagnosis,
+but the explicit swept solids define the intended material. This adds material only; it is not a general face-move,
 feature-shortening, fillet, or thread operation.
 
 Use `trimToAxialBounds` only when the desired operation is a full-section cut,
