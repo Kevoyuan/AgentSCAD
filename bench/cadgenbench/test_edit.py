@@ -1,10 +1,11 @@
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
 
-from build123d import Box, Cylinder, Pos, export_step
-from edit import edit, slot_openings
+from build123d import Box, Cylinder, Pos, export_step, import_step
+from edit import edit, slot_openings, verify_change
 
 
 class EditingTest(unittest.TestCase):
@@ -40,6 +41,30 @@ class EditingTest(unittest.TestCase):
             self.assertEqual(result["target"]["center"], choices[1]["center"])
             self.assertAlmostEqual(result["measured"], 6)
             self.assertLess(result["outsideChangeMm3"], 0.001)
+
+    def test_absolute_enlargement_preserves_recessed_boss(self):
+        shape = (Box(50, 50, 12) - Cylinder(10, 20)) + Pos(0, 0, 7) * Box(50, 50, 2)
+        shape += Pos(0, 0, 5) * Cylinder(5, 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "input.step"
+            export_step(shape, path)
+            edit(path, "Increase the diameter of the central bore to 24mm.", folder)
+            report = json.loads((folder / "report.json").read_text())
+            self.assertAlmostEqual(report["measured"], 24)
+            self.assertLess(report["outsideChangeMm3"], 0.001)
+            self.assertTrue(import_step(folder / "output.step").is_inside((0, 0, 4)))
+            with self.assertRaisesRegex(ValueError, "direction"):
+                edit(path, "Decrease the diameter of the central bore to 24mm.", folder)
+
+    def test_equal_volume_changes_outside_ring_are_rejected(self):
+        shape = Box(40, 40, 10) - Cylinder(6, 20)
+        ring = Cylinder(7, 10) - Cylinder(6, 10)
+        after = shape - ring - Pos(13, 0, 4) * Box(2, 2, 2)
+        after += Pos(-13, 0, 6) * Box(2, 2, 2)
+        report = {"volumeDelta": -math.pi * 130, "expected": 14}
+        with self.assertRaisesRegex(ValueError, "outside edit region"):
+            verify_change(shape, after, ring, 14, report, lambda _: None)
 
     def test_slot(self):
         from build123d import SlotOverall, extrude

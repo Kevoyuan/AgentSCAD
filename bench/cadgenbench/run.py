@@ -97,21 +97,26 @@ def editing_sample(args, directory, request):
     )
     if getattr(args, "feature_ids", None):
         save(trial / "feature-ids.json", args.feature_ids)
-    run(
-        [
-            sys.executable,
-            str(Path(__file__).with_name("edit.py")),
-            str(sources[0]),
-            request,
-            str(trial),
-            *(
-                []
-                if args.no_edit_vision
-                else [args.vision, str(args.out / "edit-cache")]
-            ),
-        ],
-        timeout=300,
-    )
+    try:
+        run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("edit.py")),
+                str(sources[0]),
+                request,
+                str(trial),
+                *(
+                    []
+                    if args.no_edit_vision
+                    else [args.vision, str(args.out / "edit-cache")]
+                ),
+            ],
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired as exc:
+        timing = trial / "timings.json"
+        stage = json.loads(timing.read_text())["active"] if timing.exists() else "import"
+        raise ValueError(f"STEP edit timed out after {exc.timeout}s during {stage}") from exc
     step = trial / "output.step"
     gate = run([sys.executable, str(args.check), str(step)], timeout=300)
     (trial / "gate.txt").write_text(gate)
