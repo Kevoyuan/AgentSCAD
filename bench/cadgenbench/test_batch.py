@@ -14,6 +14,26 @@ import run
 
 
 class BatchTest(unittest.TestCase):
+    def test_export_failure_preserves_structured_cad_cause(self):
+        response = subprocess.CompletedProcess(
+            args=[],
+            returncode=5,
+            stdout=json.dumps({
+                "status": "PARTIAL",
+                "errors": [{
+                    "code": "EXPORT_FAILED",
+                    "message": "STEP readback failed.",
+                    "details": {"errors": ["A face has a vertex off the declared plane."]},
+                }],
+            }),
+            stderr="renderer warnings:",
+        )
+        with (
+            patch.object(subprocess, "run", return_value=response),
+            self.assertRaisesRegex(ValueError, "EXPORT_FAILED.*vertex off the declared plane"),
+        ):
+            run.run(["agentscad", "export", "--json"])
+
     def test_edit_timeout_reports_active_stage(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -43,6 +43,14 @@ Candidates are ranked by fewer diagnostic errors and then by higher summed edge
 support. A valid STEP can still disagree with the drawing. The official CAD
 Score requires the private reference geometry.
 
+A failed CLI export retains its structured error and STEP readback reasons in
+the case report instead of collapsing to a trailing renderer warning.
+Provider limits or authentication errors occur before geometry validation and
+should be reported separately from rejected CAD. For the CADGenBench #102 pilot,
+STEP writer 1.1 preserves the original mesh coordinates and computed directions
+through decimal serialization; the same STL no longer triggers four off-plane
+faces in the writer's readback. The strict plane tolerance is unchanged.
+
 ## STEP editing
 
 Use the same command with `--task editing` for STEP inputs or `--task all` for a mixed batch.
