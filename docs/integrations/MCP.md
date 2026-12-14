@@ -120,7 +120,7 @@ out-of-workspace resource and clean shutdown.
 
 ## Not available
 
-`drawing.interpret` (blocked on a headless provider path) and watch mode (`watch.start`,
+`drawing.interpret` (CLI and SDK only) and watch mode (`watch.start`,
 `watch.sync` have no MCP tool name). Remote MCP with Streamable HTTP **is** implemented and disabled by default: see
 [REMOTE_MCP.md](./REMOTE_MCP.md) for the enable flag, the scope table, the isolation
 guarantees, the verification and the limitations (no authorization server, no per-user

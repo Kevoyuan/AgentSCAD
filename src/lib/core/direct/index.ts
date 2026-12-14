@@ -5,6 +5,7 @@ export { validateHandler } from "./validate";
 export { previewHandler } from "./preview";
 export { extractParametersHandler, updateParametersHandler } from "./parameters";
 export { exportHandler } from "./export";
+export { drawingInterpretHandler, type DrawingInterpretResult } from "./interpret";
 export { drawingExtrudeHandler, drawingInspectHandler, detectDrawingKind } from "./drawing";
 
 // Result types, for callers that name what an operation returns.

@@ -19,15 +19,6 @@ import {
   sha256Of,
 } from "./common";
 
-/**
- * Drawing input.
- *
- * Two deterministic entry points exist today: identify a drawing file, and turn
- * a DXF or SVG outline into a solid with OpenSCAD. Reading a raster drawing with
- * a vision model is not implemented: the model router resolves providers through
- * the web session layer, and no headless provider path has been verified.
- */
-
 const MAX_DRAWING_BYTES = 64 * 1024 * 1024;
 
 export type DrawingKind = "image" | "pdf" | "dxf" | "svg" | "unknown";
@@ -68,7 +59,7 @@ export function detectDrawingKind(buffer: Buffer, extension: string): DrawingKin
   return "unknown";
 }
 
-async function readDrawing(
+export async function readDrawing(
   ctx: OperationContext,
   requested: string,
 ): Promise<{ filePath: string; buffer: Buffer; kind: DrawingKind; extension: string }> {
@@ -105,7 +96,7 @@ export async function drawingInspectHandler(
         kind === "dxf" || kind === "svg"
           ? "OpenSCAD can import this outline; drawing.extrude turns it into a solid without a model call."
           : kind === "image"
-            ? "A raster drawing carries no machine-readable outline here. Reading it needs a multimodal model, which is not implemented yet."
+            ? "A raster drawing carries no machine-readable outline here. Use drawing.interpret with a vision provider."
             : kind === "pdf"
               ? "No PDF extractor is installed. Convert the page to DXF or SVG for a deterministic path, or to PNG for a vision model."
               : "The file is not a recognised drawing format.",

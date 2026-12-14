@@ -73,6 +73,35 @@ For Docker, prepare `.env` in the cloned repository and run `docker compose up -
 
 Local mode uses SQLite and local files. Keys stay in `.agentscad/providers.json`. Model requests go to your selected provider. Include `no web` to skip external research while still allowing model calls.
 
+## Import a drawing or edit a STEP file
+
+In the local Composer, click the **paperclip** and drop a file up to 32 MB. Each import creates a new job. Install the optional Python tools from the repository root with [uv](https://docs.astral.sh/uv/).
+
+```bash
+cad_env="$HOME/.local/share/agentscad/.agentscad/python"
+test -x "$cad_env/bin/python" || uv venv --python 3.12 "$cad_env"
+uv pip install --python "$cad_env/bin/python" 'build123d==0.10.0' 'cadquery-ocp<8' trimesh manifold3d scipy opencv-python-headless pyyaml
+```
+
+- **PNG, JPEG or WebP** — Choose a vision model, add an optional hint and select **Build from drawing**. AgentSCAD generates OpenSCAD, measures the mesh and compares projections with the drawing. You can enable one repair attempt. Review estimated dimensions and uncertain features in **Measurements**.
+- **STEP or STP** — Enter an English instruction such as `Shrink the diameter of the largest bore by 5mm.` Local OpenCascade operations support selected bore, spacing, hole removal and planar extension edits on single solids. When matching fails, optional vision sends projected views and candidate dimensions to the model. Turn it off for offline STEP editing.
+
+![A STEP edit in the Composer with a measured 7 mm bore](./docs/images/agentscad-step-import.png)
+
+**STEP** and **Import report** download the original import snapshot. The local readback checks solid validity. See the [CADGenBench runner](./bench/cadgenbench/README.md) for batch evaluation and official validity checks. Use trusted files in a local environment. The workspace runs generated OpenSCAD and stores model responses in `.agentscad/import-cache`.
+
+Install the [CLI](./docs/integrations/CLI.md#running-it) once from the repository root on macOS or Linux. It includes the same Python environment. With `~/.local/bin` on PATH, run the remaining commands from your design folder.
+
+```bash
+python3 scripts/package/install-cli.py
+```
+
+```bash
+agentscad drawing build plate.png --out plate-build --json
+agentscad step inspect plate-build/model.step --json
+agentscad step edit plate-build/model.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out smaller-bore
+```
+
 ## How the agent works
 
 ```mermaid

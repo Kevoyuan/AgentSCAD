@@ -5,7 +5,7 @@ import { createMimoChatCompletion, getMimoConfig, MIMO_DEFAULT_MODEL } from "@/l
 import { createOpenRouterChatCompletion, isOpenRouterModel } from "@/lib/openrouter";
 import { createProviderChatCompletion, findProviderForModel } from "@/lib/provider-settings";
 import { loadSkill, skillInstructions } from "@/lib/skill-resolver";
-import { isModelMultimodal } from "@/app/api/models/route";
+import { isModelMultimodal } from "@/lib/workspace-models";
 import { CHAT_SCAD_CHAR_BUDGET, boundedContextJson, selectRecentChatTurns } from "@/lib/chat/context-budget";
 
 type ContentPart =

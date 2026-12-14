@@ -4,6 +4,7 @@ import {
   compileHandler,
   drawingExtrudeHandler,
   drawingInspectHandler,
+  drawingInterpretHandler,
   exportHandler,
   extractParametersHandler,
   inspectHandler,
@@ -24,6 +25,10 @@ import {
  * loaded through a dynamic import, which also keeps the probe out of the import
  * path of a plain render.
  */
+function localImport(name: "step.inspect" | "step.edit" | "drawing.build"): OperationHandler {
+  return async (input, ctx) => (await import("./direct/cad-import")).localImport(name, input, ctx);
+}
+
 const DIRECT_HANDLERS: Partial<Record<OperationName, OperationHandler>> = {
   "compile": compileHandler,
   "render": renderHandler,
@@ -34,6 +39,10 @@ const DIRECT_HANDLERS: Partial<Record<OperationName, OperationHandler>> = {
   "parameters.update": updateParametersHandler,
   "rebuild": rebuildHandler,
   "export": exportHandler,
+  "drawing.interpret": drawingInterpretHandler,
+  "step.inspect": localImport("step.inspect"),
+  "step.edit": localImport("step.edit"),
+  "drawing.build": localImport("drawing.build"),
   "drawing.inspect": drawingInspectHandler,
   "drawing.extrude": drawingExtrudeHandler,
 };

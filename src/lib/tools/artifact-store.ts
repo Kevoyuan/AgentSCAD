@@ -238,7 +238,13 @@ export async function persistJobArtifacts(
   };
 }
 
+export function importDirectory(jobId:string) {
+  assertSafeJobId(jobId);
+  return path.resolve(".agentscad","imports",jobId);
+}
+
 export async function deleteJobArtifacts(jobId: string): Promise<void> {
+  await fs.rm(importDirectory(jobId), {recursive:true,force:true});
   assertSafeJobId(jobId);
   await fs.rm(path.join(artifactsRoot(), jobId), {
     recursive: true,

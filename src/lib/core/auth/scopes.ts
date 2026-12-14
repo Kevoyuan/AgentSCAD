@@ -62,6 +62,9 @@ export const OPERATION_SCOPES: Record<OperationName, readonly Scope[]> = {
   "assembly.removal": ["cad:validate"],
   "assembly.toolAccess": ["cad:validate"],
 
+  "drawing.build": ["cad:render","cad:write"],
+  "step.inspect": ["cad:read"],
+  "step.edit": ["cad:write"],
   "drawing.inspect": ["cad:read"],
   "drawing.interpret": ["cad:read"],
   "drawing.extrude": ["cad:render"],

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
 import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
-import { isModelMultimodal } from "@/app/api/models/route";
+import { isModelMultimodal } from "@/lib/workspace-models";
 import { JobExecutionConflict } from "@/lib/pipeline/job-execution";
 import { JobServiceError, visualRepairJob } from "@/lib/pipeline/job-agent-services";
 import { toPublicJobOrNull } from "@/lib/public-job";

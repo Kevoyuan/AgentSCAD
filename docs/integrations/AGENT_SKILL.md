@@ -45,7 +45,7 @@ see [PACKAGING.md](./PACKAGING.md)).
 
 ## What the skill must not claim
 
-- That `drawing.interpret` works: it is blocked on a headless provider path.
+- That `drawing.interpret` verifies dimensions. It returns model observations.
 - That watch mode refreshes the browser viewport: the bridge exists, the React workspace
   does not subscribe to it yet.
 - That `npx agentscad` or `npx @agentscad/mcp` exists: the package is unpublished.

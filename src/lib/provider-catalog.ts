@@ -129,6 +129,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     docsUrl: "https://api-docs.deepseek.com",
     recommendedModels: [
       model("deepseek-v4-pro", "DeepSeek V4 Pro", "Recommended for complex CAD reasoning and high-quality code.", "flagship"),
+      model("deepseek-flash", "DeepSeek Flash", "Vision input for technical drawings and feature selection.", "fast", true),
       model("deepseek-v4-flash", "DeepSeek V4 Flash", "Faster and cheaper model for drafts and repair loops.", "fast"),
     ],
   },

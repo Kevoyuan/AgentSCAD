@@ -335,17 +335,13 @@ describe("runtime and contracts", () => {
     const report = resultOf(response);
     const byName = new Map(report.tools.map((tool) => [tool.name, tool]));
     expect(byName.get("render")?.implemented).toBe(true);
-    // job.create, job.clarify, job.repair, job.visualRepair, watch.start and
-    // watch.sync all have handlers now; drawing.interpret still has none and
-    // must not be advertised as implemented.
     expect(byName.get("job.create")?.implemented).toBe(true);
     expect(byName.get("job.clarify")?.implemented).toBe(true);
     expect(byName.get("job.repair")?.implemented).toBe(true);
     expect(byName.get("job.visualRepair")?.implemented).toBe(true);
     expect(byName.get("watch.start")?.implemented).toBe(true);
     expect(byName.get("watch.sync")?.implemented).toBe(true);
-    expect(byName.get("drawing.interpret")?.implemented).toBe(false);
-    expect(byName.get("drawing.interpret")?.unavailableReason).toContain("handler");
+    expect(byName.get("drawing.interpret")?.implemented).toBe(true);
     expect(report.runtime.network.available).toBeNull();
   });
 
@@ -362,10 +358,10 @@ describe("runtime and contracts", () => {
     expect(exitCodeForResponse(response)).toBe(2);
   });
 
-  test("an operation without a handler is not implemented", async () => {
-    const response = await runOperation("drawing.interpret", { path: "part.png" }, { workspace });
-    expect(response.errors[0]?.code).toBe("NOT_IMPLEMENTED");
-    expect(exitCodeForResponse(response)).toBe(1);
+  test("rejects vector input before contacting a provider", async () => {
+    await fs.writeFile(path.join(workspace, "part.svg"), "<svg />");
+    const response = await runOperation("drawing.interpret", { path: "part.svg" }, { workspace });
+    expect(response.errors[0]?.code).toBe("INVALID_INPUT");
   });
 
   test("invalid input is rejected before any work", async () => {

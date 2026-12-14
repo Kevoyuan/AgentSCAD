@@ -16,6 +16,7 @@ const NEEDS_OPENSCAD = new Set<OperationName>([
   "render",
   "rebuild",
   "export",
+  "drawing.build",
   "drawing.extrude",
   "job.create",
   "job.process",

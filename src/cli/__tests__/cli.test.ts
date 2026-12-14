@@ -152,3 +152,19 @@ describe("agentscad CLI", () => {
     expect(result.stdout).toContain("bounds");
   });
 });
+
+describe("local CAD import", () => {
+  test("exposes source operations without executing the worker on dry run", () => {
+    for(const args of [["drawing","build","part.png","--no-repair"],["step","inspect","part.step"],["step","edit","part.stp","Widen bore","--no-vision"]]){
+      const response=jsonOf(runCli([...args,"--dry-run","--json"]));
+      expect(response.operation).toBe(args.slice(0,2).join("."));
+      expect(response.execution).toMatchObject({dryRun:true,llmCalls:0});
+    }
+  });
+  test("rejects a missing edit and an existing destination before running any models", async () => {
+    expect(runCli(["step","edit","part.step","--json"]).code).toBe(2);
+    await fs.writeFile(path.join(workspace,"part.png"),"placeholder");
+    const result=jsonOf(runCli(["drawing","build","part.png","--out","box.stl","--json"]));
+    expect(result.errors).toMatchObject([{code:"CONFLICT"}]);
+  });
+});
