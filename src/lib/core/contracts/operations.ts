@@ -12,6 +12,47 @@ const parameterValues = z.record(identifier, scalar);
 const jobId = z.string().min(1).max(128);
 const empty = z.object({}).strict();
 
+const label = z.string().trim().min(1).max(300);
+export const drawingSpec = z.object({
+  units: z.enum(["mm", "in", "unknown"]),
+  views: z.array(label).min(1).max(32),
+  features: z.array(z.object({
+    name: label,
+    view: label,
+    callout: label,
+    confidence: z.enum(["high", "medium", "low"]),
+    dimensions: z.array(z.object({
+      name: label,
+      value: z.number().finite(),
+      unit: z.enum(["mm", "in", "deg", "count", "unknown"]),
+    }).strict()).max(24),
+  }).strict()).max(128),
+  uncertainties: z.array(label).max(64),
+}).strict().superRefine((spec, ctx) => {
+  for (const feature of spec.features) {
+    if (!spec.views.includes(feature.view)) ctx.addIssue({ code: "custom", message: "Unknown source view" });
+  }
+  if (!spec.features.length && !spec.uncertainties.length) {
+    ctx.addIssue({ code: "custom", message: "Explain unreadable drawings" });
+  }
+});
+
+const observations = { spec: drawingSpec.optional(), specPath: filePath.optional() };
+const length = z.number().positive().finite();
+const coord = z.number().min(0).max(1000);
+export const hostConstraints = z.object({
+  size: z.tuple([length.nullable(), length.nullable(), length.nullable()]).optional(),
+  holes: z.array(z.object({
+    diameter: length, count: z.number().int().min(1).max(128),
+    centers: z.array(z.tuple([z.number(), z.number()])).max(128).optional(),
+  }).strict()).max(32).optional(),
+  views: z.array(z.object({
+    plane: z.enum(["xy","xz","yz"]),
+    box: z.tuple([coord, coord, coord, coord]).refine(([x,y,u,v]) => x < u && y < v),
+  }).strict()).max(12).optional(),
+  uncertain: z.array(label).max(64).optional(),
+}).strict();
+
 const importFields = {
   path: filePath,
   outputDirectory: filePath.optional(),
@@ -186,7 +227,7 @@ const schemas = {
     noWeb: z.boolean().optional(),
     drawingPath: filePath.optional(),
   }).strict(),
-  "job.process": z.object({ jobId, timeoutMs: timeoutMs.optional() }).strict(),
+  "job.process": z.object({ jobId, ...sourceFields, timeoutMs: timeoutMs.optional() }).strict(),
   "job.get": z.object({ jobId }).strict(),
   "job.list": z.object({
     limit: z.number().int().min(1).max(200).optional(),
@@ -202,8 +243,8 @@ const schemas = {
   }).strict().refine((value) => value.parameters !== undefined || value.instruction !== undefined, {
     message: "Provide parameters or an instruction.",
   }),
-  "job.repair": z.object({ jobId, maxRepairs: z.number().int().min(0).max(60).optional() }).strict(),
-  "job.visualRepair": z.object({ jobId }).strict(),
+  "job.repair": z.object({ jobId, ...sourceFields, maxRepairs: z.number().int().min(0).max(60).optional() }).strict(),
+  "job.visualRepair": z.object({ jobId, ...sourceFields }).strict(),
   "job.logs": z.object({ jobId, limit: z.number().int().min(1).max(1000).optional() }).strict(),
   "job.artifacts": z.object({ jobId, type: z.enum(["scad", "stl", "png"]).optional() }).strict(),
   "job.events": z.object({ jobId }).strict(),
@@ -259,11 +300,15 @@ const schemas = {
     overwrite: z.boolean().optional(),
   }).strict(),
 
-  "drawing.build": z.object({...importFields, hint: z.string().max(4000).optional(), repair:z.boolean().optional()}).strict(),
+  "drawing.build": z.object({
+    ...importFields, ...sourceFields, ...observations,
+    constraints: hostConstraints.optional(), constraintsPath: filePath.optional(),
+    hint: z.string().max(4000).optional(), repair:z.boolean().optional()}).strict(),
   "step.inspect": z.object({path:filePath}).strict(),
-  "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000), vision:z.boolean().optional()}).strict(),
+  "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000), vision:z.boolean().optional(), featureIds:z.array(z.number().int().nonnegative()).min(1).max(2).optional()}).strict(),
   "drawing.inspect": z.object({ path: filePath }).strict(),
   "drawing.interpret": z.object({
+    ...observations,
     draft: z.boolean().optional(),
     path: filePath,
     provider: z.string().min(1).max(64).optional(),
@@ -319,6 +364,7 @@ export interface OperationDefinition {
   group: CapabilityGroup;
   summary: string;
   requiresLLM: boolean;
+  modelWhen?: string;
   requiresDatabase: boolean;
   requiresNetwork: boolean;
   input: z.ZodType;
@@ -335,6 +381,7 @@ interface Meta {
   group: CapabilityGroup;
   summary: string;
   llm?: boolean;
+  modelWhen?: string;
   db?: boolean;
   net?: boolean;
   interfaces?: CapabilityInterfaces;
@@ -414,11 +461,9 @@ const meta: Record<OperationName, Meta> = {
   "job.create": {
     group: "agent",
     summary: "Create a managed CAD job.",
-    llm: true,
     db: true,
-    net: true,
     limitations: [
-      "Creating a job writes a row and makes no model call; running it needs a provider.",
+      "Creating a job writes a row and makes no model call; running without supplied source needs a provider.",
       "A requested provider is resolved against the environment connections and the file-backed provider directory; an unconfigured provider is rejected with the available ids.",
       "An unsupported reasoning effort is rejected; a supported one is recorded on the job and applied to that model only.",
       "maxRepairs is the job's own repair budget and overrides AGENTSCAD_MAX_AUTO_REPAIRS for job.process and job.repair.",
@@ -426,12 +471,11 @@ const meta: Record<OperationName, Meta> = {
     ],
   },
   "job.process": {
+    modelWhen: "neither source nor sourcePath is supplied",
     group: "agent",
     summary: "Run a managed job to completion.",
-    llm: true,
     db: true,
-    net: true,
-    limitations: ["Runs the full managed pipeline, including model calls and bounded repair."],
+    limitations: ["Pass source or sourcePath for a local rebuild. Otherwise runs the managed model pipeline."],
   },
   "job.get": { group: "agent", summary: "Read one job.", db: true },
   "job.list": { group: "agent", summary: "List jobs.", db: true },
@@ -444,20 +488,18 @@ const meta: Record<OperationName, Meta> = {
   },
   "job.edit": { group: "agent", summary: "Change parameters or source and rebuild.", db: true },
   "job.repair": {
+    modelWhen: "neither source nor sourcePath is supplied",
     group: "agent",
     summary: "Run bounded repair on a job.",
-    llm: true,
     db: true,
-    net: true,
-    limitations: ["One repair round per call; the call is refused when the job's repair budget is exhausted."],
+    limitations: ["Pass source or sourcePath for a local revision. Autonomous mode uses one repair round per call and the call is refused when the job's repair budget is exhausted."],
   },
   "job.visualRepair": {
+    modelWhen: "neither source nor sourcePath is supplied",
     group: "agent",
     summary: "Run a visual review and repair turn.",
-    llm: true,
     db: true,
-    net: true,
-    limitations: ["Needs a vision-capable model and a rendered STL that produces a bounded four-view review."],
+    limitations: ["Supply reviewed source or sourcePath for a local revision without visual scoring. Otherwise requires a vision model."],
   },
   "job.logs": { group: "agent", summary: "Read execution logs.", db: true },
   "job.artifacts": { group: "agent", summary: "List job artifacts.", db: true },
@@ -526,16 +568,19 @@ const meta: Record<OperationName, Meta> = {
     limitations: ["The bundle is a copy of stored evidence: no signature and no recomputed geometry."],
   },
 
-  "drawing.build": {group:"drawing",interfaces:LOCAL_MCP,llm:true,net:true,summary:"Build and check a drawing with the local Composer pipeline."},
+  "drawing.build": {
+    modelWhen: "neither source nor sourcePath is supplied",
+    group: "drawing", interfaces: LOCAL_MCP, summary: "Build from source or sourcePath offline, or use a vision provider for generation."},
   "step.inspect": {group:"drawing",interfaces:LOCAL_MCP,summary:"Inspect STEP solids and analytic features offline."},
-  "step.edit": {group:"drawing",interfaces:LOCAL_MCP,summary:"Edit STEP geometry locally with optional vision fallback.", limitations:["Ambiguous targets can send views to the selected provider unless vision is false."]},
+  "step.edit": {
+    modelWhen: "vision=true and local matching is ambiguous",
+    group: "drawing", interfaces: LOCAL_MCP, summary: "Edit STEP geometry locally with optional vision fallback.", limitations:["Offline by default. Set vision=true to allow sending views on ambiguous matches."]},
   "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },
   "drawing.interpret": {
+    modelWhen: "neither spec nor specPath is supplied",
     group: "drawing",
-    summary: "Read a drawing with a vision model and return a structured interpretation.",
-    llm: true,
-    net: true,
-    limitations: ["Requires a multimodal provider; the interpretation is advisory input, not measured geometry."],
+    summary: "Validate supplied spec or specPath offline, or read an image with a vision provider.",
+    limitations: ["Without supplied observations, a vision provider is required. Observations are advisory."],
   },
   "drawing.extrude": {
     group: "drawing",
@@ -572,6 +617,7 @@ export const OPERATIONS: Record<OperationName, OperationDefinition> = Object.fro
       group: info.group,
       summary: info.summary,
       requiresLLM: info.llm ?? false,
+      ...(info.modelWhen ? { modelWhen: info.modelWhen } : {}),
       requiresDatabase: info.db ?? false,
       requiresNetwork: info.net ?? false,
       input: schemas[name],

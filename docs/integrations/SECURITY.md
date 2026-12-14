@@ -62,7 +62,7 @@ What the headless engine enforces, and what it does not claim.
   child process with the caller's environment plus the library search path. The WASM
   runtime runs in an isolated child process. Neither is a sandbox for untrusted code:
   OpenSCAD source can read files it can reach and can be slow enough to exhaust a budget.
-- **A model call is not a measurement.** `drawing.interpret` sends image content and the hint
+- **A model call is not a measurement.** Without host observations or source, `drawing.interpret` and `drawing.build` can send image content and the hint
   to the configured provider. Review its output as untrusted design input.
 - **`assembly.verifyBundle` is an integrity check, not an attestation.** It checks
   internal consistency (entries, digests, declarations) of a supplied archive. It does

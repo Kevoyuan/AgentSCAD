@@ -95,6 +95,8 @@ def editing_sample(args, directory, request):
             "sha256": hashlib.sha256(sources[0].read_bytes()).hexdigest(),
         },
     )
+    if getattr(args, "feature_ids", None):
+        save(trial / "feature-ids.json", args.feature_ids)
     run(
         [
             sys.executable,

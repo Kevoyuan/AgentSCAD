@@ -105,7 +105,7 @@ async function handle(request: Request, operation: string | null, input: unknown
     ]);
   }
 
-  const managed = definition.requiresLLM || definition.requiresDatabase;
+  const managed = Boolean(definition.modelWhen) || definition.requiresLLM || definition.requiresDatabase;
   if (managed && process.env[ALLOW_MANAGED_ENV] !== "1") {
     return refusal("NOT_IMPLEMENTED", "Operation \"" + operation + "\" needs a model or the database and is disabled on this route.", 403, [
       "Set " + ALLOW_MANAGED_ENV + "=1 to allow managed operations over HTTP.",

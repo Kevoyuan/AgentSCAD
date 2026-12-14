@@ -206,7 +206,7 @@ export async function jobCreateHandler(
       maxRepairs,
       noWeb,
       notes: [
-        "Creating a job does not call a model. Run job.process to execute it.",
+        "Creating a job does not call a model. Pass source to job.process for local execution.",
         "maxRepairs is the job's own repair budget: job.process and job.repair both stop at it.",
         ...(noWeb ? ["noWeb is recorded on the job: both research paths (the pre-intake stage and the combined-turn research tool) are disabled for every run of this job."] : []),
         ...selection.notes,
@@ -509,6 +509,14 @@ export async function jobProcessHandler(
     });
   }
 
+  if (input.source || input.sourcePath) {
+    const { applyHostRevision } = await import("./host");
+    const updated = await applyHostRevision(job, input, ctx);
+    if (updated) return {
+      result: { jobId: updated.id, state: updated.state, events: [], llmCalls: 0 },
+      llmCalls: 0, warnings: ["Host source rebuilt locally. Inspect the new artifacts and validation results."],
+    };
+  }
   const events: LogEvent[] = [];
   const send = (payload: Record<string, unknown>): void => {
     events.push(payload as LogEvent);

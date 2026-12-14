@@ -133,11 +133,13 @@ Use **STEP** and **Import report** to download the import snapshot. The local re
 
 ### Drawing and STEP commands
 
-Run these examples from a folder containing your own files. For image generation, configure a vision provider in the CLI environment, for example by exporting `DEEPSEEK_API_KEY`. The STEP example uses a separate single solid with a bore larger than 2 mm. It runs offline.
+**If your coding agent can read the drawing, no second API key is needed.** Have it write `plate.scad`. AgentSCAD renders, measures and reads back the STEP locally. Supply [`--constraints`](./docs/integrations/CLI.md#host-supplied-inputs) to check dimensions from the drawing. Omitting `--source` uses a separately configured vision provider for generation.
 
 ```bash
-agentscad drawing build plate.png --out plate-build --json
+agentscad drawing build plate.png --source plate.scad --out plate-build --json
 ```
+
+STEP edits run offline by default. This example needs a single solid with a bore larger than 2 mm.
 
 ```bash
 agentscad step inspect part.step --json
@@ -154,8 +156,8 @@ Choose new output directories. Check `reviewRequired` and the measurements in `s
 |---|---|
 | Check the installation | `agentscad doctor --help` |
 | Identify a drawing format offline | `agentscad drawing inspect --help` |
-| Read dimensions from an image with vision | `agentscad drawing interpret --help` |
-| Build a model from a drawing with vision | `agentscad drawing build --help` |
+| Validate or generate drawing observations | `agentscad drawing interpret --help` |
+| Build from a drawing and optional source | `agentscad drawing build --help` |
 | Extrude a DXF or SVG outline | `agentscad drawing extrude --help` |
 | Measure a STEP solid offline | `agentscad step inspect --help` |
 | Edit a STEP solid in English | `agentscad step edit --help` |
@@ -176,7 +178,7 @@ From the repository root, start the server with a workspace containing your file
 bun src/mcp/server.ts --profile cad-import --workspace "$PWD"
 ```
 
-For offline editing, pass `"vision": false` to `cad_step_edit`. Remote MCP is disabled by default and excludes the four local import tools.
+Pass `source` or `sourcePath` to `cad_drawing_build` for offline builds. Only enable `vision: true` on STEP edits to allow visual fallback. Remote MCP is disabled by default and excludes the four local import tools.
 
 [Examples](./docs/integrations/EXAMPLES.md) · [Remote MCP](./docs/integrations/REMOTE_MCP.md) · [Packaging](./docs/integrations/PACKAGING.md) · [Security](./docs/integrations/SECURITY.md) · [Integration checks](./docs/AGENT_INTEGRATION.md)
 

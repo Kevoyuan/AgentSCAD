@@ -21,6 +21,26 @@ class EditingTest(unittest.TestCase):
             self.assertAlmostEqual(report["measured"], expected, places=4)
             self.assertLess(report["outsideChangeMm3"], 0.001)
 
+    def test_host_selects_one_of_two_ambiguous_bores(self):
+        from edit import AmbiguousTarget
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "input.step"
+            shape = Box(50, 30, 5) - Pos(-10, 0, 0) * Cylinder(4, 8) - Pos(10, 0, 0) * Cylinder(4, 8)
+            export_step(shape, path)
+            request = "Shrink the diameter of the largest bore by 2mm."
+            with self.assertRaises(AmbiguousTarget):
+                edit(path, request, folder)
+            choices = json.loads((folder / "ambiguous.json").read_text())["candidates"]
+            self.assertEqual(len(choices), 2)
+            (folder / "feature-ids.json").write_text(json.dumps([choices[1]["id"]]))
+            edit(path, request, folder)
+            result = json.loads((folder / "report.json").read_text())
+            self.assertEqual(result["target"]["center"], choices[1]["center"])
+            self.assertAlmostEqual(result["measured"], 6)
+            self.assertLess(result["outsideChangeMm3"], 0.001)
+
     def test_slot(self):
         from build123d import SlotOverall, extrude
 

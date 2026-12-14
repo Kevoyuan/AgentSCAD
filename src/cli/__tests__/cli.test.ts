@@ -195,3 +195,19 @@ describe("local CAD import", () => {
     expect(result.errors).toMatchObject([{code:"CONFLICT"}]);
   });
 });
+
+test("host arguments reach the core and STEP vision is opt-in", () => {
+  const plan = (...args: string[]) => {
+    const response = runCli([...args, "--dry-run", "--json"]);
+    expect(response.code).toBe(0);
+    return (jsonOf(response).result as { input: Record<string, unknown> }).input;
+  };
+  expect(plan("drawing", "build", "plate.png", "--source", "part.scad", "--constraints", "dims.json"))
+    .toMatchObject({sourcePath:"part.scad", constraintsPath:"dims.json"});
+  expect(plan("step", "edit", "part.step", "edit", "--features", "1")).toMatchObject({ vision:false, featureIds:[1] });
+  expect(plan("step", "edit", "part.step", "edit", "--vision").vision).toBe(true);
+  expect(runCli(["step", "edit", "part.step", "edit", "--vision=false", "--dry-run"]).code).toBe(2);
+  for (const action of ["run", "repair", "visual-repair"]) {
+    expect(plan("job", action, "id", "--source", "fix.scad").sourcePath).toBe("fix.scad");
+  }
+});

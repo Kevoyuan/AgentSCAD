@@ -168,6 +168,9 @@ export interface AgentSCAD {
     options?: CallOptions,
   ): Promise<AgentScadResponse<AssemblyToolAccessResult>>;
 
+  buildDrawing(input: OperationInput<"drawing.build">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
+  inspectStep(input: OperationInput<"step.inspect">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
+  editStep(input: OperationInput<"step.edit">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
   // Drawing input
   inspectDrawing(
     input: OperationInput<"drawing.inspect">,
@@ -291,6 +294,9 @@ export function createAgentSCAD(options: AgentSCADOptions = {}): AgentSCAD {
     checkRemoval: (input, callOptions) => call<AssemblyRemovalResult>("assembly.removal", input, callOptions),
     checkToolAccess: (input, callOptions) => call<AssemblyToolAccessResult>("assembly.toolAccess", input, callOptions),
 
+    buildDrawing: (input, callOptions) => call<Record<string, unknown>>("drawing.build", input, callOptions),
+    inspectStep: (input, callOptions) => call<Record<string, unknown>>("step.inspect", input, callOptions),
+    editStep: (input, callOptions) => call<Record<string, unknown>>("step.edit", input, callOptions),
     inspectDrawing: (input, callOptions) => call<DrawingInspectResult>("drawing.inspect", input, callOptions),
     interpretDrawing: (input, callOptions) => call<DrawingInterpretResult>("drawing.interpret", input, callOptions),
     extrudeDrawing: (input, callOptions) => call<DrawingExtrudeResult>("drawing.extrude", input, callOptions),

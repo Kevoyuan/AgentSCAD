@@ -14,8 +14,8 @@ Start with the user's input and goal. Read only the relevant command help. Use
 |---|---|
 | Check the installation | `agentscad doctor --help` |
 | Identify a drawing format offline | `agentscad drawing inspect --help` |
-| Read dimensions from an image with vision | `agentscad drawing interpret --help` |
-| Build a model from a drawing with vision | `agentscad drawing build --help` |
+| Validate or generate drawing observations | `agentscad drawing interpret --help` |
+| Build from a drawing and optional source | `agentscad drawing build --help` |
 | Extrude a DXF or SVG outline | `agentscad drawing extrude --help` |
 | Measure a STEP solid offline | `agentscad step inspect --help` |
 | Edit a STEP solid in English | `agentscad step edit --help` |
@@ -28,8 +28,9 @@ Start with the user's input and goal. Read only the relevant command help. Use
 
 ### Drawing and STEP workflow
 
-- For dimensions only, use `drawing interpret`. For geometry, use `drawing build` on a trusted image. Both can send images to a model. Use `--no-repair` on build to skip the optional repair.
-- For STEP, inspect locally first. Use `step edit --no-vision` with an English instruction to stay offline. Without that flag, ambiguous matches may send views and dimensions to a provider.
+- Use your own vision and reasoning first. Read the trusted drawing, write self-contained OpenSCAD, then call `agentscad drawing build plate.png --source plate.scad --constraints checks.json --out build --json`. A minimal checks file is `{"size":[50,30,5]}` in mm. Omit unknown checks. Do not invent dimensions.
+- For observations alone, validate your reading with `drawing interpret plate.png --spec observations.json`. Inspect the spec schema with `agentscad help drawing.interpret --json`. Omitting the spec or building without source delegates to another provider. Use that mode only when requested.
+- For STEP, inspect locally first. On ambiguity use `errors[0].details.candidates` and retry the same edit with `--features ID` if the intended target is clear. Only `--vision` enables external matching.
 - Choose a fresh output directory. Read `summary.json`, check `reviewRequired` and inspect the resulting STEP. Report uncertain dimensions and stop for clarification when targets are ambiguous.
 
 ## Start here
@@ -129,7 +130,7 @@ Choose the smallest local profile that covers the task. Use `modeling` by defaul
 
 For drawing and STEP imports, start `bun src/mcp/server.ts --profile cad-import --workspace "$PWD"`
 in the checkout. Only this local profile provides `cad_drawing_interpret`, `cad_drawing_build`,
-`cad_step_inspect` and `cad_step_edit`. Pass `vision: false` for offline STEP edits.
+`cad_step_inspect` and `cad_step_edit`. Pass `source` or `sourcePath` for builds, `spec` for readings and `featureIds` for ambiguous STEP edits.
 If the server lacks these tools, use the installed CLI. See `docs/integrations/MCP.md`.
 
 ## When something fails
@@ -140,7 +141,7 @@ re-render. `COMPILE_FAILED` and `RENDER_FAILED` carry OpenSCAD diagnostics in
 
 ## Managed jobs
 
-`create` records a request. Run `job run JOB_ID` for model generation, then check
+`create` records a request. Use `job run JOB_ID --source plate.scad` for your own source. Use `job repair` or `job visual-repair` with `--source fixed.scad` after reviewing the geometry or preview yourself. Without source these commands use another model. Then check
 `job status`, `job artifacts` and `evidence`. Only record `accept` or `reject` after
 an explicit user decision. Use `agentscad capabilities --json` to check availability.
 

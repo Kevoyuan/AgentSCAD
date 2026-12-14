@@ -52,12 +52,12 @@ bun src/mcp/server.ts --workspace "$PWD" --profile cad-import
 | Goal | Tool | Example arguments |
 |---|---|---|
 | Read dimensions with vision | `cad_drawing_interpret` | `{"path":"plate.png","hint":"Dimensions in mm"}` |
-| Build from a trusted image | `cad_drawing_build` | `{"path":"plate.png","outputDirectory":"plate-build","repair":false}` |
+| Build from a trusted image | `cad_drawing_build` | `{"path":"plate.png","sourcePath":"plate.scad","constraints":{"size":[50,30,5]},"outputDirectory":"plate-build"}` |
 | Inspect a STEP solid offline | `cad_step_inspect` | `{"path":"part.step"}` |
 | Edit a bore offline | `cad_step_edit` | `{"path":"part.step","instruction":"Shrink the diameter of the largest bore by 5mm.","vision":false,"outputDirectory":"modified"}` |
 
-Image interpretation and build may send the image to a provider. Build executes generated OpenSCAD.
-STEP editing may send projected views and dimensions when matching is ambiguous. Set `vision:false` to stay offline.
+Pass `spec` or `specPath` to interpret locally. Supply `source` or `sourcePath` to build locally. Without these inputs the image may be sent to a provider. Build executes OpenSCAD.
+STEP editing is offline by default. Retry ambiguous matches with `featureIds` from the error details. Set `vision:true` to allow sending views and dimensions.
 Use fresh output directories and inspect `summary.json` and the exported `model.step` before relying on dimensions.
 The four tools are exclusive to this local profile. Neither `full` nor remote MCP exposes them.
 
@@ -85,8 +85,7 @@ The four tools are exclusive to this local profile. Neither `full` nor remote MC
 
 Managed, version, outcome and evidence tools need a generated Prisma client and a
 workspace database; `capabilities` reports them as implemented but not available when the
-database is missing. `job.process`, `job.repair` and `job.visualRepair` additionally need
-a model provider. `cad_job_edit` accepts parameter values only: a natural-language
+database is missing. `job.process`, `job.repair` and `job.visualRepair` use a model only when both `source` and `sourcePath` are absent. `cad_job_edit` accepts parameter values only: a natural-language
 `instruction` is refused with `NOT_IMPLEMENTED`.
 
 Each tool returns the AgentSCAD envelope as JSON text and sets `isError` when the

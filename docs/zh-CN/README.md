@@ -133,11 +133,13 @@ uv pip install --python "$cad_env/bin/python" 'build123d==0.10.0' 'cadquery-ocp<
 
 ### 图纸与 STEP 命令
 
-在自己的文件目录中按需运行。图纸建模需要在 CLI 环境中配置视觉模型，例如导出 `DEEPSEEK_API_KEY`。STEP 示例独立运行，使用带有直径大于 2 mm 孔的单实体零件，全程离线。
+**编码智能体已读图时，不用再配模型密钥。** 让智能体将源码保存为 `plate.scad`，再由 AgentSCAD 在本地渲染、测量和回读 STEP。可用 [`--constraints`](../integrations/CLI.md#host-supplied-inputs) 提交图纸中的尺寸要求。省略 `--source` 时，AgentSCAD 会使用单独配置的视觉模型生成源码。
 
 ```bash
-agentscad drawing build plate.png --out plate-build --json
+agentscad drawing build plate.png --source plate.scad --out plate-build --json
 ```
+
+STEP 编辑默认离线。以下示例需要一个孔径大于 2 mm 的单实体零件。
 
 ```bash
 agentscad step inspect part.step --json
@@ -154,8 +156,8 @@ agentscad step inspect modified/model.step --json
 |---|---|
 | 检查运行环境 | `agentscad doctor --help` |
 | 离线识别图纸格式 | `agentscad drawing inspect --help` |
-| 用视觉模型读取图纸尺寸 | `agentscad drawing interpret --help` |
-| 用视觉模型从图纸建模 | `agentscad drawing build --help` |
+| 校验或生成读图结果 | `agentscad drawing interpret --help` |
+| 用图纸和可选源码建模 | `agentscad drawing build --help` |
 | 拉伸 DXF 或 SVG 轮廓 | `agentscad drawing extrude --help` |
 | 离线测量 STEP 实体 | `agentscad step inspect --help` |
 | 用英文指令编辑 STEP 实体 | `agentscad step edit --help` |
@@ -176,7 +178,7 @@ agentscad step inspect modified/model.step --json
 bun src/mcp/server.ts --profile cad-import --workspace "$PWD"
 ```
 
-离线编辑时，调用 `cad_step_edit` 请传入 `"vision": false`。远程 MCP 默认关闭，不提供上述四个本地导入工具。
+调用 `cad_drawing_build` 时传入 `source` 或 `sourcePath` 即可离线建模。STEP 编辑仅在显式传入 `vision: true` 时启用视觉匹配。远程 MCP 默认关闭，不提供上述四个本地导入工具。
 
 [示例](../integrations/EXAMPLES.md) · [远程 MCP](../integrations/REMOTE_MCP.md) · [打包](../integrations/PACKAGING.md) · [安全边界](../integrations/SECURITY.md) · [集成验证记录](../AGENT_INTEGRATION.md)
 

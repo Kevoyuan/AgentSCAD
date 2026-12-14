@@ -17,11 +17,46 @@ def check_step(path):
         raise ValueError("Cannot tessellate STEP")
 
 
+def host_build(root, image, host):
+    from run import evaluate
+
+    supplied = host.get("constraints", {})
+    target = {
+        "size": supplied.get("size", [None] * 3),
+        "holes": [{"centers": [], **h} for h in supplied.get("holes", [])],
+        "views": supplied.get("views", []),
+        "uncertain": supplied.get("uncertain", []),
+    }
+    trial = root / "host"
+    report = evaluate(trial, host["scad"], image, target)
+    if "failure" in report:
+        raise ValueError(report["failure"])
+    shutil.copyfile(trial / "model.scad", root / "model.scad")
+    for ext in ("stl", "step"):
+        shutil.copyfile(trial / f"artifacts/output.{ext}", root / f"model.{ext}")
+    check_step(root / "model.step")
+    spec = host.get("spec", {})
+    summary = {
+        "selected": "host", "validity": "Local STEP readback",
+        "spec": spec, "constraints": target, "diagnostics": report,
+        "reviewRequired": bool(
+            report["errors"] or target["uncertain"] or spec.get("uncertainties")
+            or not report["edgeSupport"] or None in target["size"]
+            or len(report["edgeSupport"]) != len(target["views"])
+            or any(score < 0.5 for score in report["edgeSupport"])
+            or any(f["confidence"] != "high" for f in spec.get("features", []))
+        ),
+    }
+    (root / "summary.json").write_text(json.dumps(summary, indent=2))
+
+
 def workspace(root):
     from run import sample
 
     config = json.loads((root / "settings.json").read_text())
     folder = root / "input"
+    if config.get("host"):
+        return host_build(root, next(folder.iterdir()), config["host"])
     if config.get("inspect"):
         from build123d import import_step
         from edit import inspect_features, slot_openings
@@ -54,10 +89,15 @@ def workspace(root):
         no_edit_vision=not model or not config["vision"],
         no_repair=not config["repair"],
         hint=config["text"],
+        feature_ids=config.get("featureIds"),
     )
     try:
         summary = sample(args, folder)
     except ValueError:
+        ambiguous = root / "work/input/ambiguous.json"
+        if ambiguous.exists():
+            shutil.copyfile(ambiguous, root / "error.json")
+            raise
         selection = root / "work/input/selection.json"
         if selection.exists():
             evidence = json.loads(selection.read_text())

@@ -147,6 +147,7 @@ export interface ToolSchemaResult {
   group: string;
   summary: string;
   requiresLLM: boolean;
+  modelWhen?: string;
   requiresDatabase: boolean;
   requiresNetwork: boolean;
   inputSchema: Record<string, unknown>;
@@ -164,6 +165,7 @@ export async function toolsSchemaHandler(
       group: definition.group,
       summary: definition.summary,
       requiresLLM: definition.requiresLLM,
+      ...(definition.modelWhen ? { modelWhen: definition.modelWhen } : {}),
       requiresDatabase: definition.requiresDatabase,
       requiresNetwork: definition.requiresNetwork,
       inputSchema: jsonSchemaForOperation(definition.name),
