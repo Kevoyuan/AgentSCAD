@@ -2,11 +2,11 @@ import { revisedPrimitiveBounds } from "@/lib/intake/primitive-request";
 import type { Job } from "@prisma/client";
 import type { CadValidationTargets } from "@/lib/harness/types";
 import { claimJobExecution, JobExecutionConflict, JobExecutionStopped } from "./job-execution";
-import { appendLog } from "@/lib/stores/job-store";
+import { appendLog, parameterDefsToValues } from "@/lib/stores/job-store";
 import { trackVersion } from "@/lib/version-tracker";
 import { recordJobOutcomeSafe } from "@/lib/outcome/job-outcome";
 import { writeScadParameters } from "@/lib/tools/scad-parameter-writer";
-import { withSourceParameterMetadata } from "@/lib/tools/scad-parameter-extractor";
+import { extractParameterDefsFromScad, withSourceParameterMetadata } from "@/lib/tools/scad-parameter-extractor";
 import { renderScadArtifacts, buildRenderFailureLog } from "@/lib/tools/scad-renderer";
 import { clearValidationCache, validateRenderedArtifacts } from "@/lib/tools/validation-tool";
 import { appendMotionEvidence } from "@/lib/validation/motion-contract";
@@ -25,7 +25,7 @@ function parseJson<T>(raw: string | null, fallback: T): T {
 
 const EDITABLE_STATES = ["NEW", "CANCELLED", "DELIVERED", "HUMAN_REVIEW", "GEOMETRY_FAILED", "RENDER_FAILED", "VALIDATION_FAILED"];
 
-export async function updateJobParameters(job: Job, parameters: Record<string, unknown>, recheck = false) {
+export async function updateJobParameters(job: Job, parameters: Record<string, unknown>, recheck = false, replacement?: string) {
   if (!EDITABLE_STATES.includes(job.state)) throw new JobExecutionConflict();
   const parsed = parseJson<Record<string, unknown> | Record<string, unknown>[]>(job.parameterSchema, []);
   const storedSchema = Array.isArray(parsed) ? parsed : Array.isArray(parsed.parameters) ? parsed.parameters as Record<string, unknown>[] : [];
@@ -67,11 +67,12 @@ export async function updateJobParameters(job: Job, parameters: Record<string, u
     if (kind === "string" && typeof value !== "string") errors.push(`Parameter '${key}' must be a string`);
   }
   if (errors.length) throw new ParameterValidationError(errors);
-  const values = { ...currentValues, ...parameters };
+  const extracted = replacement ? extractParameterDefsFromScad(replacement) : null;
+  const values = extracted ? parameterDefsToValues(extracted) : { ...currentValues, ...parameters };
   const targets = parseJson<CadValidationTargets | undefined>(job.validationTargetsJson, undefined);
   const design = parseJson<{ intake_mode?: string }>(job.designResult, {});
   const intent = parseJson<{ interpretations?: { objectKind: string }[] }>(job.intentResult, {});
-  const revised = design.intake_mode === "primitive" && Array.isArray(targets?.expected_bbox)
+  const revised = !replacement && design.intake_mode === "primitive" && Array.isArray(targets?.expected_bbox)
     ? revisedPrimitiveBounds(intent.interpretations?.[0]?.objectKind ?? "", targets.expected_bbox, currentValues, parameters)
     : null;
   if (targets && revised) {
@@ -80,7 +81,7 @@ export async function updateJobParameters(job: Job, parameters: Record<string, u
       check === oldConstraint ? `XYZ extents in mm: ${revised.join(" × ")}` : check);
     targets.expected_bbox = revised;
   }
-  const source = recheck ? job.scadSource : job.scadSource ? writeScadParameters(job.scadSource, values) : null;
+  const source = replacement ?? (recheck ? job.scadSource : job.scadSource ? writeScadParameters(job.scadSource, values) : null);
   const execution = await claimJobExecution(job, "DEBUGGING");
   let stage: "save" | "render" | "validate" = "save";
   try {
@@ -96,24 +97,24 @@ export async function updateJobParameters(job: Job, parameters: Record<string, u
         ...(revised ? { validationTargetsJson: JSON.stringify(targets) } : {}),
         parameterValues: JSON.stringify(values),
         // Schema values remain reset defaults; current values live in SCAD and parameterValues.
-        parameterSchema: !storedSchema.length || (schema.length === storedSchema.length && schema.every((entry, index) => entry === storedSchema[index]))
+        parameterSchema: extracted ? JSON.stringify(extracted) : !storedSchema.length || (schema.length === storedSchema.length && schema.every((entry, index) => entry === storedSchema[index]))
           ? job.parameterSchema : JSON.stringify(Array.isArray(parsed) ? schema : { ...parsed, parameters: schema }),
         stlPath: null, pngPath: null, renderLog: null, reportPath: null,
         validationResults: null, validationReportJson: null, qualityScore: null,
         visualRepairReportJson: null,
-        executionLogs: appendLog(job.executionLogs, "PARAMETERS_UPDATED", `Updated parameters: ${Object.keys(parameters).join(", ")}`),
+        executionLogs: replacement ? appendLog(job.executionLogs, "HOST_SOURCE", "Rebuilding source supplied by the calling agent") : appendLog(job.executionLogs, "PARAMETERS_UPDATED", `Updated parameters: ${Object.keys(parameters).join(", ")}`),
       } });
       await trackVersion(job.id, "parameters", job.parameterValues, JSON.stringify(values));
       await trackVersion(job.id, "scadSource", job.scadSource, source);
       // A user-authored parameter change is an outcome event: the first result was not
       // final. It is not a decision, so it never counts as success or failure.
-      await recordJobOutcomeSafe({
+      if (!replacement) await recordJobOutcomeSafe({
         jobId: job.id,
         kind: "user_edited",
         source: "user",
         detail: { field: "parameters", keys: Object.keys(parameters) },
       });
-      if (!source || job.state === "NEW" || job.state === "CANCELLED") {
+      if (!source || (!replacement && (job.state === "NEW" || job.state === "CANCELLED"))) {
         const updated = await execution.update({ data: { state: job.state } });
         return { job: updated, rendered: false, parameterValues: values };
       }

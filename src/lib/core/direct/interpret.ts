@@ -3,30 +3,8 @@ import { AgentScadError, throwIfAborted, type OperationContext, type OperationIn
 import { readDrawing } from "./drawing";
 import { sha256Of } from "./common";
 
-const label = z.string().trim().min(1).max(300);
-const drawingSpec = z.object({
-  units: z.enum(["mm", "in", "unknown"]),
-  views: z.array(label).min(1).max(32),
-  features: z.array(z.object({
-    name: label,
-    view: label,
-    callout: label,
-    confidence: z.enum(["high", "medium", "low"]),
-    dimensions: z.array(z.object({
-      name: label,
-      value: z.number().finite(),
-      unit: z.enum(["mm", "in", "deg", "count", "unknown"]),
-    }).strict()).max(24),
-  }).strict()).max(128),
-  uncertainties: z.array(label).max(64),
-}).strict().superRefine((spec, ctx) => {
-  for (const feature of spec.features) {
-    if (!spec.views.includes(feature.view)) ctx.addIssue({ code: "custom", message: "Unknown source view" });
-  }
-  if (!spec.features.length && !spec.uncertainties.length) {
-    ctx.addIssue({ code: "custom", message: "Explain unreadable drawings" });
-  }
-});
+import { drawingSpec } from "../contracts/operations";
+import { readHostJson } from "./host-input";
 
 export function drawingRequest(data: unknown) {
   const spec = drawingSpec.parse(data);
@@ -54,6 +32,21 @@ export async function drawingInterpretHandler(input: OperationInput<"drawing.int
     .flatten({ background: "white" }).png().toBuffer().catch(() => null);
   if (!image) throw invalid("Cannot decode drawing within the 64 megapixel limit.");
 
+  if (input.spec && input.specPath) throw invalid("Choose spec or specPath.");
+  if (input.spec || input.specPath) {
+    if (input.draft) throw invalid("Supply source to drawing.build instead of requesting a model draft.");
+    try {
+      const parsed = drawingRequest(input.spec ?? await readHostJson(input.specPath!, ctx));
+      return {
+        result: { sha256: sha256Of(buffer), ...parsed, origin: "host" },
+        llmCalls: 0,
+        warnings: ["Host observations were validated for structure only. Verify against the drawing."],
+      };
+    } catch (error) {
+      if (error instanceof AgentScadError) throw error;
+      throw invalid("Invalid host observations: " + String(error).slice(0, 400));
+    }
+  }
   const { resolveModelSelection } = await import("../jobs/model-selection");
   const { findProviderForModel } = await import("@/lib/provider-settings");
   const selection = await resolveModelSelection({
@@ -62,7 +55,7 @@ export async function drawingInterpretHandler(input: OperationInput<"drawing.int
       ? "deepseek-flash" : undefined),
   });
   const target = await findProviderForModel(input.model || input.provider ? selection.modelId : undefined);
-  if (!target?.provider.enabled) throw invalid("Select a configured vision provider and model.");
+  if (!target?.provider.enabled) throw invalid("Pass spec or specPath (--spec file.json) for offline observations, or select a configured vision provider.");
   const { createChatCompletionDetailed } = await import("@/lib/tools/model-router");
   const { parseJsonObject } = await import("@/lib/harness/structured-output");
   throwIfAborted(ctx);

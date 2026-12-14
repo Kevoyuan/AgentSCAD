@@ -414,11 +414,23 @@ def edit(source, description, folder, model=None, cache=None):
     (folder / "features.json").write_text(
         json.dumps([*features, *slot_openings(shape)], indent=2)
     )
+    original_features = features
+    ids = folder / "feature-ids.json"
+    if ids.exists():
+        indices = json.loads(ids.read_text())
+        if len(set(indices)) != len(indices) or any(i < 0 or i >= len(features) for i in indices):
+            raise ValueError("Invalid feature selection")
+        features = [features[i] for i in indices]
+        model = None
     try:
         result, region, report = plan(shape, features, description)
-    except AmbiguousTarget:
+    except AmbiguousTarget as exc:
         text = " ".join(description.lower().split())
         if not model or not ("spacing from" in text or "diameter" in text):
+            (folder / "ambiguous.json").write_text(json.dumps({
+                "conflicts": [str(exc) + ". Select featureIds from the original part."],
+                "candidates": [dict(f, id=i) for i, f in enumerate(original_features[:128])],
+            }))
             raise
         from edit_vision import select
 

@@ -63,6 +63,9 @@ environment for the knowledge corpus).
 | `updateParameters(input)` | `parameters.update` |
 | `rebuild(input)` | `rebuild` |
 | `exportArtifacts(input)` | `export` |
+| `buildDrawing(input)` | `drawing.build` |
+| `inspectStep(input)` | `step.inspect` |
+| `editStep(input)` | `step.edit` |
 | `interpretDrawing(input)` | `drawing.interpret` |
 | `inspectDrawing(input)` | `drawing.inspect` |
 | `extrudeDrawing(input)` | `drawing.extrude` |
@@ -81,7 +84,18 @@ environment for the knowledge corpus).
 
 ### Reuse a drawing interpretation
 
-`interpretDrawing` sends a PNG, JPEG or WebP to the selected vision provider once.
+```ts
+const cad = createAgentSCAD({ workspace: process.cwd() });
+const build = await cad.buildDrawing({
+  path: "plate.png", sourcePath: "plate.scad",
+  constraints: { size: [50, 30, 5] }, outputDirectory: "build"
+});
+if (build.success) await cad.inspectStep({ path: "build/model.step" });
+```
+
+Use `source` for inline OpenSCAD or `sourcePath` for a workspace file. The same fields select local execution in `processJob`, `repairJob` and `visualRepairJob`. STEP edits run offline unless `vision: true` is requested. Pass `featureIds` to resolve ambiguity.
+
+With `spec` or `specPath`, `interpretDrawing` validates supplied observations locally. Otherwise `interpretDrawing` sends a PNG, JPEG or WebP to the selected vision provider once.
 The longest image side is limited to 2048 pixels and the output budget is 3000 tokens.
 Save the JSON response to avoid another call. Review `result.spec` for conflicting
 dimensions and unreadable details. Pass `result.request` to `job.create` after review.

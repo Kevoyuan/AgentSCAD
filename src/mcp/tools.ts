@@ -123,10 +123,10 @@ const importTools = {
 } as const satisfies Partial<Record<OperationName, string>>;
 
 const importHints: Partial<Record<OperationName, string>> = {
-  "drawing.interpret": "Send an image to a vision provider for dimensions and uncertainties. Use cad_drawing_build for geometry.",
-  "drawing.build": "Send a trusted image to a model and execute generated OpenSCAD locally. Set repair=false to skip repair. Choose a new outputDirectory and check summary.json and model.step.",
+  "drawing.interpret": "Pass spec or specPath to validate your own observations offline. Without either, the image goes to a vision provider. Use cad_drawing_build for geometry.",
+  "drawing.build": "Pass your OpenSCAD as source or sourcePath, plus optional constraints, to build offline. Without source the image goes to a model. Choose a new outputDirectory and check summary.json and model.step.",
   "step.inspect": "Read solids, dimensions and features before editing. No model calls.",
-  "step.edit": "Use an English instruction on a single solid. Set vision=false for offline editing. Choose a new outputDirectory and verify model.step with cad_step_inspect.",
+  "step.edit": "Use an English instruction on a single solid. Offline by default. Retry ambiguous matches with featureIds from error details or explicitly enable vision. Choose a new outputDirectory and verify model.step with cad_step_inspect.",
 };
 
 export const PROFILES: Record<string, OperationName[]> = {
@@ -296,7 +296,7 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
           readOnlyHint: readOnly,
           destructiveHint: !localImport && !readOnly && !writesOnRequest,
           idempotentHint: operation !== "drawing.interpret" && (readOnly || writesOnRequest),
-          openWorldHint: localImport && operation !== "step.inspect",
+          openWorldHint: Boolean(definition.modelWhen || definition.requiresLLM),
         },
       },
       async (args: unknown, extra: { signal?: AbortSignal }) => {

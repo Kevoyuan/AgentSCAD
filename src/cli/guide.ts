@@ -16,11 +16,11 @@ export const commands = {
   "edit": ["parameters.update", "<file|-> --set k=v... [--out <file>] [--strict] [--overwrite]", "plate.scad --set width=50 --out wide.scad", "Updated OpenSCAD source", "rebuild"],
   "rebuild": ["rebuild", "<file|-> [--set k=v]... [--out <dir>] [--name <base>] [--no-preview] [--overwrite]", "plate.scad --set width=50 --out build", "Rebuilt geometry and preview by default", "validate"],
   "export": ["export", "<file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>] [--step-schema AP214|AP203] [--product-name <name>] [--overwrite]", "plate.scad --format step,stl --out exports", "Requested artifacts, including faceted STEP when selected", "inspect"],
-  "drawing build": ["drawing.build", "<image> [--hint <text>] [--no-repair] [--out <new-dir>] [--provider <id>] [--model <id>]", "plate.png --out plate-build --no-repair", "model.scad, model.step, model.stl and summary.json in a new directory", "step inspect"],
+  "drawing build": ["drawing.build", "<image> [--source <scad>] [--spec <json>] [--constraints <json>] [--hint <text>] [--no-repair] [--out <new-dir>] [--provider <id>] [--model <id>]", "plate.png --source plate.scad --out plate-build", "model.scad, model.step, model.stl and summary.json in a new directory", "step inspect"],
   "step inspect": ["step.inspect", "<file.step|file.stp>", "part.step", "Solid count, dimensions and detected features", "step edit"],
-  "step edit": ["step.edit", "<file.step|file.stp> \"<instruction>\" [--no-vision] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step \"Shrink the diameter of the largest bore by 5mm.\" --no-vision --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
+  "step edit": ["step.edit", "<file.step|file.stp> \"<instruction>\" [--features <id[,id]>] [--vision|--no-vision] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step \"Shrink the diameter of the largest bore by 5mm.\" --no-vision --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
   "drawing inspect": ["drawing.inspect", "<file>", "plate.png", "File type and supported operations", "drawing interpret"],
-  "drawing interpret": ["drawing.interpret", "<image> [--draft] [--provider <id>] [--model <id>] [--hint <text>]", "plate.png --hint \"Dimensions in mm\"", "Structured reading with uncertainties", "drawing build"],
+  "drawing interpret": ["drawing.interpret", "<image> [--spec <json>] [--draft] [--provider <id>] [--model <id>] [--hint <text>]", "plate.png --spec observations.json", "Structured reading with uncertainties", "drawing build"],
   "drawing extrude": ["drawing.extrude", "<file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale <n>] [--no-preview] [--overwrite]", "outline.svg --height 5 --out solid", "Extruded geometry and preview by default", "inspect"],
   "verify": ["assembly.verify", "--spec <bundle.json> [--parts-dir <dir>] [--part id=path]... [--source <file>] [--assembly-mesh <stl>] [--out <report.json>] [--overwrite] [--detail summary|full]", "--spec assembly.json --parts-dir parts --out report.json", "Assembly report with per-check evidence", "assembly clearance"],
   "verify-bundle": ["assembly.verifyBundle", "<archive.zip> [--remeasure-gear]", "assembly.zip", "Archive consistency checks", "verify"],
@@ -33,15 +33,15 @@ export const commands = {
   "create": ["job.create", "\"<request>\" [--model <id>] [--provider <id>] [--reasoning-effort <level>] [--max-repairs <n>] [--no-web]", "\"Make a 50 x 30 x 5 mm plate\" --no-web", "New job ID. Use job run to start generation.", "job run"],
   "job list": ["job.list", "[--state <state>] [--limit <n>]", "--limit 5", "Recent job IDs and states", "job status"],
   "job status": ["job.get", "<id>", "JOB_ID", "Job state and details", "job logs"],
-  "job run": ["job.process", "<id>", "JOB_ID", "Pipeline result and job state", "job artifacts"],
+  "job run": ["job.process", "<id> [--source <scad>]", "JOB_ID --source plate.scad", "Pipeline result and job state", "job artifacts"],
   "job logs": ["job.logs", "<id> [--limit <n>]", "JOB_ID --limit 20", "Recent log entries", "job status"],
   "job cancel": ["job.cancel", "<id>", "JOB_ID", "Cancellation result", "job status"],
   "job artifacts": ["job.artifacts", "<id> [--type scad|stl|png]", "JOB_ID --type stl", "Artifact records", "evidence"],
   "job events": ["job.events", "<id>", "JOB_ID", "Progress events", "job status"],
-  "job edit": ["job.edit", "<id> --set k=v... [--recheck]", "JOB_ID --set width=50 --recheck", "Updated job and rebuild result", "job artifacts"],
+  "job edit": ["job.edit", "<id> (--set k=v... | --recheck)", "JOB_ID --set width=50", "Updated job and rebuild result", "job artifacts"],
   "job clarify": ["job.clarify", "<id> <interpretation-id-or-label>", "JOB_ID INTERPRETATION_ID", "Recorded interpretation", "job status"],
-  "job repair": ["job.repair", "<id> [--max-repairs <n>]", "JOB_ID", "Repair result within the job budget", "job logs"],
-  "job visual-repair": ["job.visualRepair", "<id>", "JOB_ID", "Visual review and repair result", "job artifacts"],
+  "job repair": ["job.repair", "<id> [--source <scad>] [--max-repairs <n>]", "JOB_ID --source fixed.scad", "Repair result within the job budget", "job logs"],
+  "job visual-repair": ["job.visualRepair", "<id> [--source <scad>]", "JOB_ID --source plate.scad", "Visual review and repair result", "job artifacts"],
   "history": ["version.list", "<id> [--limit <n>]", "JOB_ID", "Version IDs", "version show"],
   "version show": ["version.get", "<id> <version-id>", "JOB_ID VERSION_ID", "Stored version", "diff"],
   "diff": ["version.compare", "<id> <version-a> <version-b>", "JOB_ID VERSION_A VERSION_B", "Version differences", "history"],
@@ -85,8 +85,8 @@ const names = Object.keys(commands) as Command[];
 export const tasks: [Command, string, string][] = [
   ["doctor", "Check the installation", "检查运行环境"],
   ["drawing inspect", "Identify a drawing format offline", "离线识别图纸格式"],
-  ["drawing interpret", "Read dimensions from an image with vision", "用视觉模型读取图纸尺寸"],
-  ["drawing build", "Build a model from a drawing with vision", "用视觉模型从图纸建模"],
+  ["drawing interpret", "Validate or generate drawing observations", "校验或生成读图结果"],
+  ["drawing build", "Build from a drawing and optional source", "用图纸和可选源码建模"],
   ["drawing extrude", "Extrude a DXF or SVG outline", "拉伸 DXF 或 SVG 轮廓"],
   ["step inspect", "Measure a STEP solid offline", "离线测量 STEP 实体"],
   ["step edit", "Edit a STEP solid in English", "用英文指令编辑 STEP 实体"],
@@ -125,16 +125,16 @@ export const USAGE = [
   "agentscad - headless CAD engine",
   "Usage:\n  agentscad <command> [arguments] [options]\n  agentscad <command> --help | agentscad --version",
   "Choose a task:\n" + tasks.map(([key, title]) => "  " + title.padEnd(44) + "agentscad " + key).join("\n"),
-  "Try agentscad step edit --help for examples. Use --no-vision for offline STEP editing.",
+  "Try agentscad step edit --help for examples. STEP edits stay offline unless you pass --vision.",
   ...Array.from(sections, ([key, keys]) => key.toUpperCase() + "\n" + list(keys)),
   globalOptions,
 ].join("\n\n");
 
 const tips: Partial<Record<Command, string>> = {
-  "step edit": "Use English for bore size, spacing, hole removal or planar extension on a single solid. If matching fails, inspect the part first and specify the target. Check reviewRequired and the measured result.",
+  "step edit": "Use English for bore size, spacing, hole removal or planar extension on a single solid. On ambiguity, retry with --features and the returned candidate IDs. Check reviewRequired and the measured result.",
   "step inspect": "Use .step or .stp. For an STL mesh use agentscad inspect. If Python is missing, set AGENTSCAD_CAD_PYTHON to the configured interpreter.",
-  "drawing build": "Use a trusted PNG, JPEG or WebP. Generated OpenSCAD runs locally. Check summary.json for dimensions and reviewRequired. Use --no-repair to skip the optional repair call.",
-  "drawing interpret": "Check uncertain dimensions before building. Use --draft for a draft or drawing inspect for offline file identification.",
+  "drawing build": "Use a trusted PNG, JPEG or WebP. Generated OpenSCAD runs locally. Check summary.json for dimensions and reviewRequired. With --source, supply --constraints checks in mm. Without source, --no-repair only skips repair.",
+  "drawing interpret": "Check uncertain dimensions before building. Use --spec for host observations or --draft to request model-generated source.",
   "drawing extrude": "Check the outline and units before setting --height in mm.",
   "watch sync": "On conflict, reread the source and recompute its SHA-256 before editing.",
   "help": "Use agentscad help step.edit --json for the input schema.",
@@ -155,8 +155,10 @@ export function guide(words: string[]): string | undefined {
   const [id, , example, output, next] = commands[name];
   const op = OPERATIONS[id];
   const cost = id === "step.edit"
-    ? "Offline with --no-vision. Otherwise ambiguous matches may send views and dimensions to a vision provider."
-    : id === "job.create" ? "Local database write. Running the job uses a model."
+    ? "Offline by default. --vision allows sending projected views and dimensions to a provider."
+    : id === "job.create" ? "Local database write. Use job run --source for local execution."
+    : op.modelWhen ? "No model calls with " + (id === "drawing.interpret" ? "--spec" : "--source") +
+      ". Otherwise a provider is required and token charges may apply." + (op.requiresDatabase ? " Requires the job database." : "")
     : (op.requiresLLM ? "Model provider required. Token charges may apply." : "Local, no model calls.") +
       (op.requiresDatabase ? " Requires the job database." : "");
   const recovery = op.requiresLLM ? "Check provider credentials and model availability."

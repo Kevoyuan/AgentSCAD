@@ -1,3 +1,5 @@
+import { hostSource, invalidHost, readHostJson } from "./host-input";
+import { drawingSpec, hostConstraints } from "../contracts/operations";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -46,6 +48,14 @@ export async function localImport(
   const opts: Partial<
     OperationInput<"drawing.build"> & OperationInput<"step.edit">
   > = input;
+  const scad = drawing ? await hostSource(opts, ctx) : undefined;
+  const supplied = opts.spec || opts.specPath || opts.constraints || opts.constraintsPath;
+  if (supplied && !scad) invalidHost("Provide source or sourcePath with host observations and constraints.");
+  if ((opts.spec && opts.specPath) || (opts.constraints && opts.constraintsPath)) invalidHost("Choose inline data or a workspace file.");
+  const spec = opts.specPath ? drawingSpec.safeParse(await readHostJson(opts.specPath, ctx)) : undefined;
+  const constraints = opts.constraintsPath ? hostConstraints.safeParse(await readHostJson(opts.constraintsPath, ctx)) : undefined;
+  if (spec && !spec.success) invalidHost("Invalid drawing spec: " + spec.error.message.slice(0, 300));
+  if (constraints && !constraints.success) invalidHost("Invalid constraints: " + constraints.error.message.slice(0, 300));
   const destination = inspect
     ? undefined
     : await resolveWorkspacePath(
@@ -90,7 +100,7 @@ export async function localImport(
   let stage: string | undefined;
   try {
     let model = opts.model || "provider:env-deepseek:deepseek-flash";
-    if (opts.provider && (drawing || opts.vision !== false)) {
+    if (opts.provider && (drawing ? !scad : opts.vision === true)) {
       const { resolveModelSelection } = await import("../jobs/model-selection");
       model = (
         await resolveModelSelection({
@@ -116,7 +126,9 @@ export async function localImport(
         model,
         text,
         cache,
-        vision: opts.vision !== false,
+        vision: opts.vision === true,
+        featureIds: opts.featureIds,
+        host: scad ? { scad, spec: opts.spec ?? spec?.data, constraints: opts.constraints ?? constraints?.data } : undefined,
         repair: opts.repair !== false,
       }),
     );
@@ -137,10 +149,11 @@ export async function localImport(
       const conflict = await fs
         .readFile(path.join(root, "error.json"), "utf8")
         .catch(() => null);
+      const ambiguity = conflict ? JSON.parse(conflict) : undefined;
       const message = missing
         ? "Install the Python dependencies in README or set AGENTSCAD_CAD_PYTHON."
         : conflict
-          ? JSON.parse(conflict).conflicts.join(" · ") ||
+          ? ambiguity.conflicts.join(" · ") ||
             "No visual target selected."
           : String(error).trim().split("\n").at(-1)?.slice(0, 500) ||
             "CAD import failed.";
@@ -158,7 +171,9 @@ export async function localImport(
                 ? ("CLARIFICATION_REQUIRED" as const)
                 : ("VERIFICATION_FAILED" as const),
             stage: "drawing" as const,
+            ...(ambiguity?.candidates ? { details: { candidates: ambiguity.candidates } } : {}),
             message,
+            ...(drawing && !scad ? { suggestions: ["Supply source or sourcePath (--source part.scad) to build locally without a provider."] } : {}),
             recoverable: true,
           },
         ],

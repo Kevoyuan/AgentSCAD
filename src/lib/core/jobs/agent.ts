@@ -96,7 +96,18 @@ export async function jobRepairHandler(
   ctx: OperationContext,
 ): Promise<OperationOutcome<JobRepairResult>> {
   const db = await loadDb();
-  await requireJob(db, ctx, input.jobId, "job");
+  const current = await requireJob(db, ctx, input.jobId, "job");
+  if (input.source || input.sourcePath) {
+    const { applyHostRevision } = await import("./host");
+    const updated = await applyHostRevision(current, input, ctx);
+    if (updated) return {
+      result: {
+        job: summarizeJob(updated), repaired: updated.state === "DELIVERED",
+        reason: "Host-supplied source rebuilt with local checks.", recommendation: "Review the rebuilt artifacts", round: null,
+      },
+      llmCalls: 0, warnings: ["No independent visual assessment was run. Review the rebuilt preview."],
+    };
+  }
   const { repairJob } = await import("@/lib/pipeline/job-agent-services");
   try {
     const outcome = await repairJob(input.jobId, { browserSessionId: headlessOwner(ctx) }, {
@@ -131,7 +142,18 @@ export async function jobVisualRepairHandler(
   ctx: OperationContext,
 ): Promise<OperationOutcome<JobVisualRepairResult>> {
   const db = await loadDb();
-  await requireJob(db, ctx, input.jobId, "job");
+  const current = await requireJob(db, ctx, input.jobId, "job");
+  if (input.source || input.sourcePath) {
+    const { applyHostRevision } = await import("./host");
+    const updated = await applyHostRevision(current, input, ctx);
+    if (updated) return {
+      result: {
+        job: summarizeJob(updated), repaired: updated.state === "DELIVERED",
+        reason: "Host-supplied source rebuilt with local checks.", repairSummary: "Host revision", visualReport: null,
+      },
+      llmCalls: 0, warnings: ["No independent visual assessment was run. Review the rebuilt preview."],
+    };
+  }
   const { visualRepairJob } = await import("@/lib/pipeline/job-agent-services");
   try {
     const outcome = await visualRepairJob(input.jobId, { browserSessionId: headlessOwner(ctx) });

@@ -30,6 +30,7 @@ const BOOLEAN_FLAGS = new Set([
   "overwrite",
   "draft",
   "no-vision",
+  "vision",
   "no-repair",
   "no-preview",
   "no-web",
@@ -69,6 +70,9 @@ function parseArgs(argv: string[]): Args {
     }
     const equals = token.indexOf("=");
     const name = equals === -1 ? token.slice(2) : token.slice(2, equals);
+    if (name === "vision" && (equals !== -1 || /^(true|false|0|1)$/i.test(argv[index + 1] ?? ""))) {
+      throw new UsageError("Use --vision to opt in or --no-vision for offline edits.");
+    }
     if (BOOLEAN_FLAGS.has(name)) {
       flags[name] = ["true"];
       continue;
@@ -345,17 +349,21 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
       };
     case "step": {
       const file = requirePositional(args, 2, "a STEP file");
+      if (has(args, "vision") && has(args, "no-vision")) throw new UsageError("Choose --vision or --no-vision.");
+      if (has(args, "features") && !/^\d+(,\d+)?$/.test(flag(args, "features") ?? "")) throw new UsageError("Use one or two comma-separated feature IDs.");
       if (args.positionals[1] === "inspect") return {operation:"step.inspect",input:{path:file}};
       if (args.positionals[1] !== "edit") throw new UsageError("Use step inspect or step edit.");
       return {operation:"step.edit",input:{
         path:file, instruction:requirePositional(args,3,"an edit instruction"),
         outputDirectory:flag(args,"out"), model:flag(args,"model"), provider:flag(args,"provider"),
-        vision:!has(args,"no-vision"),
+        vision:has(args,"vision") && !has(args,"no-vision"),
+        featureIds:flag(args,"features")?.split(",").map(Number),
       }};
     }
     case "drawing": {
       if (args.positionals[1] === "build") {
         return {operation:"drawing.build",input:{
+          sourcePath:flag(args,"source"),specPath:flag(args,"spec"),constraintsPath:flag(args,"constraints"),
           path:requirePositional(args,2,"a drawing image"),hint:flag(args,"hint"),
           outputDirectory:flag(args,"out"),model:flag(args,"model"),provider:flag(args,"provider"),
           repair:!has(args,"no-repair"),
@@ -373,6 +381,7 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           operation: "drawing.interpret",
           input: {
             path: requirePositional(args, 2, "a drawing image"),
+            specPath: flag(args,"spec"),
             provider: flag(args, "provider"),
             model: flag(args, "model"),
             hint: flag(args, "hint"),
@@ -539,7 +548,7 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
         case "status":
           return { operation: "job.get", input: { jobId } };
         case "run":
-          return { operation: "job.process", input: { jobId } };
+          return { operation: "job.process", input: { jobId, sourcePath: flag(args, "source") } };
         case "logs":
           return {
             operation: "job.logs",
@@ -563,12 +572,12 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           return {
             operation: "job.repair",
             input: {
-              jobId,
+              jobId, sourcePath: flag(args, "source"),
               ...(numberFlag(args, "max-repairs") === undefined ? {} : { maxRepairs: numberFlag(args, "max-repairs") }),
             },
           };
         case "visual-repair":
-          return { operation: "job.visualRepair", input: { jobId } };
+          return { operation: "job.visualRepair", input: { jobId, sourcePath: flag(args, "source") } };
         case "edit":
           return {
             operation: "job.edit",

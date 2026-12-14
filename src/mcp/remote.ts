@@ -82,7 +82,7 @@ export function operationsForToken(options: RemoteMcpOptions, scopes: readonly s
   return profileOperations(options.profile ?? "full").filter((operation) => {
     const definition = OPERATIONS[operation];
     if (!definition.interfaces.mcp) return false;
-    if (!options.allowManaged && (definition.requiresLLM || definition.requiresDatabase)) return false;
+    if (!options.allowManaged && (definition.modelWhen || definition.requiresLLM || definition.requiresDatabase)) return false;
     return operationAllowed(scopes, operation);
   });
 }

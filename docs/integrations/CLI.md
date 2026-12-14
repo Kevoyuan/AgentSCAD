@@ -1,7 +1,7 @@
 # agentscad CLI
 
 The CLI shares its operations and JSON response format with the core engine.
-Drawing generation and optional visual fallback use model providers. Managed jobs use SQLite.
+A coding agent can supply observations and OpenSCAD directly. Autonomous generation uses a configured provider. Managed jobs use SQLite.
 
 ## Running it
 
@@ -38,8 +38,8 @@ Help runs locally without reading the input or starting a model call.
 |---|---|
 | Check the installation | `agentscad doctor --help` |
 | Identify a drawing format offline | `agentscad drawing inspect --help` |
-| Read dimensions from an image with vision | `agentscad drawing interpret --help` |
-| Build a model from a drawing with vision | `agentscad drawing build --help` |
+| Validate or generate drawing observations | `agentscad drawing interpret --help` |
+| Build from a drawing and optional source | `agentscad drawing build --help` |
 | Extrude a DXF or SVG outline | `agentscad drawing extrude --help` |
 | Measure a STEP solid offline | `agentscad step inspect --help` |
 | Edit a STEP solid in English | `agentscad step edit --help` |
@@ -83,6 +83,35 @@ Help runs locally without reading the input or starting a model call.
 
 The user installer includes the Python runtime. For development from source, install the [Composer dependencies](../../README.md#import-a-drawing-or-edit-a-step-file) or set `AGENTSCAD_CAD_PYTHON`. Use `--workspace <directory>` to select a different root for relative file paths.
 
+#### Host supplied inputs
+
+Read the drawing in your coding agent and save its self-contained OpenSCAD as `plate.scad`.
+Use a fresh output directory for each revision. The following path needs no provider.
+
+```bash
+agentscad drawing build plate.png --source plate.scad --constraints checks.json --out plate-build --json
+agentscad step inspect plate-build/model.step --json
+```
+
+Example `checks.json` for a 50 × 30 × 5 mm plate with one vertical through bore
+
+```json
+{"size":[50,30,5],"holes":[{"diameter":12,"count":1,"centers":[[0,0]]}]}
+```
+
+All constraints are optional. Sizes are XYZ extents in mm. Bore centers are XY offsets from the bounding box center. For projection comparisons add `"views":[{"plane":"xy","box":[0,0,1000,1000]}]` using the actual left, top, right and bottom of that view in thousandths of the image. Supported planes are xy, xz and yz. Missing sizes or usable views trigger review. A matching box cannot verify the entire drawing.
+
+To validate observations separately, run `agentscad drawing interpret plate.png --spec observations.json --json`.
+Example `observations.json`
+
+```json
+{"units":"mm","views":["top"],"features":[{"name":"bore","view":"top","callout":"Ø12 THRU","confidence":"high","dimensions":[{"name":"diameter","value":12,"unit":"mm"}]}],"uncertainties":["Check depth"]}
+```
+
+Use the same file with `drawing build --source plate.scad --spec observations.json` alongside the image path. Observations document the agent's reading. Only explicit constraints drive dimension comparisons. Check `execution.llmCalls` for AgentSCAD calls. The host's own inference is outside that count.
+
+#### Autonomous generation
+
 ```bash
 agentscad drawing build plate.png --hint "Dimensions in mm" --out plate-build --no-repair --json
 agentscad step inspect plate-build/model.step --json
@@ -95,11 +124,12 @@ summary.json. Build adds model.scad. Review `reviewRequired` and the diagnostics
 before using a result. The checker reads the exported solid locally.
 Use trusted drawings because build executes generated OpenSCAD.
 
-Build defaults to DeepSeek Flash with up to one repair. Set `--provider` and
+Without `--source`, build defaults to DeepSeek Flash with up to one repair. Set `--provider` and
 `--model` to select another configured vision model. The same options apply
 to the optional visual fallback for ambiguous STEP edits, which sends part
-views and candidate dimensions to the provider. Use `--no-vision` for offline
-editing. STEP inspection runs locally. For planar faceted models, matching regular
+views and candidate dimensions to the provider only with `--vision`. Offline is the default.
+On `CLARIFICATION_REQUIRED`, inspect `errors[0].details.candidates` and retry with
+`--features 1` or `--features 0,1` using the returned IDs on the same input and instruction. STEP inspection runs locally. For planar faceted models, matching regular
 openings with at least 12 sides on opposite faces are treated as possible
 bores. Their diameter uses the circumscribed circle. Resizing replaces that
 polygonal bore with a circular one. Inspect the reported facet count first. The CLI caches model results under
@@ -114,10 +144,10 @@ Use `result.usage` for provider-reported token counts when available.
 
 | Command | Operation |
 |---|---|
-| `agentscad drawing build <image> [--hint <text>] [--no-repair] [--out <new-dir>]` | `drawing.build` |
+| `agentscad drawing build <image> [--source <scad>] [--constraints <json>] [--spec <json>] [--hint <text>] [--no-repair] [--out <new-dir>]` | `drawing.build` |
 | `agentscad step inspect <file.step>` | `step.inspect` |
-| `agentscad step edit <file.step> "<instruction>" [--no-vision] [--out <new-dir>]` | `step.edit` |
-| `agentscad drawing interpret <image> [--draft] [--provider <id>] [--model <id>] [--hint <text>]` | `drawing.interpret` |
+| `agentscad step edit <file.step> "<instruction>" [--features <ids>] [--vision] [--out <new-dir>]` | `step.edit` |
+| `agentscad drawing interpret <image> [--spec <json>] [--draft] [--provider <id>] [--model <id>] [--hint <text>]` | `drawing.interpret` |
 | `agentscad drawing inspect <file>` | `drawing.inspect` |
 | `agentscad drawing extrude <file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale n] [--no-preview]` | `drawing.extrude` |
 
@@ -179,6 +209,18 @@ to the knowledge root. Case text is marked `untrusted: true`, documents are capp
 
 Use `agentscad cases apply CASE_ID` for a brief or `agentscad cases to-skill CASE_ID`
 for a workspace skill. See `agentscad memory --help` for import and export.
+
+## Managed jobs with a coding agent
+
+`agentscad create "Make a plate" --json` records a job without a model call. Replace JOB_ID with `result.job.id`.
+
+```bash
+agentscad job run JOB_ID --source plate.scad --json
+agentscad job repair JOB_ID --source fixed.scad --json
+agentscad job visual-repair JOB_ID --source reviewed.scad --json
+```
+
+Each supplied revision updates source history and runs local checks. Inspect the preview yourself before submitting a visual revision. AgentSCAD does not independently score that image. Omitting `--source` selects managed model execution. `modelWhen` in tool discovery describes conditional calls.
 
 ## Global options
 

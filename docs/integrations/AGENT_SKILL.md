@@ -35,12 +35,12 @@ see [PACKAGING.md](./PACKAGING.md)).
 - Direct operations (compile, render, inspect, validate, preview, parameters, rebuild,
   export, drawing inspection and extrusion, assembly, knowledge) need no database, no network, no credential and no
   model call.
-- Drawing interpretation and build can send images to a model. STEP inspection is offline.
+- Supply observations or source to keep interpretation or build local. Otherwise images can go to a model. STEP inspection is offline.
   Use `--no-vision` or MCP `vision: false` to keep STEP editing offline.
   These imports use the opt-in [local MCP profile](./MCP.md#local-drawing-and-step-tools).
 - Managed operations (`job.*`, `version.*`, `outcome.*`, `evidence.*`) need a generated
   Prisma client and a workspace database; `job.process`, `job.repair` and
-  `job.visualRepair` also need a model provider.
+  `job.visualRepair` use a model provider when no source is supplied.
 - Evidence states are `PASS`, `FAIL`, `ERROR`, `SKIP`, `NOT_RUN` plus validation `WARN`.
   Sampled motion evidence is never continuous or physical evidence, and `NOT_RUN` is never
   promoted.

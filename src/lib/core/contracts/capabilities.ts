@@ -27,6 +27,7 @@ export interface CapabilityDescriptor {
   /** Implemented and every runtime requirement is satisfied right now. */
   available: boolean;
   requiresLLM: boolean;
+  modelWhen?: string;
   requiresDatabase: boolean;
   requiresNetwork: boolean;
   inputSchema?: Record<string, unknown>;

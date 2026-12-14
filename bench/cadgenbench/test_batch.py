@@ -12,6 +12,23 @@ import run
 
 
 class BatchTest(unittest.TestCase):
+    def test_host_build_never_requests_a_model_and_flags_mismatches(self):
+        from workspace import workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "input").mkdir()
+            cv2.imwrite(str(root / "input/plate.png"), np.full((80, 80), 255, np.uint8))
+            host = {"scad": "cube([50,30,5]);", "constraints": {"size": [50, 30, 8]}}
+            (root / "settings.json").write_text(json.dumps({"host": host}))
+            with patch.object(run, "cached", side_effect=AssertionError("unexpected provider")):
+                workspace(root)
+            summary = json.loads((root / "summary.json").read_text())
+            self.assertTrue(summary["reviewRequired"])
+            self.assertTrue(summary["diagnostics"]["errors"])
+            self.assertEqual(summary["diagnostics"]["extents"], [50, 30, 5])
+            self.assertTrue((root / "model.step").is_file())
+
     def test_official_editing_manifest(self):
         from build123d import Box, Cylinder, export_step
 

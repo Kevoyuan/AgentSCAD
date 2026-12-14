@@ -5,7 +5,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { drawingRequest } from "../direct/interpret";
 
-const spec = {
+const spec: ReturnType<typeof drawingRequest>["spec"] = {
   units: "mm",
   views: ["top"],
   features: [{
@@ -69,3 +69,26 @@ test("CLI sends one bounded image request and produces reusable job input", asyn
     await rm(workspace, { recursive: true, force: true });
   }
 }, 15000);
+
+test("host observations and source use the workspace without provider selection", async () => {
+  const { createAgentSCAD } = await import("@/sdk");
+  const workspace = await mkdtemp(path.join(tmpdir(), "drawing-host-"));
+  const cad = createAgentSCAD({ workspace });
+  try {
+    await sharp({ create: { width: 40, height: 20, channels: 3, background: "white" } })
+      .png().toFile(path.join(workspace, "part.png"));
+    const response = await cad.interpretDrawing({ path: "part.png", spec, provider: "unconfigured" });
+    expect(response.success).toBe(true);
+    expect(response.execution.llmCalls).toBe(0);
+    expect(response.result?.spec).toEqual(spec);
+    const outside = await cad.buildDrawing({ path: "part.png", sourcePath: "../escape.scad" });
+    expect(outside.errors[0]?.code).toBe("PATH_OUTSIDE_WORKSPACE");
+    const invalid = await cad.buildDrawing({ path: "part.png", constraints: { size: [10,10,5] } });
+    expect(invalid.errors[0]?.code).toBe("INVALID_INPUT");
+    const plan = await cad.buildDrawing({ path: "part.png", source: "cube(5);" }, { dryRun: true });
+    expect(plan.success).toBe(true);
+    expect(plan.execution.llmCalls).toBe(0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
