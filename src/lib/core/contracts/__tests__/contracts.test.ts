@@ -77,6 +77,16 @@ describe("input validation", () => {
     expect(parsed.formats).toEqual(["stl", "step"]);
   });
 
+  test("STEP axial trim requires four explicit signed bounds in its plan", () => {
+    const operation = { kind: "trimToAxialBounds", axis: "Z", expectedMinMm: -6,
+      expectedMaxMm: 6, targetMinMm: -6, targetMaxMm: 3 } as const;
+    const plan = { version: 1, sourceSha256: "a".repeat(64), operation } as const;
+    expect(parseOperationInput("step.edit", { path: "part.step", plan }).plan).toEqual(plan);
+    expect(() => parseOperationInput("step.edit", {
+      path: "part.step", plan: { ...plan, operation: { ...operation, targetMinMm: undefined } },
+    })).toThrow(AgentScadError);
+  });
+
   test("the structured error carries the failing paths", () => {
     try {
       parseOperationInput("validate", { stlPath: "a.stl", expectedBbox: [1, 2] });

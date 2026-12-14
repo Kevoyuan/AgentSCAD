@@ -69,6 +69,64 @@ class EditingTest(unittest.TestCase):
             self.assertAlmostEqual(report["measured"], -7)
             self.assertLess(report["outsideChangeMm3"], 0.001)
 
+    def test_structured_trim_preserves_kept_solid_and_bore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            export_step(Box(40, 30, 12) - Pos(8, 0, 0) * Cylinder(3, 20), source)
+            plan = {"version": 1, "sourceSha256": sha256_file(source), "operation": {
+                "kind": "trimToAxialBounds", "axis": "Z",
+                "expectedMinMm": -6, "expectedMaxMm": 6,
+                "targetMinMm": -6, "targetMaxMm": 3,
+            }}
+            (root / "edit-plan.json").write_text(json.dumps(plan))
+            edit(source, "", root)
+            report = json.loads((root / "report.json").read_text())
+            self.assertAlmostEqual(report["measured"], 9)
+            self.assertLess(report["outsideChangeMm3"], 0.001)
+            self.assertAlmostEqual(report["measuredVolumeDelta"], -3 * (1200 - 9 * math.pi), places=3)
+            result = import_step(root / "output.step")
+            self.assertFalse(result.is_inside((8, 0, 0)))
+            self.assertTrue(result.is_inside((12, 0, 0)))
+            self.assertAlmostEqual(result.bounding_box().min.Z, -6)
+            self.assertAlmostEqual(result.bounding_box().max.Z, 3)
+
+    def test_structured_trim_rejects_stale_outward_and_unchanged_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            export_step(Box(40, 30, 12), source)
+            plan_path = root / "edit-plan.json"
+            for old, new, diagnostic in [(7, 3, "Measured source bounds"),
+                                         (6, 8, "strict subset"),
+                                         (6, 6, "strict subset")]:
+                plan_path.write_text(json.dumps({"version": 1, "sourceSha256": sha256_file(source), "operation": {
+                    "kind": "trimToAxialBounds", "axis": "Z", "expectedMinMm": -6,
+                    "expectedMaxMm": old, "targetMinMm": -6, "targetMaxMm": new,
+                }}))
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    edit(source, "", root)
+                self.assertFalse((root / "output.step").exists())
+
+    def test_structured_trim_rejects_disconnection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input.step"
+            left = Pos(-4, 0, 0) * Box(4, 4, 10)
+            right = Pos(4, 0, 0) * Box(4, 4, 10)
+            bridge = Pos(0, 0, 5) * Box(12, 4, 2)
+            export_step(left + right + bridge, source)
+            (root / "edit-plan.json").write_text(json.dumps({
+                "version": 1, "sourceSha256": sha256_file(source), "operation": {
+                    "kind": "trimToAxialBounds", "axis": "Z",
+                    "expectedMinMm": -5, "expectedMaxMm": 6,
+                    "targetMinMm": -5, "targetMaxMm": 3,
+                },
+            }))
+            with self.assertRaisesRegex(ValueError, "changed topology"):
+                edit(source, "", root)
+            self.assertFalse((root / "output.step").exists())
+
     def check_edit(self, shape, request, expected):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

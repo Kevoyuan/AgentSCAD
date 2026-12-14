@@ -406,6 +406,46 @@ def sha256_file(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def trim_to_axial_bounds(shape, axis, expected, target):
+    """Remove only material outside two explicit, source-bound coordinate planes."""
+    i = AXES.index(axis)
+    box = shape.bounding_box()
+    low, high = list(box.min), list(box.max)
+    if any(abs(a - b) >= EPS for a, b in zip((low[i], high[i]), expected)):
+        raise ValueError("Measured source bounds do not match the plan")
+    new_lo, new_hi = target
+    if (
+        new_hi - new_lo <= EPS or new_lo < low[i] - EPS or new_hi > high[i] + EPS
+        or (new_lo - low[i] <= EPS and high[i] - new_hi <= EPS)
+    ):
+        raise ValueError("Target bounds must retain a nonempty strict subset of the source interval")
+    # Keep untouched extrema exactly as imported. The cutters cover the full
+    # transverse section and extend past the source, not past the target planes.
+    base = [v - 1 for v in low]
+    span = [b - a + 2 for a, b in zip(low, high)]
+    slabs = []
+    cuts = []
+    if new_lo - low[i] > EPS:
+        cuts.append((low[i] - 1, new_lo))
+    if high[i] - new_hi > EPS:
+        cuts.append((new_hi, high[i] + 1))
+    for a, b in cuts:
+        origin, dimensions = base.copy(), span.copy()
+        origin[i], dimensions[i] = a, b - a
+        slabs.append(Solid.make_box(*dimensions, Plane(origin=origin)))
+    removed = sum(volume(shape.intersect(slab)) for slab in slabs)
+    if removed <= 0.001:
+        raise ValueError("Axial trim would not remove measurable material")
+    result = shape.cut(*slabs)
+    # build123d can return a ShapeList instead of a solid on disconnection.
+    if not getattr(result, "is_valid", False) or len(result.solids()) != 1:
+        raise ValueError("Axial trim changed topology or produced an invalid solid")
+    return result, slabs, {
+        "operation": "axialTrim", "axis": axis, "targetBoundsMm": target,
+        "expected": new_hi - new_lo, "volumeDelta": -removed, "removeOnly": True,
+    }
+
+
 def from_structured_plan(shape, features, operation):
     """Execute a typed edit against measured geometry, never through the prose matcher."""
     def number(key, positive=False):
@@ -426,6 +466,10 @@ def from_structured_plan(shape, features, operation):
     if kind == "extendExtremeFace":
         return extend(shape, axis, sign, number("distanceMm", True),
                       expected_position=number("expectedPositionMm"), preserve_faces=True)
+    if kind == "trimToAxialBounds":
+        return trim_to_axial_bounds(shape, axis,
+                                   [number("expectedMinMm"), number("expectedMaxMm")],
+                                   [number("targetMinMm"), number("targetMaxMm")])
     if kind not in ("resizeBore", "thickenEndDisc"):
         raise ValueError("This structured STEP operation is not implemented")
     idx = operation.get("featureId")
@@ -509,7 +553,10 @@ def verify_change(shape, after, region, actual, report, mark, *, coincident=Fals
     removed = verified_cut(shape, after, report, coincident=coincident)
     mark("volume")
     removed_volume = volume(removed)
-    delta = volume(added) - removed_volume
+    added_volume = volume(added)
+    delta = added_volume - removed_volume
+    if report.get("removeOnly") and added_volume > 0.001:
+        raise ValueError("Unexpected added material during removal-only edit")
     if report.get("addOnly") and removed_volume > 0.001:
         raise ValueError("Unexpected removed material during planar extension")
     if abs(actual - report["expected"]) > EPS or not math.isclose(
@@ -537,7 +584,7 @@ def verify_change(shape, after, region, actual, report, mark, *, coincident=Fals
         report.get("operation") == "resize"
         and "facets" not in report["target"]
         and report["volumeDelta"] < 0
-        and volume(added) > 0.001
+        and added_volume > 0.001
     ):
         raise ValueError("Unexpected added material during bore enlargement")
 
@@ -636,6 +683,14 @@ def edit(source, description, folder, model=None, cache=None):
         box = after.bounding_box()
         i = AXES.index(report["axis"])
         actual = tuple(box.max if report["expected"] > report["before"] else box.min)[i]
+    elif report["operation"] == "axialTrim":
+        box = after.bounding_box()
+        i = AXES.index(report["axis"])
+        actual_bounds = [tuple(box.min)[i], tuple(box.max)[i]]
+        if any(abs(a - b) >= EPS for a, b in zip(actual_bounds, report["targetBoundsMm"])):
+            raise ValueError("Axial trim readback does not match both target planes")
+        report["measuredBoundsMm"] = actual_bounds
+        actual = actual_bounds[1] - actual_bounds[0]
     elif report["operation"] == "remove":
         actual = sum(
             1

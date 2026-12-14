@@ -37,12 +37,21 @@ Example plan (substitute the actual digest and features from inspection):
 |---|---|---|
 | `resizeBore` | Feature ID, axis, center and original bore diameter | Set one absolute diameter |
 | `extendExtremeFace` | Axis, direction (-1 or +1), original signed plane position, one planar face | Move that boundary outward by a positive distance |
+| `trimToAxialBounds` | Axis and both original signed extrema | Remove only material outside two explicit target planes |
 | `thickenEndDisc` | Feature ID, axis, center, direction, original axial thickness and a complete circular datum face | Set a greater axial thickness |
 
 A changed source digest or changed measured target invalidates the plan. Inspect
 the new source after each edit. A typed edit cannot combine a vision fallback
 or a model override. Unsupported operations such as editing threads, moving
 unbound faces, and replacing blends are not inferred.
+
+Use `trimToAxialBounds` only when the desired operation is a full-section cut,
+not when a boss, rib, or individual face needs moving. Supply `expectedMinMm`,
+`expectedMaxMm`, `targetMinMm`, and `targetMaxMm` in the imported coordinate
+system. An unchanged endpoint preserves that datum; a thickness number alone
+does not determine which end should move. The output must be a single valid
+solid, attain both planes, add no material, and match the original material
+inside the kept interval under the existing two-way verification.
 
 For typed planar additions, the new prism is outside the original extreme
 plane. Ordinary two-way Boolean verification proves the limited edit before
