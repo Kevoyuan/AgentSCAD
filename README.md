@@ -17,11 +17,57 @@
   <img src="https://img.shields.io/badge/Benchmark-13_families-2ea44f" alt="Benchmark" />
 </p>
 
-Describe a part and get editable OpenSCAD source, an STL mesh and a PNG preview. Change a dimension to rebuild the part, then inspect the measurements behind each assembly check.
+Describe a part or import a dimensioned drawing locally to generate editable OpenSCAD, an STL mesh and a PNG preview. You can also edit an existing STEP solid locally. After each change, inspect the rebuilt geometry and see which checks ran.
 
-[Try the workspace](https://agentscad.vercel.app) · [Run locally](#quick-start) · [Documentation](./docs/README.md)
+[Live workspace](https://agentscad.vercel.app) · [Quick start](#quick-start) · [Drawing and STEP](#import-a-drawing-or-edit-a-step-file) · [Coding agents](#use-agentscad-from-coding-agents) · [Benchmarks](#geometry-checks-and-benchmarks) · [Docs](./docs/README.md)
 
 ![Light workspace with a guided slider-crank, editable dimensions, checks and the Composer](./docs/images/agentscad-workspace-light-en.png)
+
+## Quick start
+
+Install [Bun](https://bun.sh) and [OpenSCAD](https://openscad.org/downloads.html). Clone the repository once, then choose the workspace or CLI. You can use either independently.
+
+```bash
+git clone https://github.com/Kevoyuan/AgentSCAD.git
+cd AgentSCAD
+```
+
+### Browser workspace
+
+Make sure `openscad` is on your PATH or set `OPENSCAD_BIN` in `.env` before starting the server.
+
+```bash
+bun install --frozen-lockfile
+cp .env.example .env
+mkdir -p db && touch db/dev.db
+bun run db:generate
+bun run db:push
+bun run dev
+```
+
+1. Open [localhost:3000](http://localhost:3000) → **Settings → Providers**. Choose a [provider](./src/lib/provider-catalog.ts), enter a key if required, test the connection and save.
+2. Select a model in the Composer and try the [mounting plate example](#one-design-loop-in-the-composer). Expand the trace above the input to inspect tool calls and errors.
+
+The local workspace uses SQLite and saves provider settings in `.agentscad/providers.json`. The phrase `no web` skips web research. Model requests still go to the selected provider. For platform-specific instructions, see [development setup](./docs/DEVELOPMENT.md).
+
+To run the workspace in Docker, prepare `.env` in the repository root and run `docker compose up --build`.
+
+### CLI
+
+On macOS or Linux, put Python 3, [uv](https://docs.astral.sh/uv/), Bun and `openscad` on your PATH. From the repository root, install the CLI and try the included hinge pin without a model key.
+
+```bash
+python3 scripts/package/install-cli.py
+export PATH="$HOME/.local/bin:$PATH"
+agentscad doctor
+agentscad inspect examples/verify/two-part-hinge/pin.stl --json
+agentscad rebuild examples/verify/two-part-hinge/pin.scad --set length_mm=16 --out pin-build
+agentscad inspect pin-build/pin.stl --json
+```
+
+Compare `result.bounds.size` in the two JSON responses. It should change from `[8, 8, 12]` to `[8, 8, 16]` mm. The rebuilt source, mesh and preview are in `pin-build/`. Choose a fresh directory to repeat the example.
+
+The [CLI installer](./docs/integrations/CLI.md#running-it) creates a snapshot with its own database and provider settings. Rerun it after updating the checkout. Add `~/.local/bin` to your shell profile for future sessions.
 
 ## One design loop in the Composer
 
@@ -50,32 +96,12 @@ The [original task](./bench/slider/tasks/slider-crank-guided-8-28.json) asks whe
 
 </details>
 
-## Quick start
-
-Install [Bun](https://bun.sh) and the [OpenSCAD CLI](https://openscad.org/downloads.html). Put `openscad` on your `PATH` or set `OPENSCAD_BIN` in `.env`.
-
-```bash
-git clone https://github.com/Kevoyuan/AgentSCAD.git
-cd AgentSCAD
-bun install --frozen-lockfile
-cp .env.example .env
-mkdir -p db && touch db/dev.db
-bun run db:generate
-bun run db:push
-bun run dev
-```
-
-For Docker, prepare `.env` in the cloned repository and run `docker compose up --build`. See [development setup](./docs/DEVELOPMENT.md).
-
-1. Open [localhost:3000](http://localhost:3000) and go to **Settings → Providers**. Choose a preset, enter a key if required, test and save.
-2. Select a model in the Composer. [Presets](./src/lib/provider-catalog.ts) include OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter and Ollama. The workspace fetches available models where supported and shows reasoning effort when it recognizes supported levels.
-3. Send a request. Expand the trace above the Composer to inspect tool calls, timestamps and failures.
-
-Local mode uses SQLite and local files. Keys stay in `.agentscad/providers.json`. Model requests go to your selected provider. Include `no web` to skip external research while still allowing model calls.
-
 ## Import a drawing or edit a STEP file
 
-In the local Composer, click the **paperclip** and drop a file up to 32 MB. Each import creates a new job. Install the optional Python tools from the repository root with [uv](https://docs.astral.sh/uv/).
+Use the local workspace at [localhost:3000](http://localhost:3000). The hosted demo does not accept these imports. The CLI installer already sets up the shared Python environment.
+
+<details>
+<summary>Workspace only? Install the Python tools with uv</summary>
 
 ```bash
 cad_env="$HOME/.local/share/agentscad/.agentscad/python"
@@ -83,24 +109,43 @@ test -x "$cad_env/bin/python" || uv venv --python 3.12 "$cad_env"
 uv pip install --python "$cad_env/bin/python" 'build123d==0.10.0' 'cadquery-ocp<8' trimesh manifold3d scipy opencv-python-headless pyyaml
 ```
 
-- **PNG, JPEG or WebP** — Choose a vision model, add an optional hint and select **Build from drawing**. AgentSCAD generates OpenSCAD, measures the mesh and compares projections with the drawing. You can enable one repair attempt. Review estimated dimensions and uncertain features in **Measurements**.
-- **STEP or STP** — Enter an English instruction such as `Shrink the diameter of the largest bore by 5mm.` Local OpenCascade operations support selected bore, spacing, hole removal and planar extension edits on single solids. When matching fails, optional vision sends projected views and candidate dimensions to the model. Turn it off for offline STEP editing.
+To use another interpreter, set `AGENTSCAD_CAD_PYTHON` to its absolute path before starting the workspace.
+
+</details>
+
+Click the **paperclip** beside the Composer to select or drop a file up to 32 MB. Each successful import creates a job.
+
+- **PNG, JPEG or WebP** — Choose a vision model, add a hint about units or views and select **Build from drawing**. The model receives the image. AgentSCAD executes generated OpenSCAD locally, measures the mesh and compares projections. One repair attempt is enabled by default. Review uncertain dimensions in **Measurements**.
+- **STEP or STP** — For a single solid, try `Shrink the diameter of the largest bore by 5mm.` Supported English edits include selected bore and spacing changes, hole removal and planar extension. **For offline edits, turn off vision before submitting.** Otherwise an ambiguous match can send projected views and dimensions to a model.
 
 ![A STEP edit in the Composer with a measured 7 mm bore](./docs/images/agentscad-step-import.png)
 
-**STEP** and **Import report** download the original import snapshot. The local readback checks solid validity. See the [CADGenBench runner](./bench/cadgenbench/README.md) for batch evaluation and official validity checks. Use trusted files in a local environment. The workspace runs generated OpenSCAD and stores model responses in `.agentscad/import-cache`.
+Use **STEP** and **Import report** to download the import snapshot. The local readback checks solid validity. Work with trusted inputs and keep the response cache in `.agentscad/import-cache` private.
 
-Install the [CLI](./docs/integrations/CLI.md#running-it) once from the repository root on macOS or Linux. It includes the same Python environment. With `~/.local/bin` on PATH, run the remaining commands from your design folder.
+## Use AgentSCAD from coding agents
 
-```bash
-python3 scripts/package/install-cli.py
-```
+| If you want to… | Start here |
+|---|---|
+| Give a coding agent reusable CAD instructions | Install the [Agent Skill](./docs/integrations/AGENT_SKILL.md#install) from `agent-skills/agentscad/` alongside the CLI. |
+| Automate a terminal workflow | [Install the CLI](#cli), then use `--help` for examples and `--json` for scripts. |
+| Let an MCP client call CAD tools | Configure a local [stdio server](./docs/integrations/MCP.md) and choose a profile below. |
+| Embed the engine in TypeScript | Import `createAgentSCAD` from `src/sdk/index.ts`. See the [SDK examples](./docs/integrations/SDK.md). |
+
+### Drawing and STEP commands
+
+Run these examples from a folder containing your own files. For image generation, configure a vision provider in the CLI environment, for example by exporting `DEEPSEEK_API_KEY`. The STEP example uses a separate single solid with a bore larger than 2 mm. It runs offline.
 
 ```bash
 agentscad drawing build plate.png --out plate-build --json
-agentscad step inspect plate-build/model.step --json
-agentscad step edit plate-build/model.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out smaller-bore
 ```
+
+```bash
+agentscad step inspect part.step --json
+agentscad step edit part.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out modified
+agentscad step inspect modified/model.step --json
+```
+
+Choose new output directories. Check `reviewRequired` and the measurements in `summary.json` before using the exported solid.
 
 ### Choose a CLI task
 
@@ -121,13 +166,28 @@ agentscad step edit plate-build/model.step "Shrink the diameter of the largest b
 | Start a managed job from text | `agentscad create --help` |
 <!-- /task-guide -->
 
-For MCP, choose the [local `cad-import` profile](./docs/integrations/MCP.md#local-drawing-and-step-tools) for drawing and STEP tools. Pass `vision: false` for offline STEP edits.
+### MCP profiles
+
+Use `modeling` (default) for OpenSCAD, `verification` for assembly checks, `agent` for jobs and knowledge, or `core` for discovery. The `full` profile combines shared tools. Drawing interpretation, image-to-CAD, STEP inspection and editing require the separate [local `cad-import` profile](./docs/integrations/MCP.md#local-drawing-and-step-tools).
+
+From the repository root, start the server with a workspace containing your files. Replace `"$PWD"` with the absolute design directory if it is elsewhere.
+
+```bash
+bun src/mcp/server.ts --profile cad-import --workspace "$PWD"
+```
+
+For offline editing, pass `"vision": false` to `cad_step_edit`. Remote MCP is disabled by default and excludes the four local import tools.
+
+[Examples](./docs/integrations/EXAMPLES.md) · [Remote MCP](./docs/integrations/REMOTE_MCP.md) · [Packaging](./docs/integrations/PACKAGING.md) · [Security](./docs/integrations/SECURITY.md) · [Integration checks](./docs/AGENT_INTEGRATION.md)
 
 ## How the agent works
 
 ```mermaid
 flowchart TD
-  A[Composer] --> B[Route intent]
+  A[Composer] --> L[Import a drawing or STEP solid]
+  L --> M[Build from an image or edit a solid]
+  M --> N[Read back STEP and save the import snapshot]
+  A --> B[Route intent]
   B --> C[Answer or view checks]
   B --> D[Rebuild parameters]
   B --> E[Create or repair]
@@ -145,7 +205,7 @@ Simple primitives can run locally. Dimensioned requests can combine interpretati
 
 ## Geometry checks and benchmarks
 
-Try the supplied two-part hinge to verify existing STL meshes without a model key.
+From the repository root after installing Bun dependencies, use the supplied two-part hinge to verify existing STL meshes without a model key.
 
 ```bash
 bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.json
@@ -153,33 +213,16 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 
 The [verifier](./docs/VERIFY_CLI.md) checks meshes against a specification and reports `PASS`, `FAIL`, `SKIP`, `ERROR` or `NOT_RUN`. With STL alone, source motion stays `NOT_RUN`. Passing sampled poses cannot establish collision-free continuous motion or physical manufacturability.
 
-**Public benchmark, 2026-12-05** · 13 families and 126 cases. All 27 researcher-authored references passed. Of 93 adversarial submissions, 82 were rejected and 11 explicitly unsupported. Six replays were unscored. This run made zero model calls. Autonomous generation baselines for L3–L5 remain `NOT_RUN`.
+**AgentSCAD Functional Assembly Benchmark, 2026-12-05** · 13 families and 126 cases. All 27 researcher-authored references passed. Of 93 adversarial submissions, 82 were rejected and 11 explicitly unsupported. Six replays were unscored. This run made zero model calls. Autonomous generation baselines for L3–L5 remain `NOT_RUN`.
 
 [Full report](./docs/BENCHMARK_REPORT.md) · [Reproduction steps](./bench/README.md) · [Evidence scope](./docs/EVIDENCE_MODEL.md) · [Failure atlas](./docs/FAILURE_ATLAS.md)
 
-## Use AgentSCAD from coding agents
-
-The same CAD engine also runs outside the workspace, from a checkout under [Bun](https://bun.sh):
-
-- **CLI** — `bun run agentscad` runs `src/cli/agentscad.ts`.
-- **MCP stdio server** — `bun run agentscad:mcp` runs `src/mcp/server.ts`.
-- **TypeScript SDK** — `src/sdk/index.ts` exports `createAgentSCAD`.
-
-```bash
-bun run agentscad -- doctor --json
-bun run agentscad -- render model.scad --out out --json
-bun run agentscad -- verify --spec examples/verify/two-part-hinge/verify.json --out report.json
-bun run agentscad -- cases search hinge --limit 5 --json
-```
-
-Every interface calls the same core operation and returns the same response envelope. Direct, assembly and knowledge operations need no database, network, model call or browser. The `agentscad` npm name is not published, so `npx agentscad` does not exist.
-
-A local distributable is available: `bun scripts/package/build-distribution.ts` packs `dist/agentscad-<version>.tgz`, and `npm install ./dist/agentscad-<version>.tgz` installs the `agentscad` CLI, the `agentscad-mcp` server and the `agentscad/sdk` package outside the repository (Bun runtime, not published).
-
-[CLI](./docs/integrations/CLI.md) · [SDK](./docs/integrations/SDK.md) · [MCP](./docs/integrations/MCP.md) · [Examples](./docs/integrations/EXAMPLES.md) · [Agent skill](./docs/integrations/AGENT_SKILL.md) · [Remote MCP](./docs/integrations/REMOTE_MCP.md) · [Packaging](./docs/integrations/PACKAGING.md) · [Security boundaries](./docs/integrations/SECURITY.md) · [Agent integration verification record](./docs/AGENT_INTEGRATION.md)
+**CADGenBench** evaluates drawing reconstruction and STEP edits separately. The [runner guide](./bench/cadgenbench/README.md) covers dataset setup, model calls and the official submission checker. The assembly results above do not measure CADGenBench performance.
 
 ## Development and contributions
 
 Built with Next.js, React, TypeScript and Three.js. Rendering uses native OpenSCAD or WASM. Hosted deployments use PostgreSQL and Vercel Blob.
 
 [Contributing](./.github/CONTRIBUTING.md) · [Troubleshooting](./docs/TROUBLESHOOTING.md) · [Changelog](./docs/CHANGELOG.md) · [MIT license](./LICENSE)
+
+After changing CLI task descriptions in `src/cli/guide.ts`, run `bun scripts/sync-cli-guide.ts` to refresh both READMEs, the CLI guide and the Agent Skill.

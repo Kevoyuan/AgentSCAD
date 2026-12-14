@@ -17,11 +17,57 @@
   <img src="https://img.shields.io/badge/Benchmark-13_families-2ea44f" alt="Benchmark" />
 </p>
 
-用一句话描述零件，得到可编辑的 OpenSCAD 源码、STL 模型和 PNG 预览。改尺寸时可以直接重建，检查装配时可以追溯到具体零件、姿态和测量结果。
+用文字描述零件，或在本地导入带尺寸的工程图，生成可编辑的 OpenSCAD 源码、STL 网格和 PNG 预览。已有 STEP 实体也可以直接在本地修改。每次改动后都能查看新几何的测量结果和已执行的检查。
 
-[在线体验](https://agentscad.vercel.app) · [本地运行](#快速开始) · [文档导航](../README.md)
+[在线体验](https://agentscad.vercel.app) · [快速开始](#快速开始) · [工程图与 STEP](#导入工程图或编辑-step) · [编码智能体](#在编码智能体中调用-agentscad) · [评测](#几何验证与评测) · [文档](../README.md)
 
 ![浅色英文工作台，中央为滑块曲柄，右侧为尺寸和检查面板，底部为 Composer](../images/agentscad-workspace-light-en.png)
+
+## 快速开始
+
+安装 [Bun](https://bun.sh) 和 [OpenSCAD](https://openscad.org/downloads.html)。克隆仓库后，按需选择工作台或命令行，两者可以独立使用。
+
+```bash
+git clone https://github.com/Kevoyuan/AgentSCAD.git
+cd AgentSCAD
+```
+
+### 浏览器工作台
+
+确保终端能运行 `openscad`，或在启动服务前将可执行文件路径写入 `.env` 的 `OPENSCAD_BIN`。
+
+```bash
+bun install --frozen-lockfile
+cp .env.example .env
+mkdir -p db && touch db/dev.db
+bun run db:generate
+bun run db:push
+bun run dev
+```
+
+1. 打开 [localhost:3000](http://localhost:3000)，进入 **设置 → 提供方**。选择[服务商](../../src/lib/provider-catalog.ts)，按需填写密钥，测试连接并保存。
+2. 在输入框中选择模型，试试下面的[安装板示例](#在工作台里完成一次迭代)。展开输入框上方的执行轨迹，可查看工具调用和错误。
+
+本地工作台使用 SQLite，提供方设置保存在 `.agentscad/providers.json`。在需求中写明 `不联网` 可跳过网页检索，模型请求仍会发往所选服务商。各平台配置见[开发说明](../DEVELOPMENT.md)。
+
+也可在仓库根目录准备好 `.env` 后运行 `docker compose up --build` 启动 Docker 工作台。
+
+### CLI
+
+在 macOS 或 Linux 上，先确保终端能找到 Python 3、[uv](https://docs.astral.sh/uv/)、Bun 和 `openscad`。从仓库根目录安装 CLI，再用自带的铰链销试跑，无需模型密钥。
+
+```bash
+python3 scripts/package/install-cli.py
+export PATH="$HOME/.local/bin:$PATH"
+agentscad doctor
+agentscad inspect examples/verify/two-part-hinge/pin.stl --json
+agentscad rebuild examples/verify/two-part-hinge/pin.scad --set length_mm=16 --out pin-build
+agentscad inspect pin-build/pin.stl --json
+```
+
+对比两次 JSON 输出中的 `result.bounds.size`，包围盒尺寸应从 `[8, 8, 12]` 变为 `[8, 8, 16]` mm。新源码、网格和预览在 `pin-build/`。重复运行时请换一个新目录。
+
+[安装器](../integrations/CLI.md#running-it)会创建一份独立副本，使用单独的数据库和提供方设置。更新仓库后，重新运行安装器即可升级。将 `~/.local/bin` 加入 shell 启动配置，后续终端也能直接使用 `agentscad`。
 
 ## 在工作台里完成一次迭代
 
@@ -50,32 +96,12 @@
 
 </details>
 
-## 快速开始
-
-安装 [Bun](https://bun.sh) 和 [OpenSCAD CLI](https://openscad.org/downloads.html)。确保终端能运行 `openscad`，或在 `.env` 中设置 `OPENSCAD_BIN`。
-
-```bash
-git clone https://github.com/Kevoyuan/AgentSCAD.git
-cd AgentSCAD
-bun install --frozen-lockfile
-cp .env.example .env
-mkdir -p db && touch db/dev.db
-bun run db:generate
-bun run db:push
-bun run dev
-```
-
-也可以在仓库根目录准备好 `.env` 后执行 `docker compose up --build`。详见[开发说明](../DEVELOPMENT.md)。
-
-1. 打开 [localhost:3000](http://localhost:3000)，进入 **设置 → 提供方**。选择预设，按需填入密钥，测试并保存。
-2. 在 Composer 中选择模型。支持 OpenAI、Anthropic、Gemini、DeepSeek、OpenRouter、Ollama 等[预设](../../src/lib/provider-catalog.ts)。工作台自动获取可发现的模型，思考强度仅在识别到支持的档位时显示。
-3. 输入需求并发送。展开输入框上方的执行轨迹，查看工具调用、时间戳和失败步骤。
-
-本地模式使用 SQLite 和本机文件，密钥保存在 `.agentscad/providers.json`。模型请求会发往所选服务商。在需求中写明 `不联网` 可跳过外部检索，仍可能调用模型。
-
 ## 导入工程图或编辑 STEP
 
-在本地工作台点击输入框旁的**回形针**，可拖入最大 32 MB 的文件。每次导入都会新建任务。首次使用，请在仓库根目录用 [uv](https://docs.astral.sh/uv/) 安装 Python 依赖。
+请在 [localhost:3000](http://localhost:3000) 的本地工作台操作。在线演示不提供这项导入功能。已安装 CLI 的用户可直接复用它的 Python 环境。
+
+<details>
+<summary>只用工作台？展开查看如何用 uv 安装 Python 依赖</summary>
 
 ```bash
 cad_env="$HOME/.local/share/agentscad/.agentscad/python"
@@ -83,24 +109,43 @@ test -x "$cad_env/bin/python" || uv venv --python 3.12 "$cad_env"
 uv pip install --python "$cad_env/bin/python" 'build123d==0.10.0' 'cadquery-ocp<8' trimesh manifold3d scipy opencv-python-headless pyyaml
 ```
 
-- **PNG、JPEG、WebP 图纸**。选择视觉模型，按需补充单位或视图说明，点击「从图纸建模」。系统生成 OpenSCAD、测量网格并对照图纸投影，可选一次自动修复。展开「测量结果」查看实测尺寸和待确认项。
-- **STEP、STP 实体**。输入英文指令，例如 `Shrink the diameter of the largest bore by 5mm.`，将最大孔的直径缩小 5 mm。当前支持单实体的部分孔径、孔距调整、移除孔和端面延伸。匹配失败时可将投影视图和候选尺寸发送至视觉模型。关闭视觉匹配即可离线编辑。
+如需使用其他 Python 环境，请在启动工作台前将 `AGENTSCAD_CAD_PYTHON` 设为解释器的绝对路径。
+
+</details>
+
+点击输入框旁的**回形针**，选择或拖入最大 32 MB 的文件。每次成功导入都会新建任务。
+
+- **PNG、JPEG、WebP 图纸**。选择视觉模型，按需补充单位或视图说明，点击「从图纸建模」。图像会发送给模型。AgentSCAD 在本地执行生成的 OpenSCAD，测量网格并对照投影。检查失败时默认尝试修复一次。在「测量结果」中复核不确定的尺寸。
+- **STEP、STP 实体**。用英文输入 `Shrink the diameter of the largest bore by 5mm.`，将最大孔的直径缩小 5 mm。当前支持单实体的部分孔径和孔距调整、移除孔和端面延伸。**离线编辑前请关闭视觉匹配**，否则匹配不明确时可能向模型发送投影视图和尺寸。
 
 ![工作台中的 STEP 编辑结果，回读孔径为 7 mm](../images/agentscad-step-import.png)
 
-「STEP」和「导入报告」下载导入时的快照。工作台执行本地实体回读检查。批量评测和官方有效性检查见 [CADGenBench 运行说明](../../bench/cadgenbench/README.md)。请在本地使用可信文件，工作台会执行生成的 OpenSCAD，并在 `.agentscad/import-cache` 缓存模型响应。
+「STEP」和「导入报告」下载的是导入时的快照。工作台会回读实体并检查有效性。请只使用可信文件，妥善保管 `.agentscad/import-cache` 中的模型响应。
 
-macOS 或 Linux 用户可在仓库根目录安装[命令行工具](../integrations/CLI.md#running-it)。安装器会复用上述 Python 环境。确认 `~/.local/bin` 在 PATH 中后，就能在任意设计目录直接运行 `agentscad`。
+## 在编码智能体中调用 AgentSCAD
 
-```bash
-python3 scripts/package/install-cli.py
-```
+| 目标 | 接入方式 |
+|---|---|
+| 让编码智能体按工作流调用 CAD 工具 | 安装 CLI，并从 `agent-skills/agentscad/` 接入 [Agent Skill](../integrations/AGENT_SKILL.md#install)。 |
+| 在终端或脚本中自动化建模 | [安装 CLI](#cli)，用 `--help` 查看示例，用 `--json` 获取结构化结果。 |
+| 让 MCP 客户端直接调用工具 | 配置本地 [stdio 服务](../integrations/MCP.md)，按下方说明选择工具集。 |
+| 在 TypeScript 应用中集成引擎 | 从 `src/sdk/index.ts` 导入 `createAgentSCAD`，参考 [SDK 示例](../integrations/SDK.md)。 |
+
+### 图纸与 STEP 命令
+
+在自己的文件目录中按需运行。图纸建模需要在 CLI 环境中配置视觉模型，例如导出 `DEEPSEEK_API_KEY`。STEP 示例独立运行，使用带有直径大于 2 mm 孔的单实体零件，全程离线。
 
 ```bash
 agentscad drawing build plate.png --out plate-build --json
-agentscad step inspect plate-build/model.step --json
-agentscad step edit plate-build/model.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out smaller-bore
 ```
+
+```bash
+agentscad step inspect part.step --json
+agentscad step edit part.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out modified
+agentscad step inspect modified/model.step --json
+```
+
+请使用新输出目录。使用导出的实体前，先核对 `summary.json` 中的 `reviewRequired` 和测量结果。
 
 ### 按任务选择命令
 
@@ -121,13 +166,28 @@ agentscad step edit plate-build/model.step "Shrink the diameter of the largest b
 | 从文字请求创建任务 | `agentscad create --help` |
 <!-- /task-guide -->
 
-使用 MCP 时，选择[本地 `cad-import` 配置](../integrations/MCP.md#local-drawing-and-step-tools)接入读图、建模和 STEP 工具。离线编辑请传 `vision: false`。
+### MCP 工具集
+
+默认的 `modeling` 用于 OpenSCAD 建模，`verification` 用于装配检查，`agent` 用于任务和知识库，`core` 用于查询可用能力。`full` 包含共享工具。读图、图纸建模、STEP 检查和编辑需单独选择[本地 `cad-import` 配置](../integrations/MCP.md#local-drawing-and-step-tools)。
+
+在仓库根目录启动服务。如设计文件位于其他目录，请把 `"$PWD"` 换成该目录的绝对路径。
+
+```bash
+bun src/mcp/server.ts --profile cad-import --workspace "$PWD"
+```
+
+离线编辑时，调用 `cad_step_edit` 请传入 `"vision": false`。远程 MCP 默认关闭，不提供上述四个本地导入工具。
+
+[示例](../integrations/EXAMPLES.md) · [远程 MCP](../integrations/REMOTE_MCP.md) · [打包](../integrations/PACKAGING.md) · [安全边界](../integrations/SECURITY.md) · [集成验证记录](../AGENT_INTEGRATION.md)
 
 ## 智能体如何工作
 
 ```mermaid
 flowchart TD
-  A[Composer] --> B[意图路由]
+  A[Composer] --> L[导入图纸或 STEP 实体]
+  L --> M[视觉建模或实体编辑]
+  M --> N[回读 STEP 并保存导入快照]
+  A --> B[意图路由]
   B --> C[问答或查看结果]
   B --> D[参数重建]
   B --> E[创建或修复]
@@ -141,11 +201,11 @@ flowchart TD
   I -->|通过或需复核| K[产物与检查记录]
 ```
 
-简单几何可走本地路径。尺寸清晰的请求可以合并理解与生成，复杂请求可单独分析。自动修复默认尝试一次。详见[架构](../ARCHITECTURE.md)、[技能](../SKILLS.md)和[设计记忆](../MEMORY.md)。
+简单几何可以在本地直接生成。尺寸明确时，智能体可以一次完成需求理解和建模。遇到复杂请求时，会先分析需求，必要时请你澄清。自动修复默认尝试一次。详见[架构](../ARCHITECTURE.md)、[技能](../SKILLS.md)和[设计记忆](../MEMORY.md)。
 
 ## 几何验证与评测
 
-用自带的双件铰链示例验证已有 STL，无需模型密钥。
+安装 Bun 依赖后，在仓库根目录用自带的双件铰链示例验证已有 STL，无需模型密钥。
 
 ```bash
 bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.json
@@ -153,33 +213,16 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 
 [验证器](../VERIFY_CLI.md)按规格检查网格，结果分为 `PASS`、`FAIL`、`SKIP`、`ERROR`、`NOT_RUN`。仅提供 STL 时，源码运动检查为 `NOT_RUN`。采样姿态通过不能证明连续运动无碰撞，也不能证明实物可制造。
 
-**2026-12-05 公开评测**覆盖 13 个家族、126 个案例。27 个研究者编写的参考提交全部通过，93 个对抗提交中 82 个被拒绝、11 个明确不支持，另有 6 个回放未计分。此次运行未调用模型，L3–L5 自主生成基线仍为 `NOT_RUN`。
+**AgentSCAD 功能装配基准（2026-12-05）** 覆盖 13 个家族、126 个案例。27 个研究者编写的参考提交全部通过，93 个对抗提交中 82 个被拒绝、11 个明确不支持，另有 6 个回放未计分。此次运行未调用模型，L3–L5 自主生成基线仍为 `NOT_RUN`。
 
 [完整评测报告](../BENCHMARK_REPORT.md) · [复现命令](../../bench/README.md) · [证据范围](../EVIDENCE_MODEL.md) · [失败案例](../FAILURE_ATLAS.md)
 
-## 在编码智能体中调用 AgentSCAD
-
-同一套 CAD 引擎也能脱离工作台，在 [Bun](https://bun.sh) 下的仓库副本中运行：
-
-- **CLI** —— `bun run agentscad` 运行 `src/cli/agentscad.ts`。
-- **MCP stdio 服务** —— `bun run agentscad:mcp` 运行 `src/mcp/server.ts`。
-- **TypeScript SDK** —— `src/sdk/index.ts` 导出 `createAgentSCAD`。
-
-```bash
-bun run agentscad -- doctor --json
-bun run agentscad -- render model.scad --out out --json
-bun run agentscad -- verify --spec examples/verify/two-part-hinge/verify.json --out report.json
-bun run agentscad -- cases search hinge --limit 5 --json
-```
-
-三种接口调用同一个核心操作并返回同一种响应结构。直接、装配和知识操作都不需要数据库、网络、模型调用或浏览器。`agentscad` 这个 npm 包尚未发布，因此不存在 `npx agentscad`。
-
-另有本地分发包：`bun scripts/package/build-distribution.ts` 会打出 `dist/agentscad-<version>.tgz`，`npm install ./dist/agentscad-<version>.tgz` 可在仓库外安装 `agentscad` CLI、`agentscad-mcp` 服务和 `agentscad/sdk`（仅支持 Bun，未发布）。远程 MCP 默认关闭，启用方式见 [REMOTE_MCP](../integrations/REMOTE_MCP.md)。
-
-[CLI](../integrations/CLI.md) · [SDK](../integrations/SDK.md) · [MCP](../integrations/MCP.md) · [示例](../integrations/EXAMPLES.md) · [智能体技能](../integrations/AGENT_SKILL.md) · [远程 MCP](../integrations/REMOTE_MCP.md) · [打包](../integrations/PACKAGING.md) · [安全边界](../integrations/SECURITY.md) · [集成验证记录](../AGENT_INTEGRATION.md)
+**CADGenBench** 单独评测图纸重建和 STEP 编辑。[运行说明](../../bench/cadgenbench/README.md)介绍数据集准备、模型调用和官方提交检查。上面的装配基准数据不能用作 CADGenBench 成绩。
 
 ## 开发与贡献
 
 基于 Next.js、React、TypeScript 和 Three.js，使用原生 OpenSCAD 或 WASM 渲染。托管部署使用 PostgreSQL 和 Vercel Blob。
 
 [贡献指南](../../.github/CONTRIBUTING.md) · [常见问题](../TROUBLESHOOTING.md) · [更新日志](../CHANGELOG.md) · [MIT 许可证](../../LICENSE)
+
+修改 `src/cli/guide.ts` 中的任务说明后，运行 `bun scripts/sync-cli-guide.ts`，同步更新中英文 README、CLI 文档和 Agent Skill。
