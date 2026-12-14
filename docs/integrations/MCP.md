@@ -34,11 +34,32 @@ model context. The tool counts below were measured through a real MCP client.
 | `modeling` (default) | 14 | core + compile, render, preview, parameters, edit parameters, rebuild, export, drawing inspect, drawing extrude |
 | `verification` | 18 | core + inspect, validate, export, drawing inspect, drawing extrude + the eight assembly tools |
 | `agent` | 28 | core + knowledge (skill, case, memory) + job, version and evidence tools |
-| `full` | 52 | every operation that has an MCP tool name |
+| `full` | 52 | All shared tools |
+| `cad-import` (local stdio only) | 11 | Core, drawing inspection and extrusion, image interpretation and build, STEP inspection and editing |
 
-Counts are the length of the profile list in `src/mcp/tools.ts` (`PROFILES`); `full` is
+Shared profiles live in `src/mcp/tools.ts` (`PROFILES`). The `full` list is
 `Object.keys(TOOL_NAMES)`. `job.edit`, `job.process`, `version.get`, `outcome.accept` and
 `outcome.reject` are reachable only through `full`.
+
+## Local drawing and STEP tools
+
+Start a dedicated stdio server from the checkout. Install the [Python dependencies](../../README.md#import-a-drawing-or-edit-a-step-file) first for build and STEP.
+
+```bash
+bun src/mcp/server.ts --workspace "$PWD" --profile cad-import
+```
+
+| Goal | Tool | Example arguments |
+|---|---|---|
+| Read dimensions with vision | `cad_drawing_interpret` | `{"path":"plate.png","hint":"Dimensions in mm"}` |
+| Build from a trusted image | `cad_drawing_build` | `{"path":"plate.png","outputDirectory":"plate-build","repair":false}` |
+| Inspect a STEP solid offline | `cad_step_inspect` | `{"path":"part.step"}` |
+| Edit a bore offline | `cad_step_edit` | `{"path":"part.step","instruction":"Shrink the diameter of the largest bore by 5mm.","vision":false,"outputDirectory":"modified"}` |
+
+Image interpretation and build may send the image to a provider. Build executes generated OpenSCAD.
+STEP editing may send projected views and dimensions when matching is ambiguous. Set `vision:false` to stay offline.
+Use fresh output directories and inspect `summary.json` and the exported `model.step` before relying on dimensions.
+The four tools are exclusive to this local profile. Neither `full` nor remote MCP exposes them.
 
 ## Tools
 
@@ -118,10 +139,9 @@ validating it, a measured failure, editing a parameter and confirming the geomet
 changed, a failing call with `isError`, a workspace resource read, a refused
 out-of-workspace resource and clean shutdown.
 
-## Not available
+## Other transports
 
-`drawing.interpret` (CLI and SDK only) and watch mode (`watch.start`,
-`watch.sync` have no MCP tool name). Remote MCP with Streamable HTTP **is** implemented and disabled by default: see
+Watch mode (`watch.start`, `watch.sync`) remains local to the CLI and SDK. Remote MCP with Streamable HTTP **is** implemented and disabled by default: see
 [REMOTE_MCP.md](./REMOTE_MCP.md) for the enable flag, the scope table, the isolation
 guarantees, the verification and the limitations (no authorization server, no per-user
 isolation for managed jobs, single-node token store). The stdio server is unchanged and

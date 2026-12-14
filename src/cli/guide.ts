@@ -1,0 +1,178 @@
+import { OPERATIONS, type OperationName } from "@/lib/core/contracts/operations";
+
+// Operation, arguments, example arguments, expected result and follow-up command.
+export const commands = {
+  "doctor": ["doctor", "", "", "Runtime checks and fixes", "capabilities"],
+  "capabilities": ["capabilities", "", "", "Available backends and operations", "tools list"],
+  "tools list": ["tools.list", "[--implemented-only] [--group <group>]", "--implemented-only", "Operation names and requirements", "schema"],
+  "schema": ["tools.schema", "<operation>", "step.edit", "JSON input schema", "step edit"],
+  "help": ["tools.schema", "<command> | <operation> [--json]", "step edit", "Human guide or operation schema", "tools list"],
+  "compile": ["compile", "<file|->", "plate.scad", "Compiler diagnostics", "render"],
+  "render": ["render", "<file|-> [--out <dir>] [--name <base>] [--define k=v]... [--no-preview] [--overwrite]", "plate.scad --out build", "STL and optional PNG", "inspect"],
+  "inspect": ["inspect", "<stl> [--include bounds,topology,components,triangles]", "build/plate.stl", "Bounds, topology and components", "validate"],
+  "validate": ["validate", "<stl> [--bbox x,y,z] [--holes <n>] [--components <n>] [--allow-multiple] [--profile standard|cadam-visual]", "build/plate.stl --bbox 50,30,5", "Measured checks and failures", "preview"],
+  "preview": ["preview", "<stl> [--out <png>] [--width <n>] [--height <n>] [--overwrite]", "build/plate.stl --out view.png", "PNG projection", "validate"],
+  "parameters": ["parameters.extract", "<file|->", "plate.scad", "Editable names and values", "edit"],
+  "edit": ["parameters.update", "<file|-> --set k=v... [--out <file>] [--strict] [--overwrite]", "plate.scad --set width=50 --out wide.scad", "Updated OpenSCAD source", "rebuild"],
+  "rebuild": ["rebuild", "<file|-> [--set k=v]... [--out <dir>] [--name <base>] [--no-preview] [--overwrite]", "plate.scad --set width=50 --out build", "Rebuilt geometry and preview by default", "validate"],
+  "export": ["export", "<file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>] [--step-schema AP214|AP203] [--product-name <name>] [--overwrite]", "plate.scad --format step,stl --out exports", "Requested artifacts, including faceted STEP when selected", "inspect"],
+  "drawing build": ["drawing.build", "<image> [--hint <text>] [--no-repair] [--out <new-dir>] [--provider <id>] [--model <id>]", "plate.png --out plate-build --no-repair", "model.scad, model.step, model.stl and summary.json in a new directory", "step inspect"],
+  "step inspect": ["step.inspect", "<file.step|file.stp>", "part.step", "Solid count, dimensions and detected features", "step edit"],
+  "step edit": ["step.edit", "<file.step|file.stp> \"<instruction>\" [--no-vision] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step \"Shrink the diameter of the largest bore by 5mm.\" --no-vision --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
+  "drawing inspect": ["drawing.inspect", "<file>", "plate.png", "File type and supported operations", "drawing interpret"],
+  "drawing interpret": ["drawing.interpret", "<image> [--draft] [--provider <id>] [--model <id>] [--hint <text>]", "plate.png --hint \"Dimensions in mm\"", "Structured reading with uncertainties", "drawing build"],
+  "drawing extrude": ["drawing.extrude", "<file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale <n>] [--no-preview] [--overwrite]", "outline.svg --height 5 --out solid", "Extruded geometry and preview by default", "inspect"],
+  "verify": ["assembly.verify", "--spec <bundle.json> [--parts-dir <dir>] [--part id=path]... [--source <file>] [--assembly-mesh <stl>] [--out <report.json>] [--overwrite] [--detail summary|full]", "--spec assembly.json --parts-dir parts --out report.json", "Assembly report with per-check evidence", "assembly clearance"],
+  "verify-bundle": ["assembly.verifyBundle", "<archive.zip> [--remeasure-gear]", "assembly.zip", "Archive consistency checks", "verify"],
+  "assembly inspect": ["assembly.inspect", "<spec.json> [--parts-dir <dir>] [--part id=path]...", "assembly.json", "Parts, instances and requirements", "verify"],
+  "assembly collision": ["assembly.collision", "<spec.json> [--epsilon <mm>] [--max-pair-tests <n>]", "assembly.json --parts-dir parts", "Pairwise interference results", "assembly clearance"],
+  "assembly clearance": ["assembly.clearance", "<spec.json> [--connection <id>] [--bore-instance <id>] [--min <mm>] [--max <mm>] [--stations <mm,...>] [--detail summary|full]", "assembly.json --connection hinge --min 0.1", "Sampled clearances and limits", "assembly motion"],
+  "assembly motion": ["assembly.motion", "<spec.json> --connection <id> [--motion-steps <n>] [--slider-crank]", "assembly.json --connection hinge --motion-steps 5", "Sampled poses and interference results", "assembly removal"],
+  "assembly removal": ["assembly.removal", "<spec.json> [--connection <id>] [--path-steps <n>] [--detail summary|full]", "assembly.json --connection hinge --path-steps 5", "Sampled removal evidence", "assembly tool-access"],
+  "assembly tool-access": ["assembly.toolAccess", "<spec.json>", "assembly.json", "Tool access evidence", "verify"],
+  "create": ["job.create", "\"<request>\" [--model <id>] [--provider <id>] [--reasoning-effort <level>] [--max-repairs <n>] [--no-web]", "\"Make a 50 x 30 x 5 mm plate\" --no-web", "New job ID. Use job run to start generation.", "job run"],
+  "job list": ["job.list", "[--state <state>] [--limit <n>]", "--limit 5", "Recent job IDs and states", "job status"],
+  "job status": ["job.get", "<id>", "JOB_ID", "Job state and details", "job logs"],
+  "job run": ["job.process", "<id>", "JOB_ID", "Pipeline result and job state", "job artifacts"],
+  "job logs": ["job.logs", "<id> [--limit <n>]", "JOB_ID --limit 20", "Recent log entries", "job status"],
+  "job cancel": ["job.cancel", "<id>", "JOB_ID", "Cancellation result", "job status"],
+  "job artifacts": ["job.artifacts", "<id> [--type scad|stl|png]", "JOB_ID --type stl", "Artifact records", "evidence"],
+  "job events": ["job.events", "<id>", "JOB_ID", "Progress events", "job status"],
+  "job edit": ["job.edit", "<id> --set k=v... [--recheck]", "JOB_ID --set width=50 --recheck", "Updated job and rebuild result", "job artifacts"],
+  "job clarify": ["job.clarify", "<id> <interpretation-id-or-label>", "JOB_ID INTERPRETATION_ID", "Recorded interpretation", "job status"],
+  "job repair": ["job.repair", "<id> [--max-repairs <n>]", "JOB_ID", "Repair result within the job budget", "job logs"],
+  "job visual-repair": ["job.visualRepair", "<id>", "JOB_ID", "Visual review and repair result", "job artifacts"],
+  "history": ["version.list", "<id> [--limit <n>]", "JOB_ID", "Version IDs", "version show"],
+  "version show": ["version.get", "<id> <version-id>", "JOB_ID VERSION_ID", "Stored version", "diff"],
+  "diff": ["version.compare", "<id> <version-a> <version-b>", "JOB_ID VERSION_A VERSION_B", "Version differences", "history"],
+  "restore": ["version.restore", "<id> <version-id>", "JOB_ID VERSION_ID", "Restored job state", "job status"],
+  "accept": ["outcome.accept", "<id> [--detail <text>]", "JOB_ID --detail \"User approved\"", "Recorded user decision", "evidence"],
+  "reject": ["outcome.reject", "<id> [--detail <text>]", "JOB_ID --detail \"User rejected the fit\"", "Recorded user decision", "evidence"],
+  "evidence": ["evidence.get", "<id>", "JOB_ID", "Stored job evidence", "evidence export"],
+  "evidence export": ["evidence.export", "<id> [--out <file>] [--overwrite]", "JOB_ID --out evidence.json", "Evidence bundle", "evidence"],
+  "watch": ["watch.start", "<file> [--job <id>] [--debounce <ms>] [--once] [--open] [--port <n>] [--no-bridge] [--no-preview] [--max-builds <n>] [--verbose --json]", "plate.scad --open", "Live preview until Ctrl-C or a configured limit", "watch sync"],
+  "watch sync": ["watch.sync", "<file> --base <sha256> (--from <file> | --set k=v...) [--resolve abort|keep-file|apply-incoming]", "plate.scad --base BASE_SHA256 --set width=50", "Updated source or hash conflict", "watch"],
+  "skills list": ["skill.list", "", "", "Engine skill names", "skills show"],
+  "skills show": ["skill.get", "<name>", "scad-coding", "Skill instructions", "skills list"],
+  "cases search": ["case.search", "<query> [--limit <n>]", "hinge --limit 5", "Matching case IDs", "cases show"],
+  "cases show": ["case.get", "<id>", "CASE_ID", "Reference material", "cases apply"],
+  "cases apply": ["case.apply", "<id> [--request <text>] [--out <file>] [--record] [--overwrite]", "CASE_ID --out brief.md", "Design brief", "cases to-skill"],
+  "cases to-skill": ["case.toSkill", "<id> [--name <name>] [--out <dir>] [--no-record] [--overwrite]", "CASE_ID", "Workspace skill", "memory list"],
+  "memory list": ["memory.list", "", "", "Workspace records and skills", "memory export"],
+  "memory export": ["memory.export", "[--out <file>] [--overwrite]", "--out memory.json", "Portable memory bundle", "memory import"],
+  "memory import": ["memory.import", "<file> [--mode merge|replace] [--overwrite]", "memory.json --mode merge", "Import results", "memory list"],
+} as const satisfies Record<string, readonly [OperationName, string, string, string, string]>;
+
+const globalOptions = `Global options:
+  --json                    one JSON document on stdout
+  --quiet                   no human summary
+  --verbose                 stream progress events to stderr
+  --workspace <dir>         workspace root (default: current directory)
+  --timeout <ms>            operation budget
+  --strict                  exit 6 when an evidence row is NOT_RUN
+  --dry-run                 validate input and report the plan without executing
+  --backend <native|wasm>   OpenSCAD backend for this process
+  --overwrite               replace artifacts that already exist (render, rebuild,
+                            drawing extrude, preview, export, verify report)
+
+Exit codes: 0 ok, 1 execution failure, 2 invalid input, 3 missing dependency,
+4 compile or render failure, 5 validation failure, 6 missing evidence in strict
+mode, 7 timeout, 8 authentication, 9 cancelled, 10 clarification required.
+`;
+
+type Command = keyof typeof commands;
+const names = Object.keys(commands) as Command[];
+export const tasks: [Command, string, string][] = [
+  ["doctor", "Check the installation", "检查运行环境"],
+  ["drawing inspect", "Identify a drawing format offline", "离线识别图纸格式"],
+  ["drawing interpret", "Read dimensions from an image with vision", "用视觉模型读取图纸尺寸"],
+  ["drawing build", "Build a model from a drawing with vision", "用视觉模型从图纸建模"],
+  ["drawing extrude", "Extrude a DXF or SVG outline", "拉伸 DXF 或 SVG 轮廓"],
+  ["step inspect", "Measure a STEP solid offline", "离线测量 STEP 实体"],
+  ["step edit", "Edit a STEP solid in English", "用英文指令编辑 STEP 实体"],
+  ["edit", "Change an OpenSCAD parameter", "修改 OpenSCAD 参数"],
+  ["render", "Render OpenSCAD to STL and PNG", "从 OpenSCAD 生成 STL 和 PNG"],
+  ["validate", "Check an STL against dimensions", "核对 STL 尺寸"],
+  ["verify", "Check supplied assembly meshes", "检查已有装配网格"],
+  ["create", "Start a managed job from text", "从文字请求创建任务"],
+];
+
+function find(name: string) {
+  return names.find(key => key === name || commands[key][0] === name);
+}
+
+export function commandFor(words: string[]) {
+  const name = find(words.join(" "));
+  return name && commands[name][0];
+}
+
+function syntax(name: Command) {
+  return ("agentscad " + name + " " + commands[name][1]).trim();
+}
+
+function list(keys: Command[]) {
+  return keys.map(key => "  " + syntax(key)).join("\n");
+}
+
+const sections = new Map<string, Command[]>();
+for (const name of names) {
+  const group = OPERATIONS[commands[name][0]].group;
+  if (!sections.has(group)) sections.set(group, []);
+  sections.get(group)!.push(name);
+}
+
+export const USAGE = [
+  "agentscad - headless CAD engine",
+  "Usage:\n  agentscad <command> [arguments] [options]\n  agentscad <command> --help | agentscad --version",
+  "Choose a task:\n" + tasks.map(([key, title]) => "  " + title.padEnd(44) + "agentscad " + key).join("\n"),
+  "Try agentscad step edit --help for examples. Use --no-vision for offline STEP editing.",
+  ...Array.from(sections, ([key, keys]) => key.toUpperCase() + "\n" + list(keys)),
+  globalOptions,
+].join("\n\n");
+
+const tips: Partial<Record<Command, string>> = {
+  "step edit": "Use English for bore size, spacing, hole removal or planar extension on a single solid. If matching fails, inspect the part first and specify the target. Check reviewRequired and the measured result.",
+  "step inspect": "Use .step or .stp. For an STL mesh use agentscad inspect. If Python is missing, set AGENTSCAD_CAD_PYTHON to the configured interpreter.",
+  "drawing build": "Use a trusted PNG, JPEG or WebP. Generated OpenSCAD runs locally. Check summary.json for dimensions and reviewRequired. Use --no-repair to skip the optional repair call.",
+  "drawing interpret": "Check uncertain dimensions before building. Use --draft for a draft or drawing inspect for offline file identification.",
+  "drawing extrude": "Check the outline and units before setting --height in mm.",
+  "watch sync": "On conflict, reread the source and recompute its SHA-256 before editing.",
+  "help": "Use agentscad help step.edit --json for the input schema.",
+  "create": "Use the returned ID in agentscad job run JOB_ID. --no-web disables web research, not model calls.",
+  "edit": "Run agentscad parameters plate.scad first. Use step edit for a STEP solid.",
+};
+
+export function guide(words: string[]): string | undefined {
+  if (!words.length) return USAGE;
+  const [first, second] = words;
+  const children = names.filter(key => key.startsWith(first + " "));
+  const name = (second && find(first + " " + second)) || find(first);
+  if (!name) {
+    if (!children.length || second) return undefined;
+    return children.map(key => syntax(key) + "\n  " + OPERATIONS[commands[key][0]].summary).join("\n\n") +
+      "\n\nExample: agentscad " + children[0] + " --help\n";
+  }
+  const [id, , example, output, next] = commands[name];
+  const op = OPERATIONS[id];
+  const cost = id === "step.edit"
+    ? "Offline with --no-vision. Otherwise ambiguous matches may send views and dimensions to a vision provider."
+    : id === "job.create" ? "Local database write. Running the job uses a model."
+    : (op.requiresLLM ? "Model provider required. Token charges may apply." : "Local, no model calls.") +
+      (op.requiresDatabase ? " Requires the job database." : "");
+  const recovery = op.requiresLLM ? "Check provider credentials and model availability."
+    : op.requiresDatabase ? "Check the job ID with agentscad job list and verify the database."
+    : "Check paths under --workspace and run agentscad doctor.";
+  return [
+    "WHEN TO USE\n  " + (name === "help" ? "Find a command example or inspect an operation schema." : op.summary),
+    "USAGE\n  " + syntax(name),
+    "EXAMPLE\n  agentscad " + name + (example ? " " + example : ""),
+    "OUTPUT\n  " + output,
+    "COST & ACCESS\n  " + cost,
+    ...(id === "step.edit" || id === "job.create" ? [] : op.limitations ?? []).slice(0, 2).map(text => "  " + text),
+    "TIPS\n  " + (tips[name] ?? recovery),
+    ...(/JOB_ID|CASE_ID|BASE_SHA256/.test(example) ? ["  Replace uppercase placeholders with your own IDs or source hash."] : []),
+    "NEXT\n  agentscad " + next + (id === "step.edit" ? " modified/model.step" : id === "drawing.build" ? " plate-build/model.step" : " --help"),
+    ...(children.length && first === name ? ["RELATED\n" + list(children)] : []),
+    "Use --json for structured output. See agentscad --help for global options.\n",
+  ].join("\n\n");
+}

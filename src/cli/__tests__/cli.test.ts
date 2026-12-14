@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { commands, guide } from "../guide";
 import { boxStl } from "@/lib/geometry/__tests__/solids";
 
 const CLI = path.resolve(import.meta.dir, "..", "agentscad.ts");
@@ -52,6 +53,32 @@ describe("agentscad CLI", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("agentscad - headless CAD engine");
     expect(result.stdout).toContain("Exit codes:");
+  });
+
+  test("every command has an example, cost, result and a valid next step", () => {
+    for (const [name, [, , , , next]] of Object.entries(commands)) {
+      const page = guide(name.split(" "));
+      expect(page).toContain("EXAMPLE\n  agentscad " + name);
+      expect(page).toContain("OUTPUT");
+      expect(page).toContain("COST & ACCESS");
+      expect(Object.hasOwn(commands, next)).toBe(true);
+    }
+  });
+
+  test("help does not need input files and preserves JSON schema discovery", () => {
+    const page = runCli(["step", "edit", "--help"]);
+    expect(page.code).toBe(0);
+    expect(page.stderr).toBe("");
+    expect(page.stdout).toContain("--no-vision");
+    expect(page.stdout).toContain("modified/model.step");
+    expect(runCli(["help", "step.edit"]).stdout).toBe(page.stdout);
+    expect(runCli(["help", "step", "edit"]).stdout).toBe(page.stdout);
+    expect(runCli(["drawing", "-h"]).stdout).toContain("drawing interpret");
+    expect(runCli(["step", "missing", "--help"]).code).toBe(2);
+    expect(runCli(["step", "edit"]).stderr).toContain("EXAMPLE");
+    const payload = jsonOf(runCli(["help", "step.edit", "--json"]));
+    expect(payload.operation).toBe("tools.schema");
+    expect(payload.success).toBe(true);
   });
 
   test("--version prints the engine version", () => {
