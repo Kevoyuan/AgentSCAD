@@ -43,6 +43,14 @@ Candidates are ranked by fewer diagnostic errors and then by higher summed edge
 support. A valid STEP can still disagree with the drawing. The official CAD
 Score requires the private reference geometry.
 
+A failed CLI export retains its structured error and STEP readback reasons in
+the case report instead of collapsing to a trailing renderer warning.
+Provider limits or authentication errors occur before geometry validation and
+should be reported separately from rejected CAD. For the CADGenBench #102 pilot,
+STEP writer 1.1 preserves the original mesh coordinates and computed directions
+through decimal serialization; the same STL no longer triggers four off-plane
+faces in the writer's readback. The strict plane tolerance is unchanged.
+
 ## STEP editing
 
 Use the same command with `--task editing` for STEP inputs or `--task all` for a mixed batch.
@@ -61,13 +69,16 @@ A successful validity check alone does not establish the intended target.
 Supported requests use relative lengths in mm. Examples include
 
 - "On the furthest face in the -Y direction, remove these three holes."
+- "Increase the diameter of the central bore to 310mm."
 - "Shrink the diameter of the largest bore by 5mm."
 - "Widen the central bore along the Y axis by 2mm in diameter."
 - "Extend the furthest surface in the +Z direction by 10 mm."
 - "Two holes with axes collinear with Z are aligned along the X axis. Increase their spacing from 20mm apart to 30mm apart."
 
 The editor targets a single solid and axis-aligned features. Centered bores
-use the bounding-box center. Spacing edits preserve the pair midpoint.
+use the bounding-box center unless the CLI caller explicitly selects a bore
+with `--features` using an ID from `agentscad step inspect`. For diameter
+edits, `to` sets the final diameter and `by` specifies the change. Spacing edits preserve the pair midpoint.
 Only complete cylindrical walls qualify for these edits. The feature inventory
 also records external cylinders, partial cylinders and planar capsule openings.
 Ambiguous targets, complex feature changes and unrecognized instructions can fail.
@@ -76,6 +87,13 @@ Inspect work/<sample>/features.json and the run summary for the measured scope.
 STEP readback checks the edited dimension to 0.0001 mm, compares the net
 volume of added and removed solids with the analytic change, and bounds the
 remaining Boolean differences outside the editing tools to 0.001 cubic mm.
+For cylindrical bore enlargement the cutter removes only the annular increment,
+preserving recessed material inside the original bore. The editor checks both
+differences before export, then uses OpenCascade GlueShift for the coincident
+faces on STEP readback and checks both differences again. See
+`diagnostics.timingsSeconds` for stage durations. A timeout reports the active
+stage within the 300-second edit budget.
+
 The runner copies conflict-free results to results/<sample>/output.step after the
 official local validity check succeeds.
 

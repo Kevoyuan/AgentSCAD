@@ -23,7 +23,26 @@ def run(cmd, timeout=120):
         cmd, check=False, capture_output=True, text=True, timeout=timeout
     )
     if result.returncode:
-        raise ValueError((result.stderr or result.stdout)[-800:])
+        if "--json" in cmd:
+            try:
+                errors = json.loads(result.stdout)["errors"]
+                if isinstance(errors, list):
+                    messages = []
+                    for error in errors[:3]:
+                        details = error.get("details") or {}
+                        causes = details.get("errors", []) if isinstance(details, dict) else []
+                        causes = causes if isinstance(causes, list) else []
+                        line = ": ".join(str(error[k]) for k in ("code", "message") if error.get(k))
+                        if causes:
+                            line += " " + " ".join(str(cause) for cause in causes[:3])
+                        if line:
+                            messages.append(" ".join(line.split()))
+                    if messages:
+                        raise ValueError("; ".join(messages)[:800])
+            except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                pass
+        output = (result.stderr or result.stdout).strip()
+        raise ValueError(output[-800:] or f"Command exited with status {result.returncode} without output.")
     return result.stdout
 
 
@@ -65,6 +84,7 @@ def evaluate(folder, source, image, target):
                 "output",
                 "--timeout",
                 "60000",
+                "--json",
             ]
         )
         report = measure(folder / "artifacts/output.stl", image, target, folder)
@@ -97,21 +117,26 @@ def editing_sample(args, directory, request):
     )
     if getattr(args, "feature_ids", None):
         save(trial / "feature-ids.json", args.feature_ids)
-    run(
-        [
-            sys.executable,
-            str(Path(__file__).with_name("edit.py")),
-            str(sources[0]),
-            request,
-            str(trial),
-            *(
-                []
-                if args.no_edit_vision
-                else [args.vision, str(args.out / "edit-cache")]
-            ),
-        ],
-        timeout=300,
-    )
+    try:
+        run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("edit.py")),
+                str(sources[0]),
+                request,
+                str(trial),
+                *(
+                    []
+                    if args.no_edit_vision
+                    else [args.vision, str(args.out / "edit-cache")]
+                ),
+            ],
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired as exc:
+        timing = trial / "timings.json"
+        stage = json.loads(timing.read_text())["active"] if timing.exists() else "import"
+        raise ValueError(f"STEP edit timed out after {exc.timeout}s during {stage}") from exc
     step = trial / "output.step"
     gate = run([sys.executable, str(args.check), str(step)], timeout=300)
     (trial / "gate.txt").write_text(gate)
@@ -219,14 +244,17 @@ def sample(args, directory):
             candidates.append((evaluate(second, fixed, image, target), second))
         except (ValueError, subprocess.TimeoutExpired) as exc:
             (trial / "repair-error.txt").write_text(str(exc))
+    failures = []
     for report, folder in sorted(candidates, key=lambda pair: rank(pair[0])):
         if "failure" in report:
+            failures.append(f"{folder.name}: {report['failure']}")
             continue
         step = folder / "artifacts/output.step"
         try:
             gate = run([sys.executable, str(args.check), str(step)], timeout=300)
         except (ValueError, subprocess.TimeoutExpired) as exc:
             (folder / "gate-error.txt").write_text(str(exc))
+            failures.append(f"{folder.name} validity check: {exc}")
             continue
         (folder / "gate.txt").write_text(gate)
         dest = args.run / "results" / directory.name
@@ -239,7 +267,8 @@ def sample(args, directory):
             "trial": str(trial),
             "validity": "PASS",
         }
-    raise ValueError(f"No valid candidate in {trial}")
+    detail = "; ".join(" ".join(failure.split()) for failure in failures)[:750]
+    raise ValueError(f"No valid candidate in {trial}" + (f": {detail}" if detail else ""))
 
 
 def main():

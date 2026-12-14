@@ -194,6 +194,26 @@ describe("STEP writer", () => {
     expect(planeLines).toHaveLength(6);
   });
 
+  test("oblique float32 facets remain coplanar after STEP serialization", () => {
+    const triangle = [
+      [370.5086975097656, 277.9921875, 259.13897705078125],
+      [191.2300262451172, 455.1278076171875, 118.93641662597656],
+      [327.8424072265625, 370.1540222167969, 304.9630126953125],
+    ];
+    const stl = stlFrom([triangle]);
+    const parsed = parseStep(writeStepFromStl(stl).step);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.shells[0].offPlaneCount).toBe(0);
+    expect(compareStepToMesh(parsed, weldMesh(parseStl(stl)))).toEqual([]);
+  });
+
+  test("the reader still rejects a point actually displaced from its declared plane", () => {
+    const { step } = writeStepFromStl(OPEN_QUAD);
+    const modified = step.replace("CARTESIAN_POINT('',(10.,10.,0.))", "CARTESIAN_POINT('',(10.,10.,0.01))");
+    expect(modified).not.toBe(step);
+    expect(parseStep(modified).errors.join(" ")).toContain("vertex off the declared plane");
+  });
+
   test("AP203 is selectable", () => {
     const result = writeStepFromStl(CUBE, { schema: "AP203", timestamp: "2026-01-01T00:00:00" });
     expect(result.step).toContain("CONFIG_CONTROL_DESIGN");

@@ -4,14 +4,15 @@ import { StepWriteError } from "./errors";
  * Format a number as an ISO 10303-21 REAL.
  *
  * The grammar requires a decimal point and an uppercase exponent, so "5" and
- * "1e-7" are invalid and "5." and "1.E-7" are valid. Nine significant digits
- * round-trip the float32 coordinates a binary STL stores.
+ * "1e-7" are invalid and "5." and "1.E-7" are valid. Use the shortest
+ * round-trip decimal of the float64 value: round-tripping an STL value back
+ * to float32 alone does not preserve its relation to a computed STEP plane.
  */
 export function formatReal(value: number): string {
   if (!Number.isFinite(value)) throw new StepWriteError(`Non-finite coordinate: ${String(value)}`);
   if (value === 0) return "0.";
 
-  let mantissa = value.toPrecision(9);
+  let mantissa = value.toString();
   let exponent = "";
   const exponentIndex = mantissa.search(/[eE]/);
   if (exponentIndex >= 0) {

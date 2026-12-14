@@ -6,7 +6,7 @@ import { parseStl } from "./stl";
 import { analyzeShells, type ShellTopology } from "./topology";
 import { weldMesh, type WeldedMesh } from "./weld";
 
-export const STEP_WRITER_VERSION = "agentscad-step-writer/1.0";
+export const STEP_WRITER_VERSION = "agentscad-step-writer/1.1";
 export const DEFAULT_MAX_TRIANGLES = 200_000;
 export const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
 

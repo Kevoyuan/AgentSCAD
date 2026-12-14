@@ -1,9 +1,11 @@
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import cv2
@@ -12,6 +14,45 @@ import run
 
 
 class BatchTest(unittest.TestCase):
+    def test_export_failure_preserves_structured_cad_cause(self):
+        response = subprocess.CompletedProcess(
+            args=[],
+            returncode=5,
+            stdout=json.dumps({
+                "status": "PARTIAL",
+                "errors": [{
+                    "code": "EXPORT_FAILED",
+                    "message": "STEP readback failed.",
+                    "details": {"errors": ["A face has a vertex off the declared plane."]},
+                }],
+            }),
+            stderr="renderer warnings:",
+        )
+        with (
+            patch.object(subprocess, "run", return_value=response),
+            self.assertRaisesRegex(ValueError, "EXPORT_FAILED.*vertex off the declared plane"),
+        ):
+            run.run(["agentscad", "export", "--json"])
+
+    def test_edit_timeout_reports_active_stage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input"
+            source.mkdir()
+            (source / "input.step").touch()
+            args = SimpleNamespace(run=root, no_edit_vision=True)
+
+            def timeout_at_difference(cmd, timeout):
+                (root / "work/input/timings.json").write_text('{"active":"removed"}')
+                raise subprocess.TimeoutExpired(cmd, timeout)
+
+            with (
+                patch.object(run, "run", side_effect=timeout_at_difference),
+                self.assertRaisesRegex(ValueError, "300s during removed"),
+            ):
+                run.editing_sample(args, source, "Increase bore diameter by 2mm.")
+            self.assertFalse((root / "results/input/output.step").exists())
+
     def test_host_build_never_requests_a_model_and_flags_mismatches(self):
         from workspace import workspace
 

@@ -4,9 +4,11 @@ import json
 import math
 import re
 import sys
+import time
 from pathlib import Path
 
 from build123d import GeomType, Plane, Solid, export_step, import_step
+from build123d.topology.shape_core import SkipClean
 
 AXES = "XYZ"
 EPS = 1e-4
@@ -196,7 +198,7 @@ def extend(shape, axis, sign, distance):
     )
 
 
-def resize(shape, features, text, delta):
+def resize(shape, features, text, delta, *, absolute=False, selected=False):
     bores = [f for f in features if f["kind"] == "bore"]
     axis = re.search(r"\b([xyz])\s+axis", text)
     if axis:
@@ -204,7 +206,7 @@ def resize(shape, features, text, delta):
     if "largest" in text and bores:
         largest = max(f["diameter"] for f in bores)
         bores = [f for f in bores if abs(f["diameter"] - largest) < EPS]
-    if "central" in text:
+    if "central" in text and not selected:
         center = list(shape.bounding_box().center())
         bores = [
             f
@@ -217,6 +219,11 @@ def resize(shape, features, text, delta):
         ]
     bore = unique(bores)
     old = bore["diameter"]
+    if absolute:
+        target = abs(delta)
+        if (target - old) * delta <= 0:
+            raise ValueError("Target diameter conflicts with requested direction")
+        delta = target - old
     new = old + delta
     if new <= 0:
         raise ValueError("Nonpositive target diameter")
@@ -229,8 +236,14 @@ def resize(shape, features, text, delta):
         )
         old_area = prism.volume / (bore["end"] - bore["start"])
         result = shape.fuse(prism).cut(cutter)
+    elif delta > 0:
+        # A counterbore can enclose a recessed boss. Remove only the radial
+        # increment. Preserve shared faces for the exact pre-export differences.
+        with SkipClean():
+            region = cutter.cut(tube(bore, old))
+            result = shape.cut(region)
     else:
-        result = shape.cut(cutter) if delta > 0 else shape.fuse(region.cut(cutter))
+        result = shape.fuse(region.cut(cutter))
     return (
         result,
         region,
@@ -330,7 +343,7 @@ def remove_holes(shape, features, direction, count):
     )
 
 
-def plan(shape, features, description):
+def plan(shape, features, description, *, selected=False):
     text = " ".join(description.lower().split())
     direction = re.search(r"([+-])([xyz])\s+direction", text)
     removal = re.search(
@@ -345,19 +358,20 @@ def plan(shape, features, description):
     )
     if span:
         return spacing(shape, features, text, float(span[1]), float(span[2]))
-    amount = re.search(r"\bby\s+(\d+(?:\.\d+)?)\s*mm\b", text)
-    if not amount or float(amount[1]) <= 0:
-        raise ValueError("Expected an explicit positive relative length in mm")
-    distance = float(amount[1])
-    if direction and re.search(r"\b(extend|thicken)\b", text) and "furthest" in text:
+    amount = re.search(r"\b(by|to)\s+(\d+(?:\.\d+)?)\s*mm\b", text)
+    if not amount or float(amount[2]) <= 0:
+        raise ValueError("Expected an explicit positive length in mm")
+    distance = float(amount[2])
+    if amount[1] == "by" and direction and re.search(r"\b(extend|thicken)\b", text) and "furthest" in text:
         return extend(
             shape, direction[2].upper(), 1 if direction[1] == "+" else -1, distance
         )
     if ("bore" in text or "hole" in text) and "diameter" in text:
-        if re.search(r"\b(widen|increase|enlarge)\b", text):
-            return resize(shape, features, text, distance)
         if re.search(r"\b(shrink|decrease|reduce)\b", text):
-            return resize(shape, features, text, -distance)
+            distance = -distance
+        elif not re.search(r"\b(widen|increase|enlarge)\b", text):
+            raise ValueError("Specify the direction of the diameter change")
+        return resize(shape, features, text, distance, absolute=amount[1] == "to", selected=selected)
     raise ValueError("Unsupported STEP edit instruction")
 
 
@@ -374,12 +388,13 @@ def volume(shape):
     return props.Mass()
 
 
-def verified_cut(left, right, report):
-    try:
-        return left.cut(right)
-    except ValueError as exc:
-        if "Null TopoDS_Shape" not in str(exc):
-            raise
+def verified_cut(left, right, report, *, coincident=False):
+    if not coincident:
+        try:
+            return left.cut(right)
+        except ValueError as exc:
+            if "Null TopoDS_Shape" not in str(exc):
+                raise
     from build123d import Compound
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
     from OCP.TopTools import TopTools_ListOfShape
@@ -391,18 +406,73 @@ def verified_cut(left, right, report):
     op.SetArguments(args)
     op.SetTools(tools)
     op.SetNonDestructive(True)
-    op.SetFuzzyValue(1e-5)
+    if coincident:
+        from OCP.BOPAlgo import BOPAlgo_GlueEnum
+
+        op.SetRunParallel(True)
+        op.SetGlue(BOPAlgo_GlueEnum.BOPAlgo_GlueShift)
+    else:
+        op.SetFuzzyValue(1e-5)
     op.Build()
     if not op.IsDone() or op.Shape().IsNull():
         raise ValueError("STEP difference could not be verified")
     result = Compound.cast(op.Shape())
     if not result.is_valid:
         raise ValueError("Invalid STEP difference")
-    report["booleanToleranceMm"] = 1e-5
+    if not coincident:
+        report["booleanToleranceMm"] = 1e-5
     return result
 
 
+def verify_change(shape, after, region, actual, report, mark, *, coincident=False):
+    mark("added")
+    added = verified_cut(after, shape, report, coincident=coincident)
+    mark("removed")
+    removed = verified_cut(shape, after, report, coincident=coincident)
+    mark("volume")
+    delta = volume(added) - volume(removed)
+    if abs(actual - report["expected"]) > EPS or not math.isclose(
+        delta, report["volumeDelta"], rel_tol=1e-5, abs_tol=0.001
+    ):
+        raise ValueError(
+            f"Readback mismatch: measured {actual}, volume change {delta}, expected {report}"
+        )
+    mark("outside")
+    regions = region if isinstance(region, list) else [region]
+    outside = 0
+    for change in (added, removed):
+        pieces = change if isinstance(change, list) else [change]
+        for piece in pieces:
+            if piece and piece.solids():
+                outside += volume(
+                    verified_cut(piece, regions[0], report)
+                    if len(regions) == 1
+                    else piece.cut(*regions)
+                )
+    if outside > 0.001:
+        raise ValueError(f"Unexpected volume change outside edit region: {outside}")
+    report.update(measured=actual, measuredVolumeDelta=delta, outsideChangeMm3=outside)
+    if (
+        report.get("operation") == "resize"
+        and "facets" not in report["target"]
+        and report["volumeDelta"] < 0
+        and volume(added) > 0.001
+    ):
+        raise ValueError("Unexpected added material during bore enlargement")
+
+
 def edit(source, description, folder, model=None, cache=None):
+    started = time.monotonic()
+    stage = "import"
+    timings = {}
+
+    def mark(next_stage):
+        nonlocal stage, started
+        now = time.monotonic()
+        timings[stage] = round(now - started, 4)
+        stage, started = next_stage, now
+        (folder / "timings.json").write_text(json.dumps({"active": stage, "seconds": timings}))
+
     shape = import_step(source)
     if len(shape.solids()) != 1 or not shape.is_valid:
         raise ValueError("Expected a single valid solid")
@@ -414,6 +484,7 @@ def edit(source, description, folder, model=None, cache=None):
     (folder / "features.json").write_text(
         json.dumps([*features, *slot_openings(shape)], indent=2)
     )
+    mark("plan")
     original_features = features
     ids = folder / "feature-ids.json"
     if ids.exists():
@@ -423,7 +494,7 @@ def edit(source, description, folder, model=None, cache=None):
         features = [features[i] for i in indices]
         model = None
     try:
-        result, region, report = plan(shape, features, description)
+        result, region, report = plan(shape, features, description, selected=ids.exists())
     except AmbiguousTarget as exc:
         text = " ".join(description.lower().split())
         if not model or not ("spacing from" in text or "diameter" in text):
@@ -441,9 +512,23 @@ def edit(source, description, folder, model=None, cache=None):
         report["visualSelection"] = evidence
     if not result.is_valid or len(result.solids()) != 1:
         raise ValueError("Edit changed topology or produced an invalid solid")
+    annular = (
+        report["operation"] == "resize"
+        and "facets" not in report["target"]
+        and report["expected"] > report["target"]["diameter"]
+    )
+    if annular:
+        mark("precheck_dimension")
+        diameter = matching(cylinders(result), report["target"])["diameter"]
+        with SkipClean():
+            verify_change(shape, result, region, diameter, report.copy(),
+                          lambda stage: mark("precheck_" + stage))
+    mark("export")
     output = folder / "candidate.step"
     export_step(result, output)
+    mark("import_candidate")
     after = import_step(output)
+    mark("readback")
     if not after.is_valid or len(after.solids()) != 1:
         raise ValueError("Invalid STEP readback")
     if report["operation"] == "extend":
@@ -477,29 +562,12 @@ def edit(source, description, folder, model=None, cache=None):
     (folder / "readback.json").write_text(json.dumps(report, indent=2))
     if "facets" in report.get("target", {}):
         report["diameterBasis"] = "Circumscribed diameter of regular polygon opening"
-    added = verified_cut(after, shape, report)
-    removed = verified_cut(shape, after, report)
-    delta = volume(added) - volume(removed)
-    if abs(actual - report["expected"]) > EPS or not math.isclose(
-        delta, report["volumeDelta"], rel_tol=1e-5, abs_tol=0.001
-    ):
-        raise ValueError(
-            f"Readback mismatch: measured {actual}, volume change {delta}, expected {report}"
-        )
-    regions = region if isinstance(region, list) else [region]
-    outside = 0
-    for change in (added, removed):
-        pieces = change if isinstance(change, list) else [change]
-        for piece in pieces:
-            if piece and piece.solids():
-                outside += volume(
-                    verified_cut(piece, regions[0], report)
-                    if len(regions) == 1
-                    else piece.cut(*regions)
-                )
-    if outside > 0.001:
-        raise ValueError(f"Unexpected volume change outside edit region: {outside}")
-    report.update(measured=actual, measuredVolumeDelta=delta, outsideChangeMm3=outside)
+    # Only use partial gluing for a complete annular subtraction proved by
+    # ordinary two-way booleans. Arbitrary solids can have crossing surfaces.
+    verify_change(shape, after, region, actual, report, mark, coincident=annular)
+    mark("complete")
+    report["timingsSeconds"] = timings
+    report["verification"] = "annular-precheck-and-glue-shift" if annular else "full"
     (folder / "report.json").write_text(json.dumps(report, indent=2))
     output.rename(folder / "output.step")
 

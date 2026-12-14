@@ -27,6 +27,9 @@ test("CLI sends one bounded image request and produces reusable job input", asyn
     hostname: "127.0.0.1", port: 0,
     async fetch(request) {
       requests.push(await request.json());
+      if (requests.length === 3) {
+        return Response.json({ error: { code: "rate_limit_exceeded", message: "do-not-echo fixture detail" } }, { status: 429 });
+      }
       return Response.json({
         model: "vision", choices: [{ finish_reason: "stop", message: { content: requests.length === 1 ? JSON.stringify({ ...spec, scad: "cube(12);" }) : "{}" } }],
       });
@@ -62,8 +65,19 @@ test("CLI sends one bounded image request and produces reusable job input", asyn
     const failure = await new Response(retry.stdout).json();
     expect(await retry.exited).not.toBe(0);
     expect(failure.errors[0].code).toBe("MODEL_REQUEST_FAILED");
+    expect(failure.errors[0].details.modelErrorCode).toBe("LLM_FORMAT_INVALID");
     expect(failure.execution.llmCalls).toBe(1);
     expect(requests).toHaveLength(2);
+
+    const limited = run();
+    const limitedResult = await new Response(limited.stdout).json();
+    expect(await limited.exited).not.toBe(0);
+    expect(limitedResult.errors[0]).toMatchObject({
+      code: "MODEL_REQUEST_FAILED",
+      details: { modelErrorCode: "LLM_RATE_LIMITED" },
+    });
+    expect(JSON.stringify(limitedResult)).not.toContain("do-not-echo");
+    expect(limitedResult.execution.llmCalls).toBe(1);
   } finally {
     server.stop(true);
     await rm(workspace, { recursive: true, force: true });
