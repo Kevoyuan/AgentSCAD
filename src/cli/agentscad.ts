@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import path from "node:path";
+import { USAGE, guide, commandFor } from "./guide";
 import { readFileSync } from "node:fs";
 import {
   AgentScadError,
@@ -19,109 +20,6 @@ import { runOperation, type RunOperationOptions } from "@/lib/core/run-operation
  * version, outcome, evidence and watch commands are absent until their handlers
  * exist.
  */
-
-const USAGE = `agentscad - headless CAD engine
-
-Usage:
-  agentscad <command> [arguments] [options]
-
-Discovery:
-  agentscad --help | --version
-  agentscad doctor
-  agentscad capabilities
-  agentscad tools list [--implemented-only] [--group <group>]
-  agentscad schema <operation>
-  agentscad help <operation> [--json]
-
-Direct CAD (no model call, no database, no network):
-  agentscad compile <file|->
-  agentscad render <file|-> [--out <dir>] [--name <base>] [--define k=v]... [--no-preview] [--overwrite]
-  agentscad inspect <stl> [--include bounds,topology,components,triangles]
-  agentscad validate <stl> [--bbox x,y,z] [--holes <n>] [--components <n>] [--allow-multiple]
-                           [--profile standard|cadam-visual]
-  agentscad preview <stl> [--out <png>] [--width <n>] [--height <n>] [--overwrite]
-  agentscad parameters <file|->
-  agentscad edit <file|-> --set k=v... [--out <file>] [--strict] [--overwrite]
-  agentscad rebuild <file|-> [--set k=v]... [--out <dir>] [--name <base>] [--no-preview] [--overwrite]
-  agentscad export <file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>]
-                        [--step-schema AP214|AP203] [--product-name <name>] [--overwrite]
-
-Drawing and STEP input (local Python setup required for build and step):
-  agentscad drawing build <image> [--hint <text>] [--no-repair] [--out <new-dir>]
-  agentscad step inspect <file.step|file.stp>
-  agentscad step edit <file.step|file.stp> "<instruction>" [--no-vision] [--out <new-dir>]
-    Build and edit support --provider <id> and --model <id>. Edit can send views on ambiguous matches.
-  agentscad drawing inspect <file>
-  agentscad drawing interpret <image> [--draft] [--provider <id>] [--model <id>] [--hint <text>]
-  agentscad drawing extrude <file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>]
-                                     [--center] [--scale <n>] [--no-preview] [--overwrite]
-
-Assembly (deterministic checkers over supplied STL meshes; nothing is rendered):
-  agentscad verify --spec <bundle.json> [--parts-dir <dir>] [--part id=path]... [--source <file>]
-                   [--assembly-mesh <stl>] [--out <report.json>] [--overwrite] [--detail summary|full]
-  agentscad verify-bundle <archive.zip> [--remeasure-gear]
-  agentscad assembly inspect <spec.json> [--parts-dir <dir>] [--part id=path]...
-  agentscad assembly collision <spec.json> [--epsilon <mm>] [--max-pair-tests <n>]
-  agentscad assembly clearance <spec.json> [--connection <id>] [--bore-instance <id>] [--min <mm>]
-                                        [--max <mm>] [--stations <mm,...>] [--detail summary|full]
-  agentscad assembly motion <spec.json> --connection <id> [--motion-steps <n>] [--slider-crank]
-  agentscad assembly removal <spec.json> [--connection <id>] [--path-steps <n>] [--detail summary|full]
-  agentscad assembly tool-access <spec.json>
-  Every assembly command also takes [--parts-dir <dir>] [--part id=path]...
-
-Managed jobs (database required; process and edit also need a model provider):
-  agentscad create "<request>" [--model <id>] [--provider <id>] [--reasoning-effort <level>]
-                          [--max-repairs <n>] [--no-web]
-  agentscad job list [--state <state>] [--limit <n>]
-  agentscad job status <id>
-  agentscad job run <id>
-  agentscad job logs <id> [--limit <n>]
-  agentscad job cancel <id>
-  agentscad job artifacts <id> [--type scad|stl|png]
-  agentscad job events <id>
-  agentscad job edit <id> --set k=v... [--recheck]
-
-Versions:
-  agentscad history <id> [--limit <n>]
-  agentscad version show <id> <version-id>
-  agentscad diff <id> <version-a> <version-b>
-  agentscad restore <id> <version-id>
-
-Outcome and evidence:
-  agentscad accept <id> [--detail <text>]      (records an explicit user decision)
-  agentscad reject <id> [--detail <text>]
-  agentscad evidence <id>
-  agentscad evidence export <id> [--out <file>] [--overwrite]
-
-Watch (local only; rebuilds and republishes geometry, serves a read-only browser bridge):
-  agentscad watch <file> [--job <id>] [--debounce <ms>] [--once] [--open] [--port <n>]
-                        [--no-bridge] [--no-preview] [--max-builds <n>] [--verbose --json]
-  agentscad watch sync <file> --base <sha256> (--from <file> | --set k=v...)
-                        [--resolve abort|keep-file|apply-incoming]
-  Events stream to stderr as JSON Lines with --verbose --json. Ctrl-C closes the session cleanly.
-
-Knowledge (read-only, read from the engine corpus):
-  agentscad skills list
-  agentscad skills show <name>
-  agentscad cases search <query> [--limit <n>]
-  agentscad cases show <id>
-
-Global options:
-  --json                    one JSON document on stdout
-  --quiet                   no human summary
-  --verbose                 stream progress events to stderr
-  --workspace <dir>         workspace root (default: current directory)
-  --timeout <ms>            operation budget
-  --strict                  exit 6 when an evidence row is NOT_RUN
-  --dry-run                 validate input and report the plan without executing
-  --backend <native|wasm>   OpenSCAD backend for this process
-  --overwrite               replace artifacts that already exist (render, rebuild,
-                            drawing extrude, preview, export, verify report)
-
-Exit codes: 0 ok, 1 execution failure, 2 invalid input, 3 missing dependency,
-4 compile or render failure, 5 validation failure, 6 missing evidence in strict
-mode, 7 timeout, 8 authentication, 9 cancelled, 10 clarification required.
-`;
 
 const BOOLEAN_FLAGS = new Set([
   "json",
@@ -164,6 +62,7 @@ function parseArgs(argv: string[]): Args {
       positionals.push(...argv.slice(index + 1));
       break;
     }
+    if (token === "-h") { flags.help = ["true"]; continue; }
     if (!token.startsWith("--")) {
       positionals.push(token);
       continue;
@@ -852,12 +751,23 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
-  if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h" || argv[0] === "help" && argv.length === 1) {
+  if (!argv.length || (argv.length === 1 && argv[0] === "help")) {
     process.stdout.write(USAGE);
     return 0;
   }
 
   const args = parseArgs(argv);
+  const words = args.positionals;
+  const explicit = words[0] === "help";
+  if (has(args, "help") || (explicit && !has(args, "json"))) {
+    const topic = explicit && !has(args, "help") ? words.slice(1) : words;
+    const page = guide(topic);
+    if (page) {
+      process.stdout.write(has(args, "json") ? JSON.stringify({ help: page }) + "\n" : page);
+      return 0;
+    }
+    if (has(args, "help")) throw new UsageError("Unknown command. Run agentscad --help.");
+  }
   // The installed launcher starts Bun in its own runtime directory.
   const caller = process.env.AGENTSCAD_CALLER_DIRECTORY;
   if (caller) {
@@ -897,7 +807,7 @@ async function main(): Promise<number> {
   if (command === undefined) throw new UsageError("Missing command.");
 
   if (command === "help") {
-    const operation = args.positionals[1];
+    const operation = commandFor(args.positionals.slice(1)) ?? args.positionals[1];
     if (operation === undefined) {
       process.stdout.write(USAGE);
       return 0;
@@ -969,7 +879,7 @@ main()
         );
         process.stdout.write(JSON.stringify(compactResponse(response)) + "\n");
       } else {
-        process.stderr.write(error.message + "\n\n" + USAGE);
+        process.stderr.write(error.message + "\n\n" + (guide(process.argv.slice(2)) ?? USAGE));
       }
       process.exitCode = 2;
       return;

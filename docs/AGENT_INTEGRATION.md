@@ -137,7 +137,9 @@ Legend: `yes` exposed, `-` not exposed. Status: `done`, `partial`, `todo`, `bloc
 | export STEP | `src/lib/core/step` | yes | yes | yes | - | unit + openscad | none | done | Faceted B-rep tessellated from the STL, not an analytic B-rep. Structural read-back only; no CAD kernel is installed here. |
 | drawing.inspect | `detectDrawingKind` + sharp metadata | yes | yes | yes | - | unit | sharp for pixel size | done | Identifies image, PDF, DXF and SVG; reports what can be read. |
 | drawing.extrude | OpenSCAD `import()` + `linear_extrude` | yes | yes | yes | - | openscad | OpenSCAD | done | DXF and SVG only. No dimension is read from the drawing. |
-| drawing.interpret | model router | yes | yes | - | - | CLI fixture | vision provider | partial | Structured drawing observations and reusable job request. |
+| drawing.build | local import | yes | yes | cad-import | - | CLI fixture | Python and vision | partial | Review the generated model and uncertainties. |
+| step.inspect and step.edit | local import | yes | yes | cad-import | - | stdio | Python | partial | Set vision=false for offline edits. |
+| drawing.interpret | model router | yes | yes | cad-import | - | CLI fixture | vision provider | partial | Structured drawing observations and reusable job request. |
 | verify assembly (spec + STL) | `verifyAssembly` | yes | yes | yes | - | unit | none | done | Measures the supplied STL bytes; nothing is compiled or rendered. Without a user-confirmed contract the requirements layer stays `NOT_RUN`. A declared but absent file is `IO_ERROR` (exit 1); an unresolvable or non-binary STL is `INVALID_INPUT` (exit 2). |
 | verify assembly bundle (ZIP) | `verifyAssemblyBundle` | yes | yes | yes | - | unit | none | done | Internal consistency only: no signature, no origin authentication, no recomputed geometry evidence. |
 | assembly checks (collision, clearance, motion, removal, tool access) | `src/lib/assembly/*`, `declared-pose-collision.ts` | yes | yes | yes | - | unit | none | done | Sampled poses and sampled stations only. A textual contact claim leaves an intersection undecided; it is never tolerated. |
@@ -166,7 +168,7 @@ Legend: `yes` exposed, `-` not exposed. Status: `done`, `partial`, `todo`, `bloc
 | 2 | Full CLI (`agentscad`) | done for the exposed surface: discovery, direct, drawing, assembly, knowledge, job, version, outcome, evidence and watch commands. `agentscad ask` is not implemented; there is no free-text clarification command |
 | 3 | Unified machine-readable contracts | done |
 | 4 | Official external agent skill (`agent-skills/agentscad`) | done |
-| 5 | MCP server (stdio) | done for the exposed surface: five profiles (core 5, modeling 14, verification 18, agent 28, full 52) and a workspace-file resource. `watch.*` and `drawing.interpret` have no tool name |
+| 5 | MCP server (stdio) | done for the exposed surface: five shared profiles and the local cad-import profile. Watch operations have no tool name |
 | 6 | Live workspace integration (watch) | partial: the watch session, conflict-preserving sync, the local bridge and the workspace-side subscriber are done (real viewport, camera preservation, parameter refresh); Chrome and native OpenSCAD smoke tested, camera preservation unit tested |
 | 7 | Project and knowledge integration | done for the headless surface: case application, case-to-skill, workspace design memory and explicit browser import/export are implemented and tested. The browser still keeps its own localStorage copy, and the transfer helpers in `src/components/cad/workspace/memory-transfer.ts` are now wired to explicit export and import controls in Settings -> Data (section 16) |
 | 8 | Remote MCP and authentication | done as a scoped resource server, disabled by default: Streamable HTTP, ten scopes, out-of-band tokens, origin validation, body cap, rate limit, concurrency gate, audit log, RFC 9728 metadata. No authorization server, no OAuth, per-token job ownership (section 13) |
@@ -513,7 +515,7 @@ Corrections, each verified against the code in the same change:
 |---|---|---|
 | `agent` profile has 9 tools and "managed job tools do not exist yet"; `full` has 28 | `docs/integrations/MCP.md` | `agent` 28, `full` 52, counted from `PROFILES` and `TOOL_NAMES` in `src/mcp/tools.ts`; the job, version, outcome, evidence, case and memory tools are listed |
 | "`cad_apply_case` is not registered because `case.apply` has no implementation" | `docs/integrations/MCP.md` | `cad_apply_case` and `cad_case_to_skill` are registered and implemented |
-| "Not available: managed job tools, version tools, outcome and evidence tools" | `docs/integrations/MCP.md` | Only `drawing.interpret` and watch mode are unavailable over MCP |
+| "Not available: managed job tools, version tools, outcome and evidence tools" | `docs/integrations/MCP.md` | Drawing interpretation requires local cad-import. Watch mode remains outside MCP. |
 | "`render` and `rebuild` ... replace same-named artifacts" | `docs/integrations/SECURITY.md` | Every writing operation refuses an existing target without `overwrite: true`, and `render`, `rebuild` and `drawing.extrude` check before the renderer starts (matches `overwrite.test.ts`) |
 | Duplicate `outcome (accept / reject), evidence` row marked `todo` | this file, section 4 | Removed; the implemented row above it is the real one |
 | `remote MCP` row marked `todo`, phases 8 and 9 marked `todo` | this file, sections 4 and 5 | Marked done with their limitations, matching sections 12 and 13 |

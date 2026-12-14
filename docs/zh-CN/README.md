@@ -102,6 +102,27 @@ agentscad step inspect plate-build/model.step --json
 agentscad step edit plate-build/model.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out smaller-bore
 ```
 
+### 按任务选择命令
+
+<!-- task-guide -->
+| 任务 | 查看示例和用法 |
+|---|---|
+| 检查运行环境 | `agentscad doctor --help` |
+| 离线识别图纸格式 | `agentscad drawing inspect --help` |
+| 用视觉模型读取图纸尺寸 | `agentscad drawing interpret --help` |
+| 用视觉模型从图纸建模 | `agentscad drawing build --help` |
+| 拉伸 DXF 或 SVG 轮廓 | `agentscad drawing extrude --help` |
+| 离线测量 STEP 实体 | `agentscad step inspect --help` |
+| 用英文指令编辑 STEP 实体 | `agentscad step edit --help` |
+| 修改 OpenSCAD 参数 | `agentscad edit --help` |
+| 从 OpenSCAD 生成 STL 和 PNG | `agentscad render --help` |
+| 核对 STL 尺寸 | `agentscad validate --help` |
+| 检查已有装配网格 | `agentscad verify --help` |
+| 从文字请求创建任务 | `agentscad create --help` |
+<!-- /task-guide -->
+
+使用 MCP 时，选择[本地 `cad-import` 配置](../integrations/MCP.md#local-drawing-and-step-tools)接入读图、建模和 STEP 工具。离线编辑请传 `vision: false`。
+
 ## 智能体如何工作
 
 ```mermaid

@@ -33,8 +33,11 @@ see [PACKAGING.md](./PACKAGING.md)).
 ## What the skill may claim
 
 - Direct operations (compile, render, inspect, validate, preview, parameters, rebuild,
-  export, drawing, assembly, knowledge) need no database, no network, no credential and no
+  export, drawing inspection and extrusion, assembly, knowledge) need no database, no network, no credential and no
   model call.
+- Drawing interpretation and build can send images to a model. STEP inspection is offline.
+  Use `--no-vision` or MCP `vision: false` to keep STEP editing offline.
+  These imports use the opt-in [local MCP profile](./MCP.md#local-drawing-and-step-tools).
 - Managed operations (`job.*`, `version.*`, `outcome.*`, `evidence.*`) need a generated
   Prisma client and a workspace database; `job.process`, `job.repair` and
   `job.visualRepair` also need a model provider.

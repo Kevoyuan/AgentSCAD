@@ -1,32 +1,55 @@
 ---
 name: agentscad
-description: Use AgentSCAD as a headless CAD engine from a coding agent. Compile, render, inspect, validate, rebuild and export OpenSCAD models (STL, PNG, STEP), extrude DXF or SVG drawings, verify supplied assembly meshes with deterministic checks, and search the engine's skills and design cases. Zero model calls in direct, assembly and knowledge mode.
+description: Use AgentSCAD as a headless CAD engine from a coding agent. Interpret drawings, build from images, inspect and edit STEP solids, manage jobs, compile, render, inspect, validate, rebuild and export OpenSCAD models (STL, PNG, STEP), extrude DXF or SVG drawings, verify supplied assembly meshes with deterministic checks, and search the engine's skills and design cases. Zero model calls in direct, assembly and knowledge mode.
 ---
 
 # AgentSCAD headless CAD
 
-AgentSCAD is a local CAD engine you drive from the terminal or through MCP. You write
-OpenSCAD; it compiles, renders, measures, validates and exports. Direct operations make
-**zero model calls** and need no database, browser or network.
+Use the installed `agentscad` command, or substitute `bun run agentscad --` in a checkout.
+Start with the user's input and goal. Read only the relevant command help. Use
+`--json` for execution and `agentscad help step.edit --json` for an input schema.
+
+<!-- task-guide -->
+| Task | Examples and usage |
+|---|---|
+| Check the installation | `agentscad doctor --help` |
+| Identify a drawing format offline | `agentscad drawing inspect --help` |
+| Read dimensions from an image with vision | `agentscad drawing interpret --help` |
+| Build a model from a drawing with vision | `agentscad drawing build --help` |
+| Extrude a DXF or SVG outline | `agentscad drawing extrude --help` |
+| Measure a STEP solid offline | `agentscad step inspect --help` |
+| Edit a STEP solid in English | `agentscad step edit --help` |
+| Change an OpenSCAD parameter | `agentscad edit --help` |
+| Render OpenSCAD to STL and PNG | `agentscad render --help` |
+| Check an STL against dimensions | `agentscad validate --help` |
+| Check supplied assembly meshes | `agentscad verify --help` |
+| Start a managed job from text | `agentscad create --help` |
+<!-- /task-guide -->
+
+### Drawing and STEP workflow
+
+- For dimensions only, use `drawing interpret`. For geometry, use `drawing build` on a trusted image. Both can send images to a model. Use `--no-repair` on build to skip the optional repair.
+- For STEP, inspect locally first. Use `step edit --no-vision` with an English instruction to stay offline. Without that flag, ambiguous matches may send views and dimensions to a provider.
+- Choose a fresh output directory. Read `summary.json`, check `reviewRequired` and inspect the resulting STEP. Report uncertain dimensions and stop for clarification when targets are ambiguous.
 
 ## Start here
 
 ```bash
-bun run agentscad -- doctor --json                      # what is installed and available
-bun run agentscad -- tools list --implemented-only --json   # what you can call
-bun run agentscad -- schema render --json               # exact input schema of one operation
+agentscad doctor --json                      # what is installed and available
+agentscad tools list --implemented-only --json   # what you can call
+agentscad schema render --json               # exact input schema of one operation
 ```
 
 ## Default workflow
 
 ```bash
-bun run agentscad -- compile model.scad --json                 # does it compile, any diagnostics
-bun run agentscad -- render model.scad --out out --json         # STL + PNG, real geometry
-bun run agentscad -- inspect out/model.stl --json               # bounds, topology, components
-bun run agentscad -- validate out/model.stl --bbox 40,20,30 --json   # measured checks
-bun run agentscad -- edit model.scad --set width=40 --out wide.scad --json
-bun run agentscad -- rebuild wide.scad --out out --json         # re-render after a change
-bun run agentscad -- export wide.scad --format stl,step --out out --json
+agentscad compile model.scad --json                 # does it compile, any diagnostics
+agentscad render model.scad --out out --json         # STL + PNG, real geometry
+agentscad inspect out/model.stl --json               # bounds, topology, components
+agentscad validate out/model.stl --bbox 40,20,30 --json   # measured checks
+agentscad edit model.scad --set width=40 --out wide.scad --json
+agentscad rebuild wide.scad --out out --json         # re-render after a change
+agentscad export wide.scad --format stl,step --out out --json
 ```
 
 Prefer direct mode: you already write OpenSCAD, so do not spend a nested model call.
@@ -58,14 +81,14 @@ Assembly operations are deterministic checkers over STL meshes you already have.
 render nothing and make no model call.
 
 ```bash
-bun run agentscad -- verify --spec verify.json --out report.json --json
-bun run agentscad -- verify-bundle assembly.zip --json
-bun run agentscad -- assembly inspect verify.json --json
-bun run agentscad -- assembly collision verify.json --json
-bun run agentscad -- assembly clearance verify.json --connection hinge --min 0.2 --max 0.4 --json
-bun run agentscad -- assembly motion verify.json --connection hinge --motion-steps 5 --json
-bun run agentscad -- assembly removal verify.json --connection hinge --json
-bun run agentscad -- assembly tool-access verify.json --json
+agentscad verify --spec verify.json --out report.json --json
+agentscad verify-bundle assembly.zip --json
+agentscad assembly inspect verify.json --json
+agentscad assembly collision verify.json --json
+agentscad assembly clearance verify.json --connection hinge --min 0.2 --max 0.4 --json
+agentscad assembly motion verify.json --connection hinge --motion-steps 5 --json
+agentscad assembly removal verify.json --connection hinge --json
+agentscad assembly tool-access verify.json --json
 ```
 
 Every assembly command also takes `--parts-dir <dir>` and `--part id=path`. `verify` is
@@ -84,29 +107,30 @@ existing file without `--overwrite`. `--strict` exits 6 while a `NOT_RUN` row ex
 - The checkers are synchronous CPU work, so `--timeout` takes effect at the next stage
   boundary, not mid-check.
 
-## Knowledge (read-only)
+## Knowledge
 
 ```bash
-bun run agentscad -- skills list --json
-bun run agentscad -- skills show <name> --json
-bun run agentscad -- cases search <query> --limit 5 --json
-bun run agentscad -- cases show <id> --json
+agentscad skills list --json
+agentscad skills show <name> --json
+agentscad cases search <query> --limit 5 --json
+agentscad cases show <id> --json
 ```
 
 Skills and cases come from the engine installation root, not your workspace;
 `AGENTSCAD_KNOWLEDGE_ROOT` relocates the corpus. Results carry
 `knowledgeSource: "engine" | "env"` and paths relative to that root, case text is
-`untrusted: true`, and `cases search` ranks examples and patterns only. `cases apply`
-and `cases to-skill` are not exposed.
+`untrusted: true`, and `cases search` ranks examples and patterns only. Use `cases apply` to prepare a brief or `cases to-skill` to write a workspace skill.
 
 ## Through MCP
 
-`bun run agentscad:mcp` serves the same operations over stdio. Select a profile with
-`--profile`: `core` (5 tools), `modeling` (14, default), `verification` (18),
-`agent` (9) or `full` (28). Use `verification` or `full` for assembly work and
-`agent` or `full` for knowledge. Tool names are prefixed `cad_`, for example
-`cad_verify_assembly`, `cad_check_clearance`, `cad_list_skills` and
-`cad_search_cases`. See `docs/integrations/MCP.md`.
+Choose the smallest local profile that covers the task. Use `modeling` by default,
+`verification` for assembly checks and `agent` for jobs and knowledge. Check
+`tools/list` on the connected server before choosing a tool.
+
+For drawing and STEP imports, start `bun src/mcp/server.ts --profile cad-import --workspace "$PWD"`
+in the checkout. Only this local profile provides `cad_drawing_interpret`, `cad_drawing_build`,
+`cad_step_inspect` and `cad_step_edit`. Pass `vision: false` for offline STEP edits.
+If the server lacks these tools, use the installed CLI. See `docs/integrations/MCP.md`.
 
 ## When something fails
 
@@ -114,13 +138,11 @@ Read `errors[0].code`, `stage`, `message` and `suggestions`, then fix the source
 re-render. `COMPILE_FAILED` and `RENDER_FAILED` carry OpenSCAD diagnostics in
 `details.diagnostics`. See `references/troubleshooting.md`.
 
-## Not available yet
+## Managed jobs
 
-Managed jobs, version history, outcome and evidence records, watch mode, remote MCP with
-authentication and reading a raster drawing with a vision model (`drawing.interpret`)
-are not implemented. The capability list reports them as unimplemented; do not plan
-around them. There is no published npm package, so `npx agentscad` does not work: run
-from a checkout under Bun.
+`create` records a request. Run `job run JOB_ID` for model generation, then check
+`job status`, `job artifacts` and `evidence`. Only record `accept` or `reject` after
+an explicit user decision. Use `agentscad capabilities --json` to check availability.
 
 ## References
 

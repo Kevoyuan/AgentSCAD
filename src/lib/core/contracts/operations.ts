@@ -328,6 +328,7 @@ export interface OperationDefinition {
 
 const ALL: CapabilityInterfaces = { sdk: true, cli: true, mcp: true, http: true };
 const NO_MCP: CapabilityInterfaces = { sdk: true, cli: true, mcp: false, http: true };
+const LOCAL_MCP: CapabilityInterfaces = { sdk: true, cli: true, mcp: true, http: false };
 const LOCAL_ONLY: CapabilityInterfaces = { sdk: true, cli: true, mcp: false, http: false };
 
 interface Meta {
@@ -525,9 +526,9 @@ const meta: Record<OperationName, Meta> = {
     limitations: ["The bundle is a copy of stored evidence: no signature and no recomputed geometry."],
   },
 
-  "drawing.build": {group:"drawing",interfaces:LOCAL_ONLY,llm:true,net:true,summary:"Build and check a drawing with the local Composer pipeline."},
-  "step.inspect": {group:"drawing",interfaces:LOCAL_ONLY,summary:"Inspect STEP solids and analytic features offline."},
-  "step.edit": {group:"drawing",interfaces:LOCAL_ONLY,summary:"Edit STEP geometry locally with optional vision fallback.", limitations:["Ambiguous targets can send views to the selected provider unless vision is false."]},
+  "drawing.build": {group:"drawing",interfaces:LOCAL_MCP,llm:true,net:true,summary:"Build and check a drawing with the local Composer pipeline."},
+  "step.inspect": {group:"drawing",interfaces:LOCAL_MCP,summary:"Inspect STEP solids and analytic features offline."},
+  "step.edit": {group:"drawing",interfaces:LOCAL_MCP,summary:"Edit STEP geometry locally with optional vision fallback.", limitations:["Ambiguous targets can send views to the selected provider unless vision is false."]},
   "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },
   "drawing.interpret": {
     group: "drawing",

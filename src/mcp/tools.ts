@@ -114,6 +114,21 @@ export const READ_ONLY = new Set<OperationName>([
  */
 export const WRITES_ON_REQUEST = new Set<OperationName>(["preview", "assembly.verify"]);
 
+// Only stdio can select this profile. Keep the shared and remote profiles unchanged.
+const importTools = {
+  "drawing.interpret": "cad_drawing_interpret",
+  "drawing.build": "cad_drawing_build",
+  "step.inspect": "cad_step_inspect",
+  "step.edit": "cad_step_edit",
+} as const satisfies Partial<Record<OperationName, string>>;
+
+const importHints: Partial<Record<OperationName, string>> = {
+  "drawing.interpret": "Send an image to a vision provider for dimensions and uncertainties. Use cad_drawing_build for geometry.",
+  "drawing.build": "Send a trusted image to a model and execute generated OpenSCAD locally. Set repair=false to skip repair. Choose a new outputDirectory and check summary.json and model.step.",
+  "step.inspect": "Read solids, dimensions and features before editing. No model calls.",
+  "step.edit": "Use an English instruction on a single solid. Set vision=false for offline editing. Choose a new outputDirectory and verify model.step with cad_step_inspect.",
+};
+
 export const PROFILES: Record<string, OperationName[]> = {
   core: ["capabilities", "doctor", "version", "tools.list", "tools.schema"],
   modeling: [
@@ -228,6 +243,11 @@ export function profileOperations(profile: string): OperationName[] {
   return list;
 }
 
+export function stdioOperations(profile: string): OperationName[] {
+  if (profile !== "cad-import") return profileOperations(profile);
+  return [...PROFILES.core, "drawing.inspect", "drawing.extrude", ...Object.keys(importTools) as OperationName[]];
+}
+
 export function toolResult(response: AgentScadResponse<unknown>) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify(compactResponse(response)) }],
@@ -237,7 +257,7 @@ export function toolResult(response: AgentScadResponse<unknown>) {
 
 export async function createAgentScadMcpServer(options: McpServerOptions): Promise<McpServer> {
   const workspace = path.resolve(options.workspace);
-  const operations = options.operations ?? profileOperations(options.profile ?? "modeling");
+  const operations = options.operations ?? stdioOperations(options.profile ?? "modeling");
   const run: RunOperationFn =
     options.run ??
     ((operation, args, signal) =>
@@ -254,17 +274,18 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
   });
 
   for (const operation of operations) {
-    const toolName = TOOL_NAMES[operation];
+    const localImport = options.profile === "cad-import" && Object.hasOwn(importTools, operation);
+    const toolName = localImport ? importTools[operation as keyof typeof importTools] : TOOL_NAMES[operation];
     if (!toolName) continue;
     const definition = OPERATIONS[operation];
-    const readOnly = READ_ONLY.has(operation);
+    const readOnly = READ_ONLY.has(operation) || operation === "step.inspect" || operation === "drawing.interpret";
     const writesOnRequest = WRITES_ON_REQUEST.has(operation);
     server.registerTool(
       toolName,
       {
         title: definition.summary,
         description:
-          definition.summary +
+          (importHints[operation] ?? definition.summary) +
           (definition.limitations ? " Limitations: " + definition.limitations.join(" ") : "") +
           (definition.group === "knowledge"
             ? " Reads the engine knowledge corpus (relocate it with AGENTSCAD_KNOWLEDGE_ROOT); result paths are relative to that corpus, not to the workspace."
@@ -273,9 +294,9 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
         inputSchema: definition.input,
         annotations: {
           readOnlyHint: readOnly,
-          destructiveHint: !readOnly && !writesOnRequest,
-          idempotentHint: readOnly || writesOnRequest,
-          openWorldHint: false,
+          destructiveHint: !localImport && !readOnly && !writesOnRequest,
+          idempotentHint: operation !== "drawing.interpret" && (readOnly || writesOnRequest),
+          openWorldHint: localImport && operation !== "step.inspect",
         },
       },
       async (args: unknown, extra: { signal?: AbortSignal }) => {

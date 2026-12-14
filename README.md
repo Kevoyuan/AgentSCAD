@@ -102,6 +102,27 @@ agentscad step inspect plate-build/model.step --json
 agentscad step edit plate-build/model.step "Shrink the diameter of the largest bore by 2mm." --no-vision --out smaller-bore
 ```
 
+### Choose a CLI task
+
+<!-- task-guide -->
+| Task | Examples and usage |
+|---|---|
+| Check the installation | `agentscad doctor --help` |
+| Identify a drawing format offline | `agentscad drawing inspect --help` |
+| Read dimensions from an image with vision | `agentscad drawing interpret --help` |
+| Build a model from a drawing with vision | `agentscad drawing build --help` |
+| Extrude a DXF or SVG outline | `agentscad drawing extrude --help` |
+| Measure a STEP solid offline | `agentscad step inspect --help` |
+| Edit a STEP solid in English | `agentscad step edit --help` |
+| Change an OpenSCAD parameter | `agentscad edit --help` |
+| Render OpenSCAD to STL and PNG | `agentscad render --help` |
+| Check an STL against dimensions | `agentscad validate --help` |
+| Check supplied assembly meshes | `agentscad verify --help` |
+| Start a managed job from text | `agentscad create --help` |
+<!-- /task-guide -->
+
+For MCP, choose the [local `cad-import` profile](./docs/integrations/MCP.md#local-drawing-and-step-tools) for drawing and STEP tools. Pass `vision: false` for offline STEP edits.
+
 ## How the agent works
 
 ```mermaid

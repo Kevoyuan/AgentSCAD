@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import path from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createAgentScadMcpServer, profileOperations } from "./tools";
+import { createAgentScadMcpServer, stdioOperations } from "./tools";
 
 /**
  * AgentSCAD MCP server (stdio).
@@ -35,7 +35,7 @@ function parseOptions(argv: string[]): { workspace: string; profile: string } {
     }
   }
   // Throws on an unknown profile, before any transport is opened.
-  profileOperations(profile);
+  stdioOperations(profile);
   return { workspace: path.resolve(workspace), profile };
 }
 

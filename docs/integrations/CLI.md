@@ -26,6 +26,30 @@ From the local distributable (see [PACKAGING.md](./PACKAGING.md)), after
 `npm install ./agentscad-<version>.tgz`, the same CLI runs as `npx agentscad` from
 the install directory. That package is Bun-only and unpublished.
 
+## Choose a command
+
+Run `agentscad step --help` to compare operations or `agentscad step edit --help`
+for one example, expected files, model usage and follow-up checks. Replace
+uppercase IDs with values returned by your own job, case or version listing.
+Help runs locally without reading the input or starting a model call.
+
+<!-- task-guide -->
+| Task | Examples and usage |
+|---|---|
+| Check the installation | `agentscad doctor --help` |
+| Identify a drawing format offline | `agentscad drawing inspect --help` |
+| Read dimensions from an image with vision | `agentscad drawing interpret --help` |
+| Build a model from a drawing with vision | `agentscad drawing build --help` |
+| Extrude a DXF or SVG outline | `agentscad drawing extrude --help` |
+| Measure a STEP solid offline | `agentscad step inspect --help` |
+| Edit a STEP solid in English | `agentscad step edit --help` |
+| Change an OpenSCAD parameter | `agentscad edit --help` |
+| Render OpenSCAD to STL and PNG | `agentscad render --help` |
+| Check an STL against dimensions | `agentscad validate --help` |
+| Check supplied assembly meshes | `agentscad verify --help` |
+| Start a managed job from text | `agentscad create --help` |
+<!-- /task-guide -->
+
 ## Commands
 
 ### Discovery
@@ -38,7 +62,8 @@ the install directory. That package is Bun-only and unpublished.
 | `agentscad capabilities` | `capabilities` |
 | `agentscad tools list [--implemented-only] [--group <group>]` | `tools.list` |
 | `agentscad schema <operation>` | `tools.schema` |
-| `agentscad help <operation> [--json]` | summary and input schema |
+| `agentscad help <command>` | task guide (also accepts operation names) |
+| `agentscad help <operation> --json` | input schema |
 
 ### Direct CAD
 
@@ -152,9 +177,8 @@ Every knowledge result states `knowledgeSource: "engine" | "env"` and paths rela
 to the knowledge root. Case text is marked `untrusted: true`, documents are capped at
 64 KiB, and `cases search` ranks examples and patterns only.
 
-`cases apply` and `cases to-skill` are not exposed: they exit 2 with an
-unknown-subcommand error. There is no `case.apply` or `case.toSkill` operation to
-call.
+Use `agentscad cases apply CASE_ID` for a brief or `agentscad cases to-skill CASE_ID`
+for a workspace skill. See `agentscad memory --help` for import and export.
 
 ## Global options
 
@@ -169,8 +193,8 @@ call.
 | `--dry-run` | validate the input and report the plan; nothing executes |
 | `--backend <native|wasm>` | OpenSCAD backend for this process |
 
-Flags for managed jobs (`--provider`, `--model`, `--reasoning-effort`, `--max-repairs`,
-`--remote`, `--config`) are not exposed because those commands do not exist yet.
+Run `agentscad create --help` for provider, model and repair options.
+Use `agentscad job --help` to find status, clarification and repair commands.
 
 ## Output contract
 
@@ -193,26 +217,26 @@ Flags for managed jobs (`--provider`, `--model`, `--reasoning-effort`, `--max-re
 
 ```bash
 # Render and print the envelope
-bun run agentscad -- render model.scad --out out --json
+agentscad render model.scad --out out --json
 
 # Validate a measured requirement and fail the shell on a measured failure
-bun run agentscad -- validate out/model.stl --bbox 40,20,8 --holes 1 || echo "geometry does not meet the requirement"
+agentscad validate out/model.stl --bbox 40,20,8 --holes 1 || echo "geometry does not meet the requirement"
 
 # Change a parameter and rebuild without touching the original file
-bun run agentscad -- edit model.scad --set width=60 --out wide.scad
-bun run agentscad -- rebuild wide.scad --out out
+agentscad edit model.scad --set width=60 --out wide.scad
+agentscad rebuild wide.scad --out out
 
 # Export STL and STEP, refusing to replace existing files
-bun run agentscad -- export model.scad --format stl,step --out final
+agentscad export model.scad --format stl,step --out final
 
 # Source from stdin
-echo 'cube([10, 20, 30]);' | bun run agentscad -- render - --out out --name cube --json
+echo 'cube([10, 20, 30]);' | agentscad render - --out out --name cube --json
 
 # Verify supplied assembly meshes against a bundle specification
-bun run agentscad -- verify --spec examples/verify/two-part-hinge/verify.json --out report.json --json
+agentscad verify --spec examples/verify/two-part-hinge/verify.json --out report.json --json
 
 # Search the engine's design cases
-bun run agentscad -- cases search hinge --limit 5 --json
+agentscad cases search hinge --limit 5 --json
 ```
 
 The supplied fixture is `examples/verify/two-part-hinge/` (`verify.json`, `base.stl`,
