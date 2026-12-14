@@ -728,6 +728,48 @@ def prove_local_intent(source, reference, region, mark):
             "sweptMm3": expected_mass, "outsideMm3": outside, "missingMm3": missing}
 
 
+def prove_grafted_readback(source, reference, candidate, sweeps, mark):
+    from step_boundary import BoundaryProofError, verify_unchanged_boundary_outside
+
+    # Bounded clearance around the swept domains, not a material tolerance.
+    boxes = []
+    for sweep in sweeps:
+        bound = sweep.bounding_box()
+        boxes.append(([v - 0.125 for v in bound.min], [v + 0.125 for v in bound.max]))
+    mark("readback_unchanged_trimmed_boundary")
+    try:
+        unchanged = verify_unchanged_boundary_outside(source, candidate, boxes)
+    except BoundaryProofError as exc:
+        raise ProofInconclusive(str(exc)) from exc
+
+    total_added = total_missing = cell_signed = 0.
+    records = []
+    for i, (sweep, (low, high)) in enumerate(zip(sweeps, boxes, strict=True), 1):
+        mark(f"readback_local_box_{i}")
+        box = Solid.make_box(*(b - a for a, b in zip(low, high)), Plane(origin=tuple(low)))
+        expect = strict_material_boolean(reference, box, "common")
+        after = strict_material_boolean(candidate, box, "common")
+        target_mass = material_mass(sweep)
+        expect_mass, after_mass = material_mass(expect), material_mass(after)
+        if min(expect_mass, after_mass) < target_mass - 0.001:
+            raise ProofInconclusive("Local clip lost the intended sweep")
+        missing_sweep = material_mass(strict_material_cut(sweep, after))
+        if missing_sweep > 0.001:
+            raise MaterialMismatch("Local readback is missing intended sweep material")
+        plus = material_mass(strict_material_cut(after, expect))
+        minus = material_mass(strict_material_cut(expect, after))
+        if abs(after_mass - expect_mass - (plus - minus)) > 0.001:
+            raise ProofInconclusive("Local readback material accounting does not close")
+        total_added += plus
+        total_missing += max(minus, missing_sweep)
+        cell_signed += after_mass - expect_mass
+        records.append({"addedMm3": plus, "missingMm3": minus,
+                        "missingSweepMm3": missing_sweep, "boxMm": [low, high]})
+    if abs(material_mass(candidate) - material_mass(reference) - cell_signed) > 0.001:
+        raise ProofInconclusive("Global readback material accounting does not close")
+    return {**unchanged, "addedMm3": total_added, "missingMm3": total_missing, "cells": records}
+
+
 def verify_partitioned_roundtrip(reference, candidate, axis, planes, mark):
     """Compare every disjoint slab, using one global material error budget."""
     if axis not in tuple(AXES) or not planes or len(planes) > 16:
@@ -842,6 +884,60 @@ def verify_change(shape, after, region, actual, report, mark, *, coincident=Fals
         raise ValueError("Unexpected added material during bore enlargement")
 
 
+def export_preserving_source_uncertainty(shape, output, source):
+    """Retain a single unambiguous source length-uncertainty declaration.
+
+    OCCT's default writer may replace this metadata with a value derived from
+    the edited model. A different declaration can change how downstream
+    readers reconstruct trim curves, even for an unedited body. It is not a
+    tolerance for the geometric verification below.
+    """
+    from build123d import PrecisionMode
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.StepBasic import StepBasic_SiUnitAndLengthUnit, StepBasic_sunMetre, StepBasic_spMilli
+    from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
+    from OCP.StepShape import StepShape_AdvancedBrepShapeRepresentation
+
+    reader = STEPControl_Reader()
+    if reader.ReadFile(str(source)) != IFSelect_RetDone:
+        return export_step(shape, output)
+    model = reader.StepModel()
+    values = set()
+    for i in range(1, model.NbEntities() + 1):
+        entity = model.Value(i)
+        if not isinstance(entity, StepShape_AdvancedBrepShapeRepresentation):
+            continue
+        ctx = entity.ContextOfItems()
+        if (not isinstance(ctx, StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx)
+                or ctx.NbUncertainty() != 1):
+            return export_step(shape, output)
+        uncertainty = ctx.UncertaintyValue(1)
+        if uncertainty is None:
+            return export_step(shape, output)
+        unit = uncertainty.UnitComponent().Value()
+        value = uncertainty.ValueComponent()
+        if (not isinstance(unit, StepBasic_SiUnitAndLengthUnit) or unit.Name() != StepBasic_sunMetre
+                or not unit.HasPrefix() or unit.Prefix() != StepBasic_spMilli
+                or not math.isfinite(value) or value <= 0):
+            return export_step(shape, output)
+        values.add(value)
+    if len(values) != 1:
+        return export_step(shape, output)
+
+    parameter = "write.precision.val"
+    previous_value = Interface_Static.RVal_s(parameter)
+    previous_mode = Interface_Static.IVal_s("write.precision.mode")
+    if not Interface_Static.SetRVal_s(parameter, next(iter(values))):
+        raise ProofInconclusive("STEP writer could not preserve the source uncertainty")
+    try:
+        return export_step(shape, output, precision_mode=PrecisionMode.SESSION)
+    finally:
+        Interface_Static.SetRVal_s(parameter, previous_value)
+        Interface_Static.SetIVal_s("write.precision.mode", previous_mode)
+
+
 def edit(source, description, folder, model=None, cache=None):
     started = time.monotonic()
     stage = "import"
@@ -931,7 +1027,18 @@ def edit(source, description, folder, model=None, cache=None):
         report["inMemoryProof"] = prove_local_intent(shape, result, region, mark)
     mark("export")
     output = folder / "candidate.step"
-    export_step(result, output)
+    grafted = False
+    if partition_axis:
+        from step_graft import UnsupportedStepGraft, write_source_shell_graft
+
+        try:
+            sweeps = region if isinstance(region, list) else [region]
+            write_source_shell_graft(source, output, sweeps, caps)
+            grafted = True
+        except UnsupportedStepGraft:
+            export_preserving_source_uncertainty(result, output, source)
+    else:
+        export_step(result, output)
     mark("import_candidate")
     after = import_step(output)
     mark("readback")
@@ -984,7 +1091,18 @@ def edit(source, description, folder, model=None, cache=None):
     (folder / "readback.json").write_text(json.dumps(report, indent=2))
     if "facets" in report.get("target", {}):
         report["diameterBasis"] = "Circumscribed diameter of regular polygon opening"
-    if partition_axis:
+    if grafted:
+        proof = prove_grafted_readback(shape, result, after, sweeps, mark)
+        intent = report["inMemoryProof"]
+        total = (intent["outsideMm3"] + intent["missingMm3"] + intent["removedMm3"]
+                 + proof["addedMm3"] + proof["missingMm3"])
+        if total > 0.001:
+            raise MaterialMismatch("Combined intent and STEP readback material differences exceed 0.001 mm³")
+        report.update(readbackIntentProof=proof, measured=actual,
+                      measuredVolumeDelta=intent["addedMm3"] - intent["removedMm3"],
+                      outsideChangeMm3=intent["outsideMm3"] + proof["addedMm3"] + proof["missingMm3"],
+                      verification="source-shell-graft-and-local-material")
+    elif partition_axis:
         proof = verify_partitioned_roundtrip(
             result, after, partition_axis, [cap["sourcePositionMm"] for cap in caps], mark,
         )
