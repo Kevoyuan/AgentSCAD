@@ -1,0 +1,364 @@
+"""Scoped source-bound STEP editability diagnosis.
+
+This does not route editing, build a candidate, run a Boolean, verify material,
+or turn a prose request into a guessed typed plan. None leaves the request
+to existing dispatch. 'eligible' only means the stated typed operation passed
+the known source binding and scope checks; execution and proof remain separate.
+"""
+import hashlib
+import math
+import re
+
+VERSION = "step-edit-intent-preflight/1"
+MAX_INSTRUCTION_CHARS = 8192
+_MAX_RECTANGLES = 16
+_AXES = "XYZ"
+# Match the canonical ordinary decimal mm syntax, never accept an incoherent
+# mixed-unit or compound instruction by picking one of its numbers.
+_NUM = r"([0-9]{1,6}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})"
+_TRIM = re.compile(
+    rf"(?:decrease|reduce) (?:the )?overall thickness of (?:the )?(?:part|component|solid)"
+    rf"(?: by {_NUM}\s*mm)? from {_NUM}(?:\s*mm)? to {_NUM}\s*mm\.?"
+)
+_RECT = re.compile(
+    rf"increase (?:the )?height of (?:the )?(?:rounded )?rectangular block(?: section)?"
+    rf" (?:attached|joined) to (?:two|2) cylindrical sections from {_NUM}(?:\s*mm)? to {_NUM}\s*mm\.?"
+)
+_CONTEXT = re.compile(r"(?:the|this|it|its) [^.]+\.?")
+# Reject tail-sentence fallbacks for potentially compound requests. Earlier
+# clauses may describe supplied geometry but may not contain another action.
+_OTHER_ACTION = re.compile(
+    r"\b(?:add|apply|change|cut|decrease|delete|drill|extend|fillet|increase|machine|"
+    r"make|move|remove|replace|resize|rotate|scale|shorten|shrink|thicken|translate|trim|widen)\b"
+)
+_TRIM_KEYS = {"kind", "axis", "expectedMinMm", "expectedMaxMm", "targetMinMm", "targetMaxMm"}
+_TYPED = {
+    "trimToAxialBounds": "axialThicknessTrim",
+    "extendRoundedRectTerminal": "roundedRectTerminalGrowth",
+    "filletFlangePerimeter": "flangePerimeterFillet",
+    "replaceCircularTransitions": "circularSupportTransition",
+}
+
+
+def circular_transition_instruction(text):
+    """Offer explicit native support binding; this never authorizes an edit."""
+    text = " ".join(text.casefold().split())
+    return ((bool(re.search(r"\bremove (?:the |a )?fillet\b",text))
+             and "boss" in text and "outer diameter" in text)
+            or ("chamfered" in text and "fillet" in text and "circular edges" in text
+                and bool(re.search(r"\b(?:change|replace)\b",text))))
+
+
+def classify_intent(instruction):
+    """Return one narrow semantic family, without geometry or eligibility."""
+    if not isinstance(instruction, str) or len(instruction) > MAX_INSTRUCTION_CHARS:
+        return None
+    text = " ".join(instruction.casefold().replace("’", "'").split())
+    m = _TRIM.fullmatch(text)
+    if m:
+        return {"operationFamily":"axialThicknessTrim", "proposedOperator":"trimToAxialBounds",
+                "requestedChangeMm":float(m[1]) if m[1] else None,
+                "originalThicknessMm":float(m[2]), "proposedThicknessMm":float(m[3])}
+    m = _RECT.fullmatch(text)
+    if m:
+        return {"operationFamily":"roundedRectTerminalGrowth", "proposedOperator":"extendRoundedRectTerminal",
+                "originalHeightMm":float(m[1]), "proposedHeightMm":float(m[2])}
+    from flange_intent import action_fact, compile_instruction
+
+    draft = compile_instruction(instruction, strict=False)
+    if draft:
+        op = draft.operation
+        return {"operationFamily":"flangePerimeterFillet", "proposedOperator":op["kind"],
+                "requestedRadiusMm":op["radiusMm"], "requestedFaceAxis":op["requestedAxis"],
+                "requestedFaceDirection":op["requestedDirection"]}
+    chunks = re.split(r"(?<=\.) (?=[a-z])",text)
+    action = action_fact(chunks[-1].removesuffix("."))
+    if action and all(_CONTEXT.fullmatch(c) and not _OTHER_ACTION.search(c) for c in chunks[:-1]):
+        axis,direction,radius = action
+        return {"operationFamily":"flangePerimeterFillet", "requestedRadiusMm":radius,
+                "requestedFaceAxis":axis, "requestedFaceDirection":direction}
+    if circular_transition_instruction(text):
+        return {"operationFamily":"circularSupportTransition","proposedOperator":"replaceCircularTransitions"}
+
+    from paired_wall_frame import classify_paired_wall
+
+    from bore_spacing_evidence import classify_spacing
+
+    return classify_paired_wall(text) or classify_spacing(text)
+
+
+def _measured_intervals(shape):
+    bb = shape.bounding_box()
+    out = []
+    for axis, low, high in zip(_AXES, bb.min, bb.max):
+        if not (math.isfinite(low) and math.isfinite(high) and low < high
+                and math.isfinite(high-low)):
+            raise ValueError("Nonfinite or empty source bounds")
+        out.append({"axis":axis, "minimumMm":low, "maximumMm":high, "extentMm":high-low})
+    return out
+
+
+def _rectangle_hints(shape):
+    from build123d import GeomType
+    from rounded_block_extend import rectangular_runs
+
+    candidates = []
+    for face in shape.faces().filter_by(GeomType.PLANE):
+        n = tuple(face.normal_at())
+        if not all(math.isfinite(v) for v in n):
+            continue
+        i = max(range(3),key=lambda j:abs(n[j]))
+        if abs(n[i]) <= 1-1e-9 or any(abs(v) >= 1e-9 for j,v in enumerate(n) if j!=i):
+            continue
+        rect = rectangular_runs(face)
+        if rect is None:
+            continue
+        center, area = list(face.center()), face.area
+        sides = rect["sideLengthsMm"]
+        if not all(math.isfinite(x) for x in (*center,area,*sides)):
+            continue
+        candidates.append({"axis":_AXES[i], "direction":1 if n[i]>0 else -1,
+                           "centerMm":center, "areaMm2":area, "sideLengthsMm":sides})
+        if len(candidates) > _MAX_RECTANGLES:
+            break
+    return {"rectangularCapHints":candidates[:_MAX_RECTANGLES],
+            "rectangularCapHintsTruncated":len(candidates)>_MAX_RECTANGLES,
+            "capHintsAreNotAttachmentProof":True}
+
+
+def _number(x):
+    return type(x) in (int,float) and -1e307 <= x <= 1e307 and math.isfinite(x)
+
+
+def _small_positive(x):
+    return _number(x) and 0 < x <= 100000
+
+
+def preflight(source, shape, *, instruction=None, operation=None, source_sha256=None, include_hints=True):
+    """Diagnose only opted-in families for a STEP and its imported original shape.
+
+    Pass the exact source copy that the engine imported as shape. An optional
+    saved SHA-256 must equal this source byte digest; it cannot override it.
+    None marks an out-of-scope family, leaving existing dispatch unchanged.
+    include_hints=False skips optional raw shape inventories, never a typed binding gate.
+    """
+    if operation is not None:
+        if instruction:
+            raise ValueError("Choose a STEP preflight instruction or a typed operation")
+        if not isinstance(operation,dict) or not isinstance(operation.get("kind"),str):
+            return None
+        kind = operation["kind"]
+        family = _TYPED.get(kind)
+        if family is None:
+            return None
+        classified = {"operationFamily":family,"proposedOperator":kind}
+    else:
+        classified = classify_intent(instruction)
+        if classified is None:
+            return None
+        kind = None
+    with source.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    common = {"version":VERSION, "sourceSha256":digest, "executionStatus":"notRun",
+              "candidateVerified":False, "inputKind":"typed" if kind else "instruction",
+              "operationFamily":classified["operationFamily"]}
+    if "proposedOperator" in classified:
+        common["proposedOperator"] = classified["proposedOperator"]
+
+    def result(status, reason, message, *, required=(), observations=None):
+        return {**common, "status":status, "reason":reason, "message":message,
+                "requiredFacts":list(required), "observations":observations or {}}
+
+    if source_sha256 is not None and source_sha256 != digest:
+        return result("needsClarification","SOURCE_DIGEST_MISMATCH",
+                      "The plan does not match these original STEP bytes. Inspect this source again.",
+                      required=("sourceSha256",))
+    solid_count = len(shape.solids())
+    valid = bool(shape.is_valid) if solid_count == 1 else None
+    common["sourceCheck"] = {"solidCount":solid_count,"kernelValid":valid}
+    if not valid:
+        return result("unsupportedGeometry","INVALID_SOURCE_SOLID",
+                      "Source preflight requires one valid STEP solid, before any edit is attempted.")
+
+    if kind == "trimToAxialBounds":
+        # Mirror only the selector's numerical preconditions, not construction.
+        # The optimizer may still refuse downstream on empty material or topology.
+        from edit import EPS
+
+        keys = _TRIM_KEYS-{"kind","axis"}
+        if (set(operation)!=_TRIM_KEYS or operation["axis"] not in tuple(_AXES)
+                or not all(_number(operation[k]) for k in keys)):
+            return result("needsClarification","INVALID_TYPED_AXIAL_TRIM",
+                          "Specify X, Y, or Z and finite original and target intervals.",
+                          required=("axis","originalBounds","targetBounds"))
+        measured = _measured_intervals(shape)[_AXES.index(operation["axis"])]
+        low, high = (measured[k] for k in ("minimumMm","maximumMm"))
+        observations = {"measuredSourceInterval":measured}
+        if (abs(operation["expectedMinMm"]-low)>=EPS or abs(operation["expectedMaxMm"]-high)>=EPS):
+            return result("needsClarification","SOURCE_AXIAL_BOUNDS_MISMATCH",
+                          "The original axial bounds do not match these measured STEP coordinates.",
+                          required=("originalBounds",), observations=observations)
+        a,b = operation["targetMinMm"],operation["targetMaxMm"]
+        if b-a<=EPS or a<low-EPS or b>high+EPS or (a-low<=EPS and high-b<=EPS):
+            return result("needsClarification","NOT_STRICT_AXIAL_SUBSET",
+                          "The target bounds must be a nonempty strict subset of the source interval.",
+                          required=("targetBounds",),observations=observations)
+        return result("eligible","TYPED_AXIAL_BOUNDS_MATCH",
+                      "The measured source interval and target bounds qualify for an execution attempt.",
+                      observations={**observations,"requestedTargetIntervalMm":[a,b]})
+
+    if kind == "extendRoundedRectTerminal":
+        from rounded_block_extend import (
+            UnsupportedRoundedBlock, qualify_rounded_block_source, select_rounded_block,
+        )
+
+        try:
+            target = select_rounded_block(shape, operation)
+        except UnsupportedRoundedBlock:
+            return result("needsClarification","RECTANGULAR_TERMINAL_FACE_BINDING_FAILED",
+                          "Re-measure the distinct moving rectangular cap, fixed parent face, and source height.",
+                          required=("movingTerminalFace","fixedParentFace","sourceHeight"))
+        observations = {"axis":operation["axis"],"direction":operation["direction"],
+                        "capPlaneMm":target["sourcePositionMm"],"fixedPlaneMm":target["fixedPositionMm"],
+                        "rectangleSideLengthsMm":target["rectangleSideLengthsMm"]}
+        try:
+            facts = qualify_rounded_block_source(source, target)
+        except UnsupportedRoundedBlock:
+            return result("unsupportedGeometry","NATIVE_RECTANGULAR_TERMINAL_TRIM_UNSUPPORTED",
+                          "The measured faces bind, but their native trims do not form the supported isolated rounded terminal on straight rails attached to the fixed parent.",
+                          observations=observations)
+        return result("eligible","TYPED_RECTANGULAR_TERMINAL_QUALIFIED",
+                      "Both measured faces and their native rail attachment qualify for an execution attempt.",
+                      observations={**observations,"roundRadiusMm":facts["terminalRadiusMm"],
+                                    "movingFaceCount":facts["movingFaces"],"joiningFaceCount":facts["joiningFaces"]})
+
+    if classified["operationFamily"] == "circularSupportTransition":
+        if operation is None:
+            return result("needsClarification","CIRCULAR_TRANSITION_SOURCE_SUPPORTS_REQUIRED",
+                          "Verify the signed native plane and measured coaxial wall supports before removing or replacing a circular transition.",
+                          required=("nativeSignedPlane", "measuredWallSupports", "originalProfiles"))
+        from circular_transition import UnsupportedCircularTransition, bind
+        try:
+            measured = bind(shape, operation)
+        except UnsupportedCircularTransition as exc:
+            return result("needsClarification","CIRCULAR_TRANSITION_BINDING_FAILED",str(exc),
+                          required=("nativeSignedPlane", "measuredWallSupports", "originalProfiles"))
+        return result("eligible","CIRCULAR_TRANSITION_BOUND",
+                      "The complete original support rings bind. Construction and STEP material verification have not run.",
+                      observations={"planePositionMm":operation["planePositionMm"],
+                                    "nativeAxis":operation["axis"],"planeNormalDirection":operation["normalDirection"],
+                                    "bindings":[{"supportRadiusMm":c.support_radius, "visibleRadiusMm":c.visible_radius,
+                                                 "corner":"convex" if c.quadrant < 0 else "concave",
+                                                 "transitionFaceCount":c.original_faces} for c in measured]})
+
+    family = classified["operationFamily"]
+    obs = {k:v for k,v in classified.items() if k not in ("operationFamily","proposedOperator")}
+    if family == "wallReferencedBorePair":
+        if include_hints:
+            from bore_relations import bore_relations
+            from edit import inspect_features
+            from paired_wall_frame import find_frame_witnesses
+            from planar_wall_evidence import planar_wall_evidence
+
+            graph = bore_relations(shape, inspect_features(shape))
+            obs["wallFrameWitness"] = find_frame_witnesses(planar_wall_evidence(shape, graph), classified)
+            if (obs["wallFrameWitness"]["inventoryComplete"]
+                    and not obs["wallFrameWitness"]["requestedFrameMatches"]
+                    and obs["wallFrameWitness"]["alternateFrameMatches"]):
+                return result("needsClarification","WALL_PAIR_FRAME_CONFLICT",
+                              "No candidate in the requested STEP axes meets the wall relationship; see the alternative native-frame witnesses. Confirm the frame and feature IDs before editing.",
+                              required=("sourceCoordinateFrame","measuredFeatureIds"), observations=obs)
+        return result("needsClarification","WALL_PAIR_BINDING_REQUIRED",
+                      "Confirm the source coordinate frame and measured feature IDs. A wall relationship is not an edit plan.",
+                      required=("sourceCoordinateFrame","measuredFeatureIds"), observations=obs)
+    if family == "planarBorePairSpacing":
+        if include_hints:
+            from bore_relations import bore_relations
+            from bore_spacing_evidence import spacing_evidence
+            from edit import EPS, inspect_features
+            from planar_wall_evidence import planar_wall_evidence
+
+            graph = bore_relations(shape, inspect_features(shape))
+            evidence = spacing_evidence(planar_wall_evidence(shape, graph), graph, obs, EPS)
+            obs["spacingWitnesses"] = evidence
+            pairs = evidence["pairs"]
+            if pairs and not evidence["catalogTruncated"] and not any(p["matchesRequestedDistance"] for p in pairs):
+                distances = ", ".join(format(d, ".8g") for d in sorted({p["centerSpacingMm"] for p in pairs})[:8])
+                return result("needsClarification", "BORE_PAIR_SOURCE_SPACING_CONFLICT",
+                              f"No qualified planar through-bore pair matches the stated {obs['originalSpacingMm']:g} mm "
+                              f"spacing. Measured candidates: {distances} mm. Confirm the source and pair before editing.",
+                              required=("originalSpacing", "sourceCoordinateFrame", "measuredFeatureIds"), observations=obs)
+        return result("notEvaluated", "BORE_PAIR_BINDING_NOT_PROVEN",
+                      "Spacing measurements alone do not validate the requested target or edit.",
+                      observations=obs)
+    if family == "flangePerimeterFillet":
+        from flange_intent import VERSION as flange_evidence_version
+        from flange_intent import FlangeIntentError, compile_instruction, require_reference_frame, validate_operation
+        from flange_perimeter_fillet import FlangeBindingError, bind_flange
+
+        draft = None
+        if operation is None:
+            if not _small_positive(obs["requestedRadiusMm"]):
+                return result("needsClarification","INVALID_FILLET_RADIUS","Supply a finite positive radius in mm.",
+                              required=("radius",),observations=obs)
+            draft = compile_instruction(instruction, strict=False)
+            if draft is None:
+                return result("unsupportedOperation","FLANGE_PERIMETER_FILLET_UNSUPPORTED",
+                              "Specify the flange's plane, bolt count and opposed sharp and rounded rims.",
+                              observations=obs)
+            if not include_hints:
+                return result("notEvaluated","FLANGE_PERIMETER_BINDING_NOT_RUN",
+                              "The flange constraints are present; source binding was not evaluated.",
+                              observations=obs)
+        try:
+            request = validate_operation(draft.operation if draft else operation)
+        except FlangeIntentError as exc:
+            return result("needsClarification","INVALID_TYPED_FLANGE_PLAN",str(exc),
+                          required=("referenceFrame", "requestedAxis", "boltCount", "radiusMm"),observations=obs)
+        obs.update(requestedRadiusMm=request["radiusMm"], requestedFaceAxis=request["requestedAxis"],
+                   requestedFaceDirection=request["requestedDirection"], referenceFrame=request["referenceFrame"])
+        from edit import inspect_features
+        try:
+            bound = bind_flange(shape, inspect_features(shape), request)
+            require_reference_frame(request, _AXES[bound.axis], bound.direction)
+        except (FlangeBindingError, FlangeIntentError) as exc:
+            return result("needsClarification","FLANGE_PERIMETER_BINDING_REQUIRED",str(exc),
+                          required=("measuredFlangeFaces", "sourceCoordinateFrame"),observations=obs)
+        obs.update(boltPassageCount=len(bound.bolts), outerArcCount=len(bound.arcs),
+                   sourceFaceId=bound.target_id, oppositeFaceId=bound.opposite_id,
+                   sourceFaceAxis=_AXES[bound.axis], sourceFaceDirection=bound.direction,
+                   oppositeFilletRadiusMm=bound.existing_radius)
+        if draft:
+            obs["compiledPlan"] = {"version": 1, "sourceSha256": digest, "operation": request}
+            obs["instructionEvidence"] = {"version": flange_evidence_version, "clauses": draft.clauses}
+        return result("eligible","FLANGE_PERIMETER_BOUND",
+                      "One measured flange perimeter matches; construction and STEP verification have not run.",
+                      observations=obs)
+    if family == "axialThicknessTrim":
+        from edit import EPS
+
+        old,new,delta = (obs[k] for k in ("originalThicknessMm","proposedThicknessMm","requestedChangeMm"))
+        if not (_small_positive(old) and _small_positive(new) and old-new>EPS
+                and (delta is None or (_small_positive(delta) and abs((old-new)-delta)<EPS))):
+            return result("needsClarification","CONTRADICTORY_REQUESTED_DIMENSIONS",
+                          "Original thickness, smaller target thickness, and stated reduction must agree.",
+                          required=("originalThickness","targetThickness"),observations=obs)
+        if include_hints:
+            intervals = _measured_intervals(shape)
+            obs.update(measuredAxisIntervals=intervals,
+                       matchingThicknessAxes=[a["axis"] for a in intervals if abs(a["extentMm"]-old)<EPS])
+        obs["geometryHintsIncluded"] = bool(include_hints)
+        return result("needsClarification","AXIAL_TRIM_DATUM_REQUIRED",
+                      "Choose the axis and which side or midplane stays fixed; matching thickness does not determine the target planes.",
+                      required=("axis","fixedSideOrMidplane"),observations=obs)
+    old,new = obs["originalHeightMm"],obs["proposedHeightMm"]
+    if not (_small_positive(old) and _small_positive(new) and new-old>1e-4):
+        return result("needsClarification","CONTRADICTORY_REQUESTED_DIMENSIONS",
+                      "Original height must be positive and the target height must be larger.",
+                      required=("originalHeight","targetHeight"),observations=obs)
+    if include_hints:
+        obs.update(_rectangle_hints(shape))
+    obs["geometryHintsIncluded"] = bool(include_hints)
+    return result("needsClarification","FIXED_PARENT_AND_TERMINAL_REQUIRED",
+                  "Confirm the moving terminal face, the fixed parent face, and signed direction. A rectangular cap alone does not establish a fixed interface.",
+                  required=("movingTerminalFace","fixedParentFace","signedDirection"),observations=obs)

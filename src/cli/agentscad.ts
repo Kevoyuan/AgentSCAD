@@ -33,6 +33,9 @@ const BOOLEAN_FLAGS = new Set([
   "vision",
   "no-repair",
   "no-preview",
+  "material-self-check",
+  "circular-transitions",
+  "keep-review",
   "no-web",
   "recheck",
   "allow-multiple",
@@ -237,6 +240,9 @@ function emit(response: AgentScadResponse<unknown>, json: boolean, quiet: boolea
 }
 
 async function buildInput(command: string, args: Args): Promise<{ operation: string; input: unknown }> {
+  if (has(args, "circular-transitions") && (command !== "step" || args.positionals[1] !== "inspect")) {
+    throw new UsageError("--circular-transitions is only for step inspect.");
+  }
   switch (command) {
     case "doctor":
       return { operation: "doctor", input: {} };
@@ -351,13 +357,40 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
       const file = requirePositional(args, 2, "a STEP file");
       if (has(args, "vision") && has(args, "no-vision")) throw new UsageError("Choose --vision or --no-vision.");
       if (has(args, "features") && !/^\d+(,\d+)?$/.test(flag(args, "features") ?? "")) throw new UsageError("Use one or two comma-separated feature IDs.");
-      if (args.positionals[1] === "inspect") return {operation:"step.inspect",input:{path:file}};
+      if (args.positionals[1] === "inspect") {
+        const instruction = flag(args, "instruction");
+        const planPath = flag(args, "plan");
+        const selfCheck = has(args, "material-self-check");
+        const transitions = has(args, "circular-transitions");
+        if ((has(args, "instruction") && !instruction?.trim()) || (has(args, "plan") && !planPath?.trim())
+            || Number(instruction !== undefined) + Number(planPath !== undefined) + Number(selfCheck) + Number(transitions) > 1
+            || args.positionals[3]) {
+          throw new UsageError("Use step inspect <file> with at most one --instruction <text>, --plan <file>, --material-self-check, or --circular-transitions.");
+        }
+        if (transitions && ["features", "out", "keep-review"].some((key) => has(args, key))) {
+          throw new UsageError("Readonly circular-transition inspection does not accept edit flags.");
+        }
+        if (has(args, "vision") || has(args, "model") || has(args, "provider")) {
+          throw new UsageError("STEP inspect preflight is offline and does not accept a model or provider.");
+        }
+        return { operation:"step.inspect", input:{ path:file,
+          ...(instruction !== undefined ? { instruction } : {}), ...(planPath !== undefined ? { planPath } : {}),
+          ...(selfCheck ? { materialSelfCheck:true } : {}),
+          ...(transitions ? { circularTransitions:true } : {}),
+        }};
+      }
       if (args.positionals[1] !== "edit") throw new UsageError("Use step inspect or step edit.");
+      if (has(args, "material-self-check")) throw new UsageError("--material-self-check is only for step inspect.");
+      const planPath = flag(args, "plan");
+      if (has(args, "plan") && !planPath) throw new UsageError("Pass a workspace JSON file to --plan.");
+      if (planPath && args.positionals[3]) throw new UsageError("Choose --plan or an English edit instruction.");
       return {operation:"step.edit",input:{
-        path:file, instruction:requirePositional(args,3,"an edit instruction"),
+        path:file, ...(planPath ? {planPath} : {instruction:requirePositional(args,3,"an edit instruction or --plan <file>")}),
         outputDirectory:flag(args,"out"), model:flag(args,"model"), provider:flag(args,"provider"),
         vision:has(args,"vision") && !has(args,"no-vision"),
         featureIds:flag(args,"features")?.split(",").map(Number),
+        ...(has(args,"keep-review") ? { retainReviewCandidate:true } : {}),
+        ...(has(args,"no-preview") ? { preview:false } : {}),
       }};
     }
     case "drawing": {
@@ -410,6 +443,7 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
     }
     case "export": {
       const formats = flagList(args, "format").flatMap((entry) => entry.split(",")).map((item) => item.trim()).filter(Boolean);
+      const closed = flag(args, "step-closed-solids");
       if (formats.length === 0) throw new UsageError("export needs --format stl,step,...");
       return {
         operation: "export",
@@ -418,6 +452,7 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           formats,
           outputDirectory: flag(args, "out") ?? ".",
           ...(flag(args, "name") ? { basename: flag(args, "name") } : {}),
+          ...(closed === undefined ? {} : { stepClosedSolids: closed === "any" ? closed : numberFlag(args, "step-closed-solids") }),
           ...(flag(args, "step-schema") ? { stepSchema: flag(args, "step-schema") } : {}),
           ...(flag(args, "product-name") ? { productName: flag(args, "product-name") } : {}),
           ...(has(args, "overwrite") ? { overwrite: true } : {}),

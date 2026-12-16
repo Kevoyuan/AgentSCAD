@@ -77,6 +77,56 @@ describe("input validation", () => {
     expect(parsed.formats).toEqual(["stl", "step"]);
   });
 
+  test("STEP local face plans require measured selectors and allow a bounded batch", () => {
+    const face = { axis: "Y", direction: 1, expectedCenterMm: [0, 0, 2],
+      expectedAreaMm2: 12, distanceMm: 5 };
+    const plan = { version: 1, sourceSha256: "a".repeat(64) };
+    expect(parseOperationInput("step.edit", { path: "part.step",
+      plan: { ...plan, operation: { kind: "extendPlanarFaces", faces: [face, face] } },
+    }).plan?.operation.kind).toBe("extendPlanarFaces");
+    expect(() => parseOperationInput("step.edit", { path: "part.step",
+      plan: { ...plan, operation: { kind: "extendPlanarFace", ...face, expectedCenterMm: [0, 0] } },
+    })).toThrow(AgentScadError);
+  });
+
+  test("STEP rounded rectangular growth requires two measured faces and a positive height increase", () => {
+    const operation = { kind: "extendRoundedRectTerminal", axis: "X", direction: -1,
+      expectedCenterMm: [-14, 0, 0], expectedAreaMm2: 96,
+      expectedFixedCenterMm: [-2, 0, 0], expectedFixedAreaMm2: 241,
+      expectedHeightMm: 12, targetHeightMm: 17 };
+    const plan = { version: 1, sourceSha256: "a".repeat(64), operation };
+    expect(parseOperationInput("step.edit", { path: "part.step", plan }).plan?.operation.kind)
+      .toBe("extendRoundedRectTerminal");
+    const { expectedFixedCenterMm, ...missingFixed } = operation;
+    for (const bad of [missingFixed, { ...operation, expectedFixedCenterMm: [2, 0, 0] },
+      { ...operation, direction: 1 }, { ...operation, expectedHeightMm: 13 },
+      { ...operation, targetHeightMm: 12 }, { ...operation, expectedFixedAreaMm2: 0 }]) {
+      expect(() => parseOperationInput("step.edit", { path: "part.step",
+        plan: { ...plan, operation: bad } })).toThrow(AgentScadError);
+    }
+    expect(expectedFixedCenterMm).toEqual([-2, 0, 0]);
+  });
+
+  test("STEP rounded terminal lowering requires a signed measured cap selector", () => {
+    const operation = { kind: "shortenRoundedHexTerminal", axis: "X", direction: -1,
+      expectedCenterMm: [-12, 0, 3] as [number, number, number], expectedAreaMm2: 40, distanceMm: 1 } as const;
+    const plan = { version: 1, sourceSha256: "a".repeat(64), operation } as const;
+    expect(parseOperationInput("step.edit", { path: "part.step", plan }).plan).toEqual(plan);
+    expect(() => parseOperationInput("step.edit", {
+      path: "part.step", plan: { ...plan, operation: { ...operation, expectedAreaMm2: undefined } },
+    })).toThrow(AgentScadError);
+  });
+
+  test("STEP axial trim requires four explicit signed bounds in its plan", () => {
+    const operation = { kind: "trimToAxialBounds", axis: "Z", expectedMinMm: -6,
+      expectedMaxMm: 6, targetMinMm: -6, targetMaxMm: 3 } as const;
+    const plan = { version: 1, sourceSha256: "a".repeat(64), operation } as const;
+    expect(parseOperationInput("step.edit", { path: "part.step", plan }).plan).toEqual(plan);
+    expect(() => parseOperationInput("step.edit", {
+      path: "part.step", plan: { ...plan, operation: { ...operation, targetMinMm: undefined } },
+    })).toThrow(AgentScadError);
+  });
+
   test("the structured error carries the failing paths", () => {
     try {
       parseOperationInput("validate", { stlPath: "a.stl", expectedBbox: [1, 2] });
@@ -137,7 +187,7 @@ describe("error mapping", () => {
     const codes = [
       "INVALID_ARGUMENTS", "INVALID_INPUT", "PATH_OUTSIDE_WORKSPACE", "PARAMETER_INVALID", "MISSING_DEPENDENCY",
       "CAPABILITY_UNAVAILABLE", "NOT_IMPLEMENTED", "COMPILE_FAILED", "RENDER_FAILED", "RENDER_TIMEOUT", "PREVIEW_FAILED",
-      "EXPORT_FAILED", "GEOMETRY_VALIDATION_FAILED", "VERIFICATION_FAILED", "CHECKER_FAILED", "EVIDENCE_MISSING",
+      "EXPORT_FAILED", "GEOMETRY_VALIDATION_FAILED", "PLAN_FAILED", "VERIFICATION_FAILED", "CHECKER_FAILED", "EVIDENCE_MISSING",
       "CLARIFICATION_REQUIRED", "CANCELLED", "TIMEOUT", "AUTH_FAILED", "CONFLICT", "MODEL_REQUEST_FAILED", "IO_ERROR",
       "INTERNAL",
     ] as const;

@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from build123d import Box, Cylinder, Pos, export_step
-from edit import edit
+from build123d import Box, Cylinder, Pos, Rot, export_step
+from edit import AmbiguousTarget, edit
 
 
 class VisionTest(unittest.TestCase):
@@ -22,20 +22,46 @@ class VisionTest(unittest.TestCase):
         edit(self.source, text, folder, "fixture", self.cache)
         return json.loads((folder / "report.json").read_text())
 
+    def make_mixed_axis_source(self):
+        export_step(
+            Box(60, 40, 20) - Pos(-20, 0, 0) * Cylinder(5, 30)
+            - Cylinder(5, 30)
+            - Pos(20, 0, 0) * Rot(90, 0, 0) * Cylinder(5, 50), self.source,
+        )
     @patch("edit_vision.subprocess.run")
     def test_select_and_replay(self, call):
-        export_step(Box(40, 40, 10) - Cylinder(5, 20), self.source)
-        call.return_value.stdout = json.dumps(
-            {"result": {"id": 0, "conflicts": ["axis"]}}
-        )
-        text = "Widen the central bore along the Y axis by 2mm in diameter."
+        self.make_mixed_axis_source()
+        call.return_value.stdout = json.dumps({"result": {"id": 0, "conflicts": []}})
+        text = "Widen the bore along the Z axis by 2mm in diameter."
         for name in ("first", "again"):
             report = self.run_edit(name, text)
             self.assertAlmostEqual(report["measured"], 12)
-            self.assertIn("Axis Y vs Z", report["visualSelection"]["conflicts"])
+            self.assertEqual(report["target"]["axis"], "Z")
+            self.assertEqual(report["visualSelection"]["interpretedRequest"], text.lower())
+            choices = json.loads((self.root / name / "choices.json").read_text())["options"]
+            self.assertEqual([choice["axis"] for choice in choices], ["Z", "Z"])
         self.assertEqual(call.call_count, 1)
-        self.run_edit("direct", text.replace("Y axis", "Z axis"))
+        self.run_edit("direct", text.replace("Z axis", "Y axis"))
         self.assertEqual(call.call_count, 1)
+
+    @patch("edit_vision.subprocess.run")
+    def test_model_cannot_select_outside_axis_filtered_table(self, call):
+        self.make_mixed_axis_source()
+        # A third disallowed Y bore exists in the source, not the table.
+        call.return_value.stdout = json.dumps({"result": {"id": 2, "conflicts": []}})
+        with self.assertRaisesRegex(ValueError, "No plausible visual target"):
+            self.run_edit("extra", "Widen the bore along the Z axis by 2mm in diameter.")
+        choices = json.loads((self.root / "extra/choices.json").read_text())["options"]
+        self.assertEqual([choice["axis"] for choice in choices], ["Z", "Z"])
+        self.assertFalse((self.root / "extra/output.step").exists())
+
+    @patch("edit_vision.subprocess.run")
+    def test_explicit_axis_mismatch_is_not_rewritten(self, call):
+        export_step(Box(40, 40, 10) - Cylinder(5, 20), self.source)
+        with self.assertRaisesRegex(AmbiguousTarget, "orientation"):
+            self.run_edit("wrong", "Widen the central bore along the Y axis by 2mm in diameter.")
+        call.assert_not_called()
+        self.assertFalse((self.root / "wrong/output.step").exists())
 
     @patch("edit_vision.subprocess.run")
     def test_spacing_mismatch(self, call):

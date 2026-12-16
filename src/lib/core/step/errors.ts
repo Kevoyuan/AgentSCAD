@@ -1,3 +1,5 @@
+import type { StepPreflight } from "./step-preflight";
+
 /** Input the writer cannot read. */
 export class StepInputError extends Error {
   constructor(message: string) {
@@ -8,7 +10,7 @@ export class StepInputError extends Error {
 
 /** The writer refused to produce a file from this mesh. */
 export class StepWriteError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly preflight?: StepPreflight) {
     super(message);
     this.name = "StepWriteError";
   }

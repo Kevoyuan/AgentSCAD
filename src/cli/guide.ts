@@ -15,10 +15,10 @@ export const commands = {
   "parameters": ["parameters.extract", "<file|->", "plate.scad", "Editable names and values", "edit"],
   "edit": ["parameters.update", "<file|-> --set k=v... [--out <file>] [--strict] [--overwrite]", "plate.scad --set width=50 --out wide.scad", "Updated OpenSCAD source", "rebuild"],
   "rebuild": ["rebuild", "<file|-> [--set k=v]... [--out <dir>] [--name <base>] [--no-preview] [--overwrite]", "plate.scad --set width=50 --out build", "Rebuilt geometry and preview by default", "validate"],
-  "export": ["export", "<file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>] [--step-schema AP214|AP203] [--product-name <name>] [--overwrite]", "plate.scad --format step,stl --out exports", "Requested artifacts, including faceted STEP when selected", "inspect"],
-  "drawing build": ["drawing.build", "<image> [--source <scad>] [--spec <json>] [--constraints <json>] [--hint <text>] [--no-repair] [--out <new-dir>] [--provider <id>] [--model <id>]", "plate.png --source plate.scad --out plate-build", "model.scad, model.step, model.stl and summary.json in a new directory", "step inspect"],
-  "step inspect": ["step.inspect", "<file.step|file.stp>", "part.step", "Solid count, dimensions and detected features", "step edit"],
-  "step edit": ["step.edit", "<file.step|file.stp> \"<instruction>\" [--features <id[,id]>] [--vision|--no-vision] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step \"Shrink the diameter of the largest bore by 5mm.\" --no-vision --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
+  "export": ["export", "<file|-> --format stl,step[,png,off,3mf,wrl] [--out <dir>] [--name <base>] [--step-schema AP214|AP203] [--step-closed-solids any|N] [--product-name <name>] [--overwrite]", "plate.scad --format step,stl --out exports", "Requested artifacts, including faceted STEP when selected", "inspect"],
+  "drawing build": ["drawing.build", "<image> [--source <scad>] [--spec <json>] [--constraints <json>] [--hint <text>] [--no-repair] [--out <new-dir>] [--provider <id>] [--model <id>]", "plate.png --source plate.scad --out plate-build", "model.scad, model.step and summary.json; model.stl unless --no-preview is set", "step inspect"],
+  "step inspect": ["step.inspect", "<file.step|file.stp> [--instruction <text>|--plan <json>|--material-self-check|--circular-transitions]", "part.step", "Solid count, analytic features, offline edit preflight, or native circular-transition evidence", "step edit"],
+  "step edit": ["step.edit", "<file.step|file.stp> (\"<instruction>\" | --plan <json>) [--features <id[,id]>] [--vision|--no-vision] [--no-preview] [--keep-review] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step --plan edit.json --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
   "drawing inspect": ["drawing.inspect", "<file>", "plate.png", "File type and supported operations", "drawing interpret"],
   "drawing interpret": ["drawing.interpret", "<image> [--spec <json>] [--draft] [--provider <id>] [--model <id>] [--hint <text>]", "plate.png --spec observations.json", "Structured reading with uncertainties", "drawing build"],
   "drawing extrude": ["drawing.extrude", "<file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale <n>] [--no-preview] [--overwrite]", "outline.svg --height 5 --out solid", "Extruded geometry and preview by default", "inspect"],
@@ -131,9 +131,9 @@ export const USAGE = [
 ].join("\n\n");
 
 const tips: Partial<Record<Command, string>> = {
-  "step edit": "Use English for bore size, spacing, hole removal or planar extension on a single solid. On ambiguity, retry with --features and the returned candidate IDs. Check reviewRequired and the measured result.",
+  "step edit": "Use --plan for a typed, source-bound edit from step inspect. English remains available. Check reviewRequired and the measured result.",
   "step inspect": "Use .step or .stp. For an STL mesh use agentscad inspect. If Python is missing, set AGENTSCAD_CAD_PYTHON to the configured interpreter.",
-  "drawing build": "Use a trusted PNG, JPEG or WebP. Generated OpenSCAD runs locally. Check summary.json for dimensions and reviewRequired. With --source, supply --constraints checks in mm. Without source, --no-repair only skips repair.",
+  "drawing build": "Use a trusted PNG, JPEG or WebP. Generated OpenSCAD runs locally. Check summary.json for dimensions and reviewRequired. With --source, use --constraints for dimensions in mm and expectedSolidCount for a known body count. Check errors[].details.stepPreflight before revising the source. Without source, --no-repair only skips repair.",
   "drawing interpret": "Check uncertain dimensions before building. Use --spec for host observations or --draft to request model-generated source.",
   "drawing extrude": "Check the outline and units before setting --height in mm.",
   "watch sync": "On conflict, reread the source and recompute its SHA-256 before editing.",

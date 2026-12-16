@@ -41,7 +41,10 @@ const observations = { spec: drawingSpec.optional(), specPath: filePath.optional
 const length = z.number().positive().finite();
 const coord = z.number().min(0).max(1000);
 export const hostConstraints = z.object({
+  expectedSolidCount: z.number().int().min(1).max(128).optional(),
   size: z.tuple([length.nullable(), length.nullable(), length.nullable()]).optional(),
+  sizeToleranceMm: z.tuple([length.nullable(), length.nullable(), length.nullable()])
+    .describe("Explicit ± tolerance in mm per XYZ extent; null pairs are not checked.").optional(),
   holes: z.array(z.object({
     diameter: length, count: z.number().int().min(1).max(128),
     centers: z.array(z.tuple([z.number(), z.number()])).max(128).optional(),
@@ -51,7 +54,172 @@ export const hostConstraints = z.object({
     box: z.tuple([coord, coord, coord, coord]).refine(([x,y,u,v]) => x < u && y < v),
   }).strict()).max(12).optional(),
   uncertain: z.array(label).max(64).optional(),
+}).strict().superRefine(({ size, sizeToleranceMm }, ctx) => {
+  if (!sizeToleranceMm) return;
+  if (!size || !size.some((x) => x !== null) || size.some((x, i) => {
+    const tolerance = sizeToleranceMm[i];
+    return (x === null) !== (tolerance === null)
+      || (x !== null && tolerance !== null && !Number.isFinite(x + tolerance));
+  })) {
+    ctx.addIssue({
+      code: "custom", path: ["sizeToleranceMm"],
+      message: "Provide at least one nominal size and its tolerance; use matching nulls for unchecked XYZ axes.",
+    });
+  }
+});
+
+const stepAxis = z.enum(["X", "Y", "Z"]);
+const stepDirection = z.union([z.literal(-1), z.literal(1)]);
+const stepLength = length.max(100000);
+const featureRef = {
+  featureId: z.number().int().nonnegative(),
+  axis: stepAxis,
+  centerMm: z.tuple([z.number(), z.number(), z.number()]),
+};
+const fillBoreTarget = z.object({ ...featureRef,
+  expectedDiameterMm: stepLength, expectedStartMm: z.number(), expectedEndMm: z.number() }).strict();
+const planarFaceSelection = z.object({
+  axis: stepAxis, direction: stepDirection,
+  expectedCenterMm: z.tuple([z.number(), z.number(), z.number()]),
+  expectedAreaMm2: length.max(1e10), distanceMm: stepLength.gt(0.0001),
 }).strict();
+export const stepEditPlan = z.object({
+  version: z.literal(1),
+  sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  operation: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("setCounterboreDepth"), ...featureRef, direction: stepDirection,
+      pilotFeatureId: z.number().int().nonnegative(), expectedDepthMm: stepLength,
+      expectedDiameterMm: stepLength, expectedPilotDiameterMm: stepLength,
+      targetDepthMm: stepLength }).strict(),
+    z.object({ kind: z.literal("filletLinearEdge"),
+      startMm: z.tuple([z.number(), z.number(), z.number()]),
+      endMm: z.tuple([z.number(), z.number(), z.number()]),
+      radiusMm: stepLength.gt(0.0001) }).strict(),
+    z.object({ kind: z.literal("replaceCircularTransitions"), axis: stepAxis,
+      normalDirection: stepDirection, planePositionMm: z.number().min(-1000000).max(1000000),
+      transitions: z.array(z.object({
+        axisCenterMm: z.tuple([z.number(), z.number(), z.number()]),
+        supportRadiusMm: stepLength.gt(0.0001),
+        from: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("fillet"), radiusMm: stepLength.gt(0.0001) }).strict(),
+          z.object({ kind: z.literal("chamfer"), radialMm: stepLength.gt(0.0001),
+            axialMm: stepLength.gt(0.0001) }).strict(),
+        ]),
+        to: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("sharp") }).strict(),
+          z.object({ kind: z.literal("fillet"), radiusMm: stepLength.gt(0.0001) }).strict(),
+        ]),
+      }).strict()).min(1).max(2),
+    }).strict(),
+    z.object({ kind: z.literal("filletFlangePerimeter"),
+      referenceFrame: z.enum(["native", "flange-relative"]),
+      requestedAxis: stepAxis, requestedDirection: stepDirection,
+      boltCount: z.number().int().min(3).max(64), radiusMm: stepLength.gt(0.0001) }).strict(),
+    z.object({ kind: z.literal("resizeOuterCylinders"),
+      referenceFeatureId: z.number().int().nonnegative(),
+      featureIds: z.array(z.number().int().nonnegative()).min(1).max(8),
+      expectedDiameterMm: stepLength, targetDiameterMm: stepLength }).strict(),
+    z.object({ kind: z.literal("removeInternalBoreGroove"), axis: stepAxis,
+      axisCenterMm: z.tuple([z.number(), z.number(), z.number()]),
+      expectedBoreDiameterMm: stepLength, expectedGrooveDiameterMm: stepLength,
+      expectedStartMm: z.number(), expectedEndMm: z.number() }).strict(),
+    fillBoreTarget.extend({ kind: z.literal("fillThroughBore") }),
+    z.object({ kind: z.literal("relocateBorePair"), spacingAxis: stepAxis,
+      fixedFeatureId: z.number().int().nonnegative().optional(),
+      expectedSpacingMm: stepLength, targetSpacingMm: stepLength,
+      members: z.tuple([fillBoreTarget, fillBoreTarget]) }).strict(),
+    z.object({ kind: z.literal("fillThroughBorePair"),
+      members: z.tuple([fillBoreTarget, fillBoreTarget]), sharedCoordinateAxis: stepAxis }).strict(),
+    z.object({ kind: z.literal("resizeBore"), ...featureRef,
+      expectedDiameterMm: stepLength, targetDiameterMm: stepLength }).strict(),
+    z.object({ kind: z.literal("extendExtremeFace"), axis: stepAxis, direction: stepDirection,
+      expectedPositionMm: z.number(), distanceMm: stepLength }).strict(),
+    planarFaceSelection.extend({ kind: z.literal("extendPlanarFace") }),
+    planarFaceSelection.extend({ kind: z.literal("shortenRoundedHexTerminal") }),
+    z.object({ kind: z.literal("extendRoundedRectTerminal"),
+      axis: stepAxis, direction: stepDirection,
+      expectedCenterMm: z.tuple([z.number(), z.number(), z.number()]),
+      expectedAreaMm2: length.max(1e10),
+      expectedFixedCenterMm: z.tuple([z.number(), z.number(), z.number()]),
+      expectedFixedAreaMm2: length.max(1e10),
+      expectedHeightMm: stepLength.gt(0.0001), targetHeightMm: stepLength.gt(0.0001),
+    }).strict(),
+    z.object({ kind: z.literal("extendAnnularCapToOpening"), axis: stepAxis, direction: stepDirection,
+      capCenterMm: z.tuple([z.number(), z.number(), z.number()]),
+      outwardDiameterMm: stepLength, boreDiameterMm: stepLength,
+      referenceCenterMm: z.tuple([z.number(), z.number(), z.number()]),
+      referenceDiameterMm: stepLength }).strict(),
+    z.object({ kind: z.literal("extendAnnularSpans"), axis: stepAxis,
+      expectedCount: z.number().int().min(1).max(8), expectedOuterDiameterMm: stepLength,
+      expectedInnerDiameterMm: stepLength, expectedSpanMm: stepLength, targetSpanMm: stepLength }).strict(),
+    z.object({ kind: z.literal("extendPlanarFaces"), faces: z.array(planarFaceSelection).min(2).max(16) }).strict(),
+    z.object({ kind: z.literal("trimToAxialBounds"), axis: stepAxis,
+      expectedMinMm: z.number(), expectedMaxMm: z.number(),
+      targetMinMm: z.number(), targetMaxMm: z.number() }).strict(),
+    z.object({ kind: z.literal("thickenEndDisc"), ...featureRef, direction: stepDirection,
+      expectedThicknessMm: stepLength, targetThicknessMm: stepLength }).strict(),
+  ]),
+}).strict().superRefine(({ operation: op }, ctx) => {
+  if (op.kind === "replaceCircularTransitions") {
+    const axis = "XYZ".indexOf(op.axis);
+    const [original, other] = op.transitions;
+    if (op.transitions.some((m) =>
+      Math.abs(m.axisCenterMm[axis]) >= 0.0001
+      || m.axisCenterMm.some((x) => Math.abs(x) > 1000000)
+      || (m.from.kind === "fillet" && m.to.kind === "fillet" && m.from.radiusMm === m.to.radiusMm))
+      || other && (Math.hypot(...other.axisCenterMm.map((x, i) => x - original.axisCenterMm[i])) >= 0.0001
+        || Math.abs(other.supportRadiusMm - original.supportRadiusMm) < 0.0001)) {
+      ctx.addIssue({code: "custom", path: ["operation", "transitions"],
+        message: "Use distinct measured coaxial supports and specify a real profile change."});
+    }
+  }
+  if (op.kind === "fillThroughBore" && op.expectedEndMm <= op.expectedStartMm) {
+    ctx.addIssue({ code: "custom", path: ["operation", "expectedEndMm"],
+      message: "Must be greater than the measured start" });
+  }
+  if (op.kind === "relocateBorePair") {
+    const [a, b] = op.members;
+    const i = "XYZ".indexOf(op.spacingAxis);
+    const original = Math.abs(a.centerMm[i] - b.centerMm[i]);
+    if (op.fixedFeatureId !== undefined && !op.members.some((m) => m.featureId === op.fixedFeatureId)) {
+      ctx.addIssue({ code: "custom", path: ["operation", "fixedFeatureId"],
+        message: "The fixed bore must be one of the two measured members." });
+    }
+    if (a.featureId === b.featureId || a.axis !== b.axis || a.axis === op.spacingAxis
+        || a.centerMm.some((x, k) => k !== i && Math.abs(x - b.centerMm[k]) >= 0.0001)
+        || Math.abs(original - op.expectedSpacingMm) >= 0.0001
+        || Math.abs(op.expectedSpacingMm - op.targetSpacingMm) < 0.0001
+        || Math.abs(a.expectedDiameterMm - b.expectedDiameterMm) >= 0.0001
+        || Math.abs(a.expectedStartMm - b.expectedStartMm) >= 0.0001
+        || Math.abs(a.expectedEndMm - b.expectedEndMm) >= 0.0001
+        || op.members.some((m) => m.expectedEndMm <= m.expectedStartMm
+          || m.expectedDiameterMm >= Math.min(op.expectedSpacingMm, op.targetSpacingMm))) {
+      ctx.addIssue({ code: "custom", path: ["operation", "members"],
+        message: "Select distinct, equal aligned bores and confirm old and new center spacing." });
+    }
+  }
+  if (op.kind === "fillThroughBorePair") {
+    const [a, b] = op.members;
+    const coordinate = "XYZ".indexOf(op.sharedCoordinateAxis);
+    if (a.featureId === b.featureId || a.axis !== b.axis || a.axis === op.sharedCoordinateAxis
+        || Math.abs(a.centerMm[coordinate] - b.centerMm[coordinate]) >= 0.0001
+        || op.members.some((m) => m.expectedEndMm <= m.expectedStartMm)) {
+      ctx.addIssue({ code: "custom", path: ["operation", "members"],
+        message: "Select distinct bores with ordered spans and a shared transverse coordinate." });
+    }
+  }
+  if (op.kind !== "extendRoundedRectTerminal") return;
+  const axis = "XYZ".indexOf(op.axis);
+  const height = op.direction * (op.expectedCenterMm[axis] - op.expectedFixedCenterMm[axis]);
+  if (Math.abs(height - op.expectedHeightMm) >= 0.0001) {
+    ctx.addIssue({ code: "custom", path: ["operation", "expectedHeightMm"],
+      message: "Must match the signed separation of the two measured faces" });
+  }
+  if (op.targetHeightMm - op.expectedHeightMm <= 0.0001) {
+    ctx.addIssue({ code: "custom", path: ["operation", "targetHeightMm"],
+      message: "Must increase the measured height" });
+  }
+});
 
 const importFields = {
   path: filePath,
@@ -158,9 +326,12 @@ const schemas = {
     definitions: definitions.optional(),
     timeoutMs: timeoutMs.optional(),
     stepSchema: z.enum(["AP214", "AP203"]).optional(),
+    stepClosedSolids: z.union([z.literal("any"), z.number().int().min(1).max(128)]).optional()
+      .describe("Require all shells closed before STEP serialization; specify any or an exact solid count."),
     productName: z.string().min(1).max(64).optional(),
     overwrite: z.boolean().optional(),
-  }),
+  }).refine(input => input.stepClosedSolids === undefined || input.formats.includes("step"),
+    { message: "stepClosedSolids requires STEP export." }),
 
   "assembly.inspect": z.object({ ...assemblyInputs }).strict(),
   "assembly.verify": z.object({
@@ -304,8 +475,23 @@ const schemas = {
     ...importFields, ...sourceFields, ...observations,
     constraints: hostConstraints.optional(), constraintsPath: filePath.optional(),
     hint: z.string().max(4000).optional(), repair:z.boolean().optional()}).strict(),
-  "step.inspect": z.object({path:filePath}).strict(),
-  "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000), vision:z.boolean().optional(), featureIds:z.array(z.number().int().nonnegative()).min(1).max(2).optional()}).strict(),
+  "step.inspect": z.object({ path: filePath,
+    instruction: z.string().trim().min(1).max(4000).optional(),
+    plan: stepEditPlan.optional(), planPath: filePath.optional(),
+    materialSelfCheck: z.literal(true).optional().describe("Read the same source twice and check the global no-edit material comparison."),
+    circularTransitions: z.literal(true).optional().describe("Read-only native circular rim and support evidence for preparing a STEP plan."),
+  }).strict().refine(({instruction,plan,planPath,materialSelfCheck,circularTransitions}) =>
+    Number(!!instruction) + Number(!!plan) + Number(!!planPath) + Number(!!materialSelfCheck) + Number(!!circularTransitions) <= 1,
+    "Choose at most one instruction, plan, planPath, material self-check, or circular-transition inventory."),
+  "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000).optional(),
+    plan: stepEditPlan.optional(), planPath: filePath.optional(),
+    preview:z.boolean().optional().describe("Whether to also export a tessellated STL preview; STEP verification is unchanged."),
+    retainReviewCandidate:z.boolean().optional().describe("On inconclusive final proof, retain separately named review artifacts, without accepting the edit."),
+    vision:z.boolean().optional(), featureIds:z.array(z.number().int().nonnegative()).min(1).max(2).optional()}).strict()
+    .refine(({instruction,plan,planPath}) => Number(!!instruction) + Number(!!plan) + Number(!!planPath) === 1,
+      "Provide exactly one of instruction, plan, or planPath.")
+    .refine(({plan,planPath,vision,featureIds,model,provider}) => !(plan || planPath) || !(vision || featureIds || model || provider),
+      "A structured plan does not accept vision, feature IDs, or a model override."),
   "drawing.inspect": z.object({ path: filePath }).strict(),
   "drawing.interpret": z.object({
     ...observations,
@@ -571,10 +757,10 @@ const meta: Record<OperationName, Meta> = {
   "drawing.build": {
     modelWhen: "neither source nor sourcePath is supplied",
     group: "drawing", interfaces: LOCAL_MCP, summary: "Build from source or sourcePath offline, or use a vision provider for generation."},
-  "step.inspect": {group:"drawing",interfaces:LOCAL_MCP,summary:"Inspect STEP solids and analytic features offline."},
+  "step.inspect": {group:"drawing",interfaces:LOCAL_MCP,summary:"Inspect STEP solids, source digest, analytic features and optional native circular-transition supports offline."},
   "step.edit": {
     modelWhen: "vision=true and local matching is ambiguous",
-    group: "drawing", interfaces: LOCAL_MCP, summary: "Edit STEP geometry locally with optional vision fallback.", limitations:["Offline by default. Set vision=true to allow sending views on ambiguous matches."]},
+    group: "drawing", interfaces: LOCAL_MCP, summary: "Apply a verified typed STEP edit plan or parse an English instruction.", limitations:["Typed plans are offline. For English only, vision=true permits sending views on ambiguous matches."]},
   "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },
   "drawing.interpret": {
     modelWhen: "neither spec nor specPath is supplied",

@@ -16,11 +16,12 @@ interface CliResult {
   stderr: string;
 }
 
-function runCli(args: string[]): CliResult {
+function runCli(args: string[], env: Record<string, string> = {}): CliResult {
   const result = spawnSync(process.execPath, [CLI, ...args, "--workspace", workspace], {
     cwd: process.cwd(),
     env: {
       ...process.env,
+      ...env,
       AGENTSCAD_OPENSCAD_BACKEND: process.env.AGENTSCAD_TEST_CLI_BACKEND ?? process.env.AGENTSCAD_OPENSCAD_BACKEND,
     },
     encoding: "utf8",
@@ -70,6 +71,8 @@ describe("agentscad CLI", () => {
     expect(page.code).toBe(0);
     expect(page.stderr).toBe("");
     expect(page.stdout).toContain("--no-vision");
+    expect(page.stdout).toContain("--no-preview");
+    expect(page.stdout).toContain("--keep-review");
     expect(page.stdout).toContain("modified/model.step");
     expect(runCli(["help", "step.edit"]).stdout).toBe(page.stdout);
     expect(runCli(["help", "step", "edit"]).stdout).toBe(page.stdout);
@@ -79,6 +82,56 @@ describe("agentscad CLI", () => {
     const payload = jsonOf(runCli(["help", "step.edit", "--json"]));
     expect(payload.operation).toBe("tools.schema");
     expect(payload.success).toBe(true);
+  });
+
+  test("a verified STEP with an advisory whole-volume residual still exits successfully", async () => {
+    const runner = path.join(workspace, "native-step-report");
+    await fs.writeFile(path.join(workspace, "test-input.step"), "test fixture");
+    // Simulate the already-tested Python worker envelope, not CAD validity.
+    await fs.writeFile(runner, [
+      "#!/bin/sh",
+      `printf '%s' test > "$2/model.step"`,
+      "printf '%s' '" + JSON.stringify({
+        task: "editing", validity: "Local STEP readback", reviewRequired: false,
+        diagnostics: { warnings: [{ code: "WHOLE_VOLUME_DRIFT" }] },
+      }) + `' > "$2/summary.json"`,
+      "",
+    ].join("\n"), { mode: 0o700 });
+    const output = runCli([
+      "step", "edit", "test-input.step", "test", "--no-vision", "--no-preview", "--out", "step-warning", "--json",
+    ], { AGENTSCAD_CAD_PYTHON: runner });
+    expect(output.code).toBe(0);
+    const payload = jsonOf(output);
+    expect(payload.success).toBe(true);
+    expect(payload.warnings).toContain(
+      "STEP geometry verified; whole-volume residual is within the no-edit allowance. See summary.json.",
+    );
+  });
+
+  test("bore relocation reports its signed integration warning without claiming no-edit calibration", async () => {
+    const runner = path.join(workspace, "relocation-warning-report");
+    await fs.writeFile(path.join(workspace, "relocation-input.step"), "test fixture");
+    // Simulate only the worker transport envelope. CAD proof has independent Python tests.
+    await fs.writeFile(runner, [
+      "#!/bin/sh",
+      `printf '%s' test > "$2/model.step"`,
+      "printf '%s' '" + JSON.stringify({
+        task: "editing", validity: "Local STEP readback", reviewRequired: false,
+        diagnostics: { warnings: [{ code: "RELOCATION_WHOLE_VOLUME_DRIFT",
+          signedResidualMm3: -0.078, strictLimitMm3: 0.001 }] },
+      }) + `' > "$2/summary.json"`,
+      "",
+    ].join("\n"), { mode: 0o700 });
+    for (const json of [true, false]) {
+      const output = runCli([
+        "step", "edit", "relocation-input.step", "test", "--no-vision", "--no-preview",
+        "--out", json ? "relocation-json" : "relocation-text", ...(json ? ["--json"] : []),
+      ], { AGENTSCAD_CAD_PYTHON: runner });
+      expect(output.code).toBe(0);
+      const messages = json ? JSON.stringify(jsonOf(output).warnings) : output.stdout;
+      expect(messages).toContain("-0.078 mm³ exceeds 0.001 mm³");
+      expect(messages).not.toContain("no-edit allowance");
+    }
   });
 
   test("--version prints the engine version", () => {
@@ -181,6 +234,122 @@ describe("agentscad CLI", () => {
 });
 
 describe("local CAD import", () => {
+  test("STEP planning failures identify the planning stage without claiming a verification failure", async () => {
+    const runner = path.join(workspace, "native-preflight-failure");
+    await fs.writeFile(path.join(workspace, "failure.step"), "STEP fixture");
+    const diagnostic = {
+      version:"step-edit-intent-preflight/1", status:"unsupportedOperation", executionStatus:"notRun",
+      candidateVerified:false, sourceSha256:"a".repeat(64), reason:"BLEND_UNSUPPORTED",
+      message:"The requested curved blend has no supported operator.",
+    };
+    await fs.writeFile(runner, [
+      "#!/bin/sh",
+      "printf '%s' '" + JSON.stringify(diagnostic) + `' > "$2/step-edit-intent-preflight.json"`,
+      `printf '%s' '{"active":"plan"}' > "$2/step-edit-timings.json"`,
+      'printf "%s\n" "ValueError: Expected an explicit positive length in mm" >&2',
+      "exit 1",
+      "",
+    ].join("\n"), {mode:0o700});
+    const result = runCli(["step", "edit", "failure.step", "Replace the chamfer with a 3 mm fillet.",
+      "--no-vision", "--no-preview", "--json"], {AGENTSCAD_CAD_PYTHON:runner});
+    expect(result.code).toBe(5);
+    const payload = jsonOf(result);
+    expect(payload.success).toBe(false);
+    expect(payload.artifacts ?? []).toEqual([]);
+    const error = (payload.errors as Array<{code:string; stage:string; message:string; details:unknown}>)[0];
+    expect(error.code).toBe("PLAN_FAILED");
+    expect(error.stage).toBe("plan");
+    expect(error.message).toContain("Expected an explicit positive length in mm");
+    expect(error.details).toEqual({nativeStage:"plan",stepEditPreflight:diagnostic});
+    const human = runCli(["step", "edit", "failure.step", "Replace the chamfer with a 3 mm fillet.",
+      "--no-vision", "--no-preview"], {AGENTSCAD_CAD_PYTHON:runner});
+    expect(human.code).toBe(5);
+    expect(human.stdout).toContain("STEP preflight: The requested curved blend has no supported operator.");
+  });
+
+  test("A native not-run clarification is machine-readable before any candidate exists", async () => {
+    const runner = path.join(workspace, "native-edit-preflight-clarification");
+    await fs.writeFile(path.join(workspace, "frame.step"), "STEP fixture");
+    const diagnostic = {
+      version: "step-edit-intent-preflight/1", status: "needsClarification",
+      executionStatus: "notRun", candidateVerified: false, sourceSha256: "b".repeat(64),
+      reason: "WALL_PAIR_FRAME_CONFLICT", message: "Confirm the source coordinate frame.",
+    };
+    await fs.writeFile(runner, [
+      "#!/bin/sh",
+      "printf '%s' '" + JSON.stringify(diagnostic) + `' > "$2/step-edit-intent-preflight.json"`,
+      `printf '%s' '{"active":"plan"}' > "$2/step-edit-timings.json"`,
+      "exit 1",
+      "",
+    ].join("\n"), { mode: 0o700 });
+    const output = runCli([
+      "step", "edit", "frame.step", "Remove the matched pair.", "--no-vision", "--json",
+    ], { AGENTSCAD_CAD_PYTHON: runner });
+    expect(output.code).toBe(10);
+    const payload = jsonOf(output);
+    expect(payload).toMatchObject({
+      status: "CLARIFICATION_REQUIRED", success: false, result: null,
+      errors: [{
+        code: "CLARIFICATION_REQUIRED", stage: "plan", message: diagnostic.message,
+        details: { nativeStage: "plan", stepEditPreflight: diagnostic },
+      }],
+    });
+    expect(payload.artifacts ?? []).toEqual([]);
+  });
+
+  test("A verification mismatch cannot be masked by a planning advisory", async () => {
+    const runner = path.join(workspace, "native-edit-verification-mismatch");
+    await fs.writeFile(path.join(workspace, "mismatch.step"), "STEP fixture");
+    const diagnostic = {
+      version: "step-edit-intent-preflight/1", status: "needsClarification",
+      executionStatus: "notRun", candidateVerified: false, sourceSha256: "c".repeat(64),
+      reason: "WALL_PAIR_FRAME_CONFLICT", message: "Confirm the source coordinate frame.",
+    };
+    await fs.writeFile(runner, [
+      "#!/bin/sh",
+      "printf '%s' '" + JSON.stringify(diagnostic) + `' > "$2/step-edit-intent-preflight.json"`,
+      `printf '%s' '{"active":"readback"}' > "$2/step-edit-timings.json"`,
+      `printf '%s' '{"status":"MISMATCH","reason":"The wrong bore moved"}' > "$2/verification-error.json"`,
+      "exit 1",
+      "",
+    ].join("\n"), { mode: 0o700 });
+    const output = runCli([
+      "step", "edit", "mismatch.step", "Move one bore.", "--no-vision", "--json",
+    ], { AGENTSCAD_CAD_PYTHON: runner });
+    expect(output.code).toBe(5);
+    expect(jsonOf(output)).toMatchObject({
+      status: "FAILED", success: false, result: null,
+      errors: [{
+        code: "VERIFICATION_FAILED", stage: "verify", message: "MISMATCH: The wrong bore moved",
+      }],
+    });
+  });
+
+  test("STEP inspect forwards advisory intent without editing or invoking a model", async () => {
+    const runner = path.join(workspace, "native-preflight-report");
+    const instruction = "Decrease the overall thickness of the part by 5mm from 55mm to 50mm.";
+    await fs.writeFile(path.join(workspace, "preflight.step"), "STEP fixture");
+    await fs.writeFile(runner, [
+      "#!/bin/sh",
+      `test "$#" = 2 || exit 31`,
+      `grep -Fq '"inspect":true' "$2/settings.json" || exit 32`,
+      `grep -Fq '"text":${JSON.stringify(instruction)}' "$2/settings.json" || exit 33`,
+      `grep -Fq '"vision":false' "$2/settings.json" || exit 34`,
+      `printf '%s' '{"stepEditPreflight":{"status":"needsClarification"}}' > "$2/summary.json"`,
+      "",
+    ].join("\n"), { mode: 0o700 });
+    const output = runCli([
+      "step", "inspect", "preflight.step", "--instruction", instruction, "--json",
+    ], { AGENTSCAD_CAD_PYTHON: runner });
+    expect(output.code).toBe(0);
+    const payload = jsonOf(output);
+    expect(payload.operation).toBe("step.inspect");
+    expect(payload.result).toEqual({stepEditPreflight:{status:"needsClarification"}});
+    expect(payload.artifacts ?? []).toEqual([]);
+    expect((payload.execution as {llmCalls:number}).llmCalls).toBe(0);
+    expect(runCli(["step", "inspect", "preflight.step", "--instruction", instruction,
+      "--plan", "not-read.json", "--json"], { AGENTSCAD_CAD_PYTHON: runner }).code).toBe(2);
+  });
   test("exposes source operations without executing the worker on dry run", () => {
     for(const args of [["drawing","build","part.png","--no-repair"],["step","inspect","part.step"],["step","edit","part.stp","Widen bore","--no-vision"]]){
       const response=jsonOf(runCli([...args,"--dry-run","--json"]));
@@ -210,4 +379,25 @@ test("host arguments reach the core and STEP vision is opt-in", () => {
   for (const action of ["run", "repair", "visual-repair"]) {
     expect(plan("job", action, "id", "--source", "fix.scad").sourcePath).toBe("fix.scad");
   }
+});
+
+test("STEP material self-check is explicit, offline, and mutually exclusive with intent preflight", () => {
+  const built = runCli(["step", "inspect", "part.step", "--material-self-check", "--dry-run", "--json"]);
+  expect(built.code).toBe(0);
+  expect(jsonOf(built)).toMatchObject({operation:"step.inspect", result:{input:{path:"part.step", materialSelfCheck:true}}});
+  expect(runCli(["step", "inspect", "part.step", "--material-self-check", "--instruction", "resize", "--dry-run"]).code).toBe(2);
+  expect(runCli(["step", "edit", "part.step", "resize", "--material-self-check", "--dry-run"]).code).toBe(2);
+});
+
+
+test("STEP circular-transition inventory is explicit and read-only", () => {
+  const built = runCli(["step", "inspect", "part.step", "--circular-transitions", "--dry-run", "--json"]);
+  expect(built.code).toBe(0);
+  expect(jsonOf(built)).toMatchObject({operation:"step.inspect",
+    result:{input:{path:"part.step", circularTransitions:true}}});
+  for (const flags of [["--instruction", "resize"], ["--plan", "f.json"], ["--material-self-check"],
+      ["--vision"], ["--features","0"], ["--out","result"]]) {
+    expect(runCli(["step", "inspect", "part.step", "--circular-transitions", ...flags, "--dry-run"]).code).toBe(2);
+  }
+  expect(runCli(["step", "edit", "part.step", "resize", "--circular-transitions", "--dry-run"]).code).toBe(2);
 });
