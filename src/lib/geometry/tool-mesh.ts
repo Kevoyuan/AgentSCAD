@@ -47,8 +47,9 @@ export function toolCylinderMesh(
     const next = (index + 1) % segments;
     push(front[index], back[index], back[next]);
     push(front[index], back[next], front[next]);
-    push(tip, front[next], front[index]);
-    push(backCenter, back[index], back[next]);
+    // Each cap shares its rim with the side in the opposite direction.
+    push(tip, front[index], front[next]);
+    push(backCenter, back[next], back[index]);
   }
   return { triangleCount: points.length / 9, coordinates: Float64Array.from(points) };
 }

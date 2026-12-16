@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { analyzeClosedManifoldTopology } from "../src/lib/geometry/closed-manifold-topology";
 import type { TriangleMesh } from "../src/lib/geometry/stl-mesh";
 import { applyMatrixPoint, crossSectionCenter, nearestTriangleHit, toolCylinderMesh, type Vec3 } from "./geometry";
 
@@ -48,6 +49,9 @@ describe("bench geometry primitives", () => {
     const tool = toolCylinderMesh([0, 0, 0], [0, 0, 2], 1, 2, segments);
     // Four triangles per side segment (two side, one tip cap, one back cap).
     expect(tool.triangleCount).toBe(4 * segments);
+    const topology = analyzeClosedManifoldTopology(tool);
+    expect(topology.ok).toBe(true);
+    if (topology.ok) expect(topology.components).toHaveLength(1);
     let minZ = Infinity, maxZ = -Infinity, maxRadius = 0, tipVertices = 0, backVertices = 0;
     for (let vertex = 0; vertex < tool.triangleCount * 3; vertex += 1) {
       const base = vertex * 3;
