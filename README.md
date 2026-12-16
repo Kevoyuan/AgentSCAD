@@ -233,6 +233,8 @@ The [verifier](./docs/VERIFY_CLI.md) checks meshes against a specification and r
 | Natural-language STEP editing | 0.2538 | 10 / 32 | 0.8122 |
 | Overall | **0.4313** | **58 / 81 (71.6%)** | — |
 
+![CADGenBench score comparison: nearly equal overall; AgentSCAD leads on drawing generation, while Mecado leads on STEP editing.](./docs/images/cadgenbench-score-profile.svg)
+
 **What the result demonstrates.** Drawing reconstruction produced a structurally valid STEP on 48 of 49 tasks. The 10 valid STEP edits averaged **0.8122**; that figure applies only to the successful subset, not the whole edit track. AgentSCAD executes supported edits against source geometry, reads the result back, and checks that protected features did not change. This submission excludes unbound or unverified edits. Structural validity does not establish dimensional fidelity.
 
 **How we ran it.** Astra assisted authoring and intent review; AgentSCAD performed local CAD execution, export and readback. Drawing STEP files were exported anew from 29 existing authoring plans and 19 plans newly interpreted from the input drawings. No prior STEP output was reused. This is a mixed workflow, not an all-fresh autonomous or single-model run. Editing used the original instructions and inputs; review-only drafts were excluded. The candidate files were checked independently before submission, and CADGenBench computed the scores from the submitted STEP files.

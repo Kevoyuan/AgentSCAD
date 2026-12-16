@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" role="img" aria-labelledby="score-title score-desc" lang="en" xml:lang="en">
+  <title id="score-title">CADGenBench score profile: AgentSCAD and Mecado</title>
+  <desc id="score-desc">All-case CAD Score on a zero-to-one scale. AgentSCAD, methodology unvalidated: overall 0.4313, drawing to STEP 0.5472, STEP editing 0.2538. Mecado, methodology validated, uses Opus 5 Max with Build123d: overall 0.4323, drawing to STEP 0.3614, STEP editing 0.5407.</desc>
+  <rect x="0.5" y="0.5" width="899" height="419" rx="14" fill="#ffffff" stroke="#d7dfe8"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <text x="30" y="50" font-size="33" font-weight="700" fill="#152538">CADGenBench score profile</text>
+    <text x="32" y="79" font-size="20" fill="#465a70">All-case CAD Score · 0 to 1</text>
+    <g aria-hidden="true" font-size="20" font-weight="550" fill="#26394d">
+      <rect x="32" y="101" width="15" height="15" rx="3" fill="#075a66"/>
+      <text x="55" y="115">AgentSCAD · Unvalidated</text>
+      <rect x="342" y="101" width="15" height="15" rx="3" fill="#4a466c"/>
+      <text x="365" y="115">Mecado · Validated</text>
+    </g>
+    <g aria-hidden="true" fill="none" stroke="#dce4ec" stroke-width="1">
+      <path d="M390 139V346M550 139V346M710 139V346M870 139V346"/>
+      <path d="M230 139V346H870" stroke="#a9b8c8"/>
+    </g>
+    <g fill="#20354b" font-size="21" font-weight="650">
+      <text x="30" y="180">Overall</text>
+      <text x="30" y="250">Drawing → STEP</text>
+      <text x="30" y="320">STEP editing</text>
+    </g>
+    <g fill="#075a66">
+      <rect x="230" y="147" width="276.032" height="25" rx="3" data-value="0.4313"/>
+      <rect x="230" y="217" width="350.208" height="25" rx="3" data-value="0.5472"/>
+      <rect x="230" y="287" width="162.432" height="25" rx="3" data-value="0.2538"/>
+    </g>
+    <g fill="#4a466c">
+      <rect x="230" y="176" width="276.672" height="25" rx="3" data-value="0.4323"/>
+      <rect x="230" y="246" width="231.296" height="25" rx="3" data-value="0.3614"/>
+      <rect x="230" y="316" width="346.048" height="25" rx="3" data-value="0.5407"/>
+    </g>
+    <g fill="#ffffff" text-anchor="end" font-size="19" font-weight="650" font-variant-numeric="tabular-nums">
+      <text x="495.032" y="166">0.4313</text>
+      <text x="495.672" y="195">0.4323</text>
+      <text x="569.208" y="236">0.5472</text>
+      <text x="450.296" y="265">0.3614</text>
+      <text x="381.432" y="306">0.2538</text>
+      <text x="565.048" y="335">0.5407</text>
+    </g>
+    <g fill="#465a70" font-size="18" text-anchor="middle" aria-hidden="true">
+      <text x="230" y="369">0</text>
+      <text x="390" y="369">0.25</text>
+      <text x="550" y="369">0.50</text>
+      <text x="710" y="369">0.75</text>
+      <text x="870" y="369">1.0</text>
+    </g>
+    <path d="M32 383H868" fill="none" stroke="#e5ebf1"/>
+    <text x="32" y="407" fill="#465a70" font-size="17">Mecado configuration: Opus 5 Max + Build123d</text>
+  </g>
+</svg>
