@@ -28,6 +28,8 @@ Start with the user's input and goal. Read only the relevant command help. Use
 
 ### Drawing and STEP workflow
 
+- **Opt-in, checkout only:** For an evidence-bound natural-language STEP draft with a host coding agent, read [the intent protocol](references/step-intent.md). Run the offline preparation step, reason over its source measurements, then provide data only. This experimental helper never accepts or scores drafts. Normal direct commands are unchanged.
+
 - Use your own vision and reasoning first. Read the trusted drawing, write self-contained OpenSCAD, then call `agentscad drawing build plate.png --source plate.scad --constraints checks.json --out build --json`. A minimal checks file is `{"size":[50,30,5]}` in mm. Omit unknown checks. Do not invent dimensions.
 - For observations alone, validate your reading with `drawing interpret plate.png --spec observations.json`. Inspect the spec schema with `agentscad help drawing.interpret --json`. Omitting the spec or building without source delegates to another provider. Use that mode only when requested.
 - For STEP, inspect locally first. On ambiguity use `errors[0].details.candidates` and retry the same edit with `--features ID` if the intended target is clear. Only `--vision` enables external matching.
