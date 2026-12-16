@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.6.2.0] - 2026-12-16
+
+### Highlights
+
+- Use AgentSCAD from coding agents through the CLI, TypeScript SDK, or MCP. The local CAD import profile is opt-in.
+- Reconstruct selected drawings to STEP and edit supported STEP features with measured source preconditions and output checks. The optional natural-language STEP planner produces review drafts, not automatically verified intent.
+- Inspect saved assembly evidence in the full scene, replay sampled poses, and review measured repair proposals before applying them.
+- Improve rendering and geometry validation with reusable workers, cached part renders, and bounded concurrency.
+- Document the official CADGenBench run: 0.4313 overall, 48/49 valid drawing outputs and 10/32 valid STEP edits. It is an Astra-assisted benchmark submission, not a fully autonomous run. See the [score and methodology](../README.md#cadgenbench) for coverage, attribution, and exclusions.
+
 ### Changed
 - Load `sharp` and `@vercel/blob` lazily and return a `CAPABILITY_UNAVAILABLE` envelope when an operation handler cannot be loaded, so an installation without optional or managed dependencies starts and reports the missing dependency instead of crashing
 - Moved the Chinese quick start, design records and license notices under `docs/`. The contributor guide now lives under `.github/`.
