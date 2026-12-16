@@ -101,6 +101,31 @@ Example `checks.json` for a 50 × 30 × 5 mm plate with one vertical through bor
 
 All constraints are optional. Sizes are XYZ extents in mm. Bore centers are XY offsets from the bounding box center. For projection comparisons add `"views":[{"plane":"xy","box":[0,0,1000,1000]}]` using the actual left, top, right and bottom of that view in thousandths of the image. Supported planes are xy, xz and yz. Missing sizes or usable views trigger review. A matching box cannot verify the entire drawing.
 
+To make overall dimensions a delivery requirement, pair the existing `size` tuple
+with explicit bilateral tolerances in mm:
+
+```json
+{"size":[80,null,4],"sizeToleranceMm":[0.2,null,0.05]}
+```
+
+At least one axis must have a positive nominal and tolerance. Unchecked axes must be
+`null` in both tuples. The gate measures the exported STEP B-rep along its own X/Y/Z
+axes, without triangulation, axis swapping, or selecting the orientation with the
+best match. It accepts inclusive nominal ± tolerance, records each evaluated axis
+under `diagnostics.stepReadback.dimensions`, and does not apply the old 0.5 mm STL
+diagnostic tolerance in this mode. If an extent is outside tolerance or the STEP
+measurement cannot be established, the CLI fails without delivering an output
+directory; the JSON error details distinguish mismatch from inconclusive evidence.
+Without explicit tolerances, legacy diagnostic-only behavior is unchanged.
+An extent pass still requires review of drawing registration, local dimensions,
+features, and conformity; it is not acceptance of the full drawing.
+This strict host contract requires `--source` (or inline/source-path input via
+the SDK); AgentSCAD rejects host constraints on the model-only drawing path
+before contacting a provider. Anchor each nominal dimension and axis to the
+input drawing before use. The
+supplied tolerances are local acceptance criteria, not manufacturing tolerances
+and not CADGenBench scoring settings.
+
 To validate observations separately, run `agentscad drawing interpret plate.png --spec observations.json --json`.
 Example `observations.json`
 
@@ -120,7 +145,8 @@ agentscad step edit plate-build/model.step "Shrink the diameter of the largest b
 
 Build and edit require a new output directory. Defaults are the filename stem
 followed by `-build` or `-edit`. Results include model.step, model.stl and
-summary.json. Build adds model.scad. Review `reviewRequired` and the diagnostics
+summary.json. Build adds model.scad. For STEP editing only, `--no-preview` skips
+the STL rendition without skipping geometry verification. Review `reviewRequired` and the diagnostics
 before using a result. The checker reads the exported solid locally.
 Use trusted drawings because build executes generated OpenSCAD.
 
@@ -128,8 +154,15 @@ Without `--source`, build defaults to DeepSeek Flash with up to one repair. Set 
 `--model` to select another configured vision model. The same options apply
 to the optional visual fallback for ambiguous STEP edits, which sends part
 views and candidate dimensions to the provider only with `--vision`. Offline is the default.
-On `CLARIFICATION_REQUIRED`, inspect `errors[0].details.candidates` and retry with
-`--features 1` or `--features 0,1` using the returned IDs on the same input and instruction. STEP inspection runs locally. For planar faceted models, matching regular
+On `CLARIFICATION_REQUIRED`, use the reported conflict and any
+`errors[0].details.stepEditPreflight` findings to confirm the missing constraint.
+When the edit supports a feature-ID override, inspect
+`errors[0].details.candidates` and retry with IDs from the same source STEP.
+A failed native STEP plan is `PLAN_FAILED` (stage `plan`, exit 5);
+it does not indicate that a candidate was built or geometrically checked.
+A confirmed native planning conflict uses `CLARIFICATION_REQUIRED` (exit 10).
+An explicit candidate verification mismatch remains `VERIFICATION_FAILED`
+(stage `verify`). STEP inspection runs locally. For planar faceted models, matching regular
 openings with at least 12 sides on opposite faces are treated as possible
 bores. Their diameter uses the circumscribed circle. Resizing replaces that
 polygonal bore with a circular one. Inspect the reported facet count first. The CLI caches model results under

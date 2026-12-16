@@ -54,6 +54,7 @@ bun src/mcp/server.ts --workspace "$PWD" --profile cad-import
 | Read dimensions with vision | `cad_drawing_interpret` | `{"path":"plate.png","hint":"Dimensions in mm"}` |
 | Build from a trusted image | `cad_drawing_build` | `{"path":"plate.png","sourcePath":"plate.scad","constraints":{"size":[50,30,5]},"outputDirectory":"plate-build"}` |
 | Inspect a STEP solid offline | `cad_step_inspect` | `{"path":"part.step"}` |
+| Compare original circular transitions before drafting a plan | `cad_step_inspect` | `{"path":"part.step","circularTransitions":true}` |
 | Edit a bore offline | `cad_step_edit` | `{"path":"part.step","instruction":"Shrink the diameter of the largest bore by 5mm.","vision":false,"outputDirectory":"modified"}` |
 
 Pass `spec` or `specPath` to interpret locally. Supply `source` or `sourcePath` to build locally. Without these inputs the image may be sent to a provider. Build executes OpenSCAD.

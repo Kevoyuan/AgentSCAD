@@ -34,6 +34,29 @@ class BatchTest(unittest.TestCase):
         ):
             run.run(["agentscad", "export", "--json"])
 
+    def test_workspace_preserves_edit_verification_from_subprocess(self):
+        from workspace import workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "input").mkdir()
+            (root / "settings.json").write_text(json.dumps({
+                "editing": True, "model": None, "text": "test", "cache": str(root),
+                "vision": False, "repair": False,
+            }))
+            error = {"status": "INCONCLUSIVE", "reason": "invalid difference"}
+
+            def fail_edit(*_):
+                work = root / "work/input"
+                work.mkdir(parents=True)
+                (work / "verification-error.json").write_text(json.dumps(error))
+                raise ValueError("subprocess failed")
+
+            with patch.object(run, "sample", side_effect=fail_edit), self.assertRaises(ValueError):
+                workspace(root)
+            self.assertEqual(json.loads((root / "verification-error.json").read_text()), error)
+            self.assertFalse((root / "model.step").exists())
+
     def test_edit_timeout_reports_active_stage(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

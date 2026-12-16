@@ -1,5 +1,5 @@
 import { hostSource, invalidHost, readHostJson } from "./host-input";
-import { drawingSpec, hostConstraints } from "../contracts/operations";
+import { drawingSpec, hostConstraints, stepEditPlan } from "../contracts/operations";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -46,7 +46,7 @@ export async function localImport(
     });
   }
   const opts: Partial<
-    OperationInput<"drawing.build"> & OperationInput<"step.edit">
+    OperationInput<"drawing.build"> & OperationInput<"step.edit"> & OperationInput<"step.inspect">
   > = input;
   const scad = drawing ? await hostSource(opts, ctx) : undefined;
   const supplied = opts.spec || opts.specPath || opts.constraints || opts.constraintsPath;
@@ -54,8 +54,11 @@ export async function localImport(
   if ((opts.spec && opts.specPath) || (opts.constraints && opts.constraintsPath)) invalidHost("Choose inline data or a workspace file.");
   const spec = opts.specPath ? drawingSpec.safeParse(await readHostJson(opts.specPath, ctx)) : undefined;
   const constraints = opts.constraintsPath ? hostConstraints.safeParse(await readHostJson(opts.constraintsPath, ctx)) : undefined;
+  const parsedPlan = opts.planPath ? stepEditPlan.safeParse(await readHostJson(opts.planPath, ctx)) : undefined;
   if (spec && !spec.success) invalidHost("Invalid drawing spec: " + spec.error.message.slice(0, 300));
   if (constraints && !constraints.success) invalidHost("Invalid constraints: " + constraints.error.message.slice(0, 300));
+  if (parsedPlan && !parsedPlan.success) invalidHost("Invalid STEP plan: " + parsedPlan.error.message.slice(0, 300));
+  const stepPlan = opts.plan ?? parsedPlan?.data;
   const destination = inspect
     ? undefined
     : await resolveWorkspacePath(
@@ -128,6 +131,11 @@ export async function localImport(
         cache,
         vision: opts.vision === true,
         featureIds: opts.featureIds,
+        stepPlan,
+        materialSelfCheck: inspect && opts.materialSelfCheck === true,
+        circularTransitions: inspect && opts.circularTransitions === true,
+        stepPreview: opts.preview !== false,
+        retainReviewCandidate: opts.retainReviewCandidate === true,
         host: scad ? { scad, spec: opts.spec ?? spec?.data, constraints: opts.constraints ?? constraints?.data } : undefined,
         repair: opts.repair !== false,
       }),
@@ -146,34 +154,180 @@ export async function localImport(
       const missing =
         (error as NodeJS.ErrnoException).code === "ENOENT" ||
         String(error).includes("ModuleNotFoundError");
-      const conflict = await fs
-        .readFile(path.join(root, "error.json"), "utf8")
-        .catch(() => null);
-      const ambiguity = conflict ? JSON.parse(conflict) : undefined;
-      const message = missing
+      const ambiguityRaw = await fs.readFile(path.join(root, "error.json"), "utf8")
+        .then((text) => JSON.parse(text)).catch(() => null);
+      const ambiguity = Array.isArray(ambiguityRaw?.conflicts)
+        && ambiguityRaw.conflicts.every((value: unknown) => typeof value === "string")
+        ? ambiguityRaw : null;
+      const verificationRaw = await fs.readFile(path.join(root, "verification-error.json"), "utf8")
+        .then((text) => JSON.parse(text)).catch(() => null);
+      const verification = verificationRaw &&
+        ["INCONCLUSIVE", "MISMATCH"].includes(verificationRaw.status) &&
+        typeof verificationRaw.reason === "string" ? verificationRaw : null;
+      if (name === "step.edit" && opts.retainReviewCandidate && destination
+        && verification?.status === "INCONCLUSIVE") {
+        const review = await fs.readFile(path.join(root, "review.json"), "utf8")
+          .then((text) => JSON.parse(text)).catch(() => null);
+        if (review?.version === "step-review-candidate/1" && review.accepted === false
+          && review.reviewRequired === true && review.verificationStatus === "INCONCLUSIVE") {
+          const files = ["review.step", "review.json"];
+          await fs.mkdir(path.dirname(destination), { recursive: true });
+          stage = await fs.mkdtemp(destination + ".tmp-");
+          for (const file of files) {
+            await fs.copyFile(path.join(root, file), path.join(stage, file));
+          }
+          throwIfAborted(ctx);
+          await fs.rename(stage, destination);
+          stage = undefined;
+          const artifacts = await Promise.all(files.map((file) =>
+            artifactRefFor(ctx, path.extname(file).slice(1), path.join(destination, file))));
+          return {
+            status: "PARTIAL" as const,
+            result: { ...review, outputDirectory: await workspaceRelative(ctx, destination) },
+            llmCalls: await callCount(),
+            artifacts,
+            warnings: ["STEP retained for review only; the edit did not pass verification."],
+            errors: [{
+              code: "VERIFICATION_FAILED" as const,
+              stage: "verify" as const,
+              message: "INCONCLUSIVE: " + verification.reason,
+              details: { verificationStatus: verification.status, reviewCandidateRetained: true },
+              recoverable: true,
+            }],
+          };
+        }
+      }
+      const editTimings = name === "step.edit"
+        ? await fs.readFile(path.join(root, "step-edit-timings.json"), "utf8")
+          .then((text) => JSON.parse(text)).catch(() => null)
+        : null;
+      const nativeStage = typeof editTimings?.active === "string"
+        && /^[a-zA-Z0-9_]{1,96}$/.test(editTimings.active) ? editTimings.active : undefined;
+      const meshRaw = drawing
+        ? await fs.readFile(path.join(root, "drawing-preflight-error.json"), "utf8")
+          .then(text => text.length <= 16_384 ? JSON.parse(text) : null).catch(() => null)
+        : null;
+      const meshPreflight = meshRaw?.version === "step-mesh-preflight/1"
+        && ["MISMATCH", "INCONCLUSIVE"].includes(meshRaw.status)
+        && ["STEP_NO_SOLID", "STEP_OPEN_SHELL", "STEP_SOLID_COUNT_MISMATCH", "STEP_NESTED_SHELL_UNSUPPORTED"]
+          .includes(meshRaw.failure)
+        && Array.isArray(meshRaw.shellSamples) && meshRaw.shellSamples.length <= 8
+        && Array.isArray(meshRaw.edgeSamples) && meshRaw.edgeSamples.length <= 6
+        ? meshRaw : null;
+      const dimensionalRaw = drawing && scad
+        ? await fs.readFile(path.join(root, "drawing-dimension-error.json"), "utf8")
+          .then((text) => JSON.parse(text)).catch(() => null)
+        : null;
+      const dimensional = dimensionalRaw?.version === "step-brep-extents/1" &&
+        ["INCONCLUSIVE", "MISMATCH"].includes(dimensionalRaw.status) &&
+        typeof dimensionalRaw.reason === "string" ? dimensionalRaw : null;
+      const preflightRaw = name === "step.edit"
+        ? await fs.readFile(path.join(root, "source-preflight-error.json"), "utf8")
+          .then((text) => JSON.parse(text)).catch(() => null)
+        : null;
+      const sourcePreflight = preflightRaw?.version === "step-edit-source-preflight/1"
+        && Number.isSafeInteger(preflightRaw.solidCount) && preflightRaw.solidCount >= 0
+        && ((preflightRaw.failure === "STEP_SOURCE_SOLID_COUNT"
+          && preflightRaw.solidCount !== 1 && preflightRaw.kernelValid === null)
+          || (preflightRaw.failure === "STEP_SOURCE_INVALID_BREP"
+            && preflightRaw.solidCount === 1 && preflightRaw.kernelValid === false))
+        ? preflightRaw : null;
+      const editPreflightRaw = name === "step.edit"
+        ? await fs.readFile(path.join(root, "step-edit-intent-preflight.json"), "utf8")
+          .then((text) => JSON.parse(text)).catch(() => null)
+        : null;
+      const editPreflight = editPreflightRaw?.version === "step-edit-intent-preflight/1"
+        && ["needsClarification", "unsupportedOperation", "unsupportedGeometry", "eligible"]
+          .includes(editPreflightRaw.status)
+        && editPreflightRaw.executionStatus === "notRun"
+        && editPreflightRaw.candidateVerified === false
+        && typeof editPreflightRaw.reason === "string"
+        && (editPreflightRaw.message === undefined || typeof editPreflightRaw.message === "string")
+        && typeof editPreflightRaw.sourceSha256 === "string"
+        && /^[a-f0-9]{64}$/.test(editPreflightRaw.sourceSha256)
+        ? editPreflightRaw : null;
+      const sourceTrimRaw = name === "step.edit"
+        ? await fs.readFile(path.join(root, "source-trim-error.json"), "utf8")
+          .then((text) => JSON.parse(text)).catch(() => null)
+        : null;
+      const sourceTrim = sourceTrimRaw?.version === "step-source-trim/1"
+        && sourceTrimRaw.failure === "SOURCE_TRIM_INCONSISTENT"
+        && Array.isArray(sourceTrimRaw.findings) && sourceTrimRaw.findings.length > 0
+        ? sourceTrimRaw : null;
+      const stepEdit = name === "step.edit";
+      const planFailed = stepEdit && nativeStage === "plan" && !verification
+        && !sourcePreflight && !sourceTrim && !missing;
+      // An advisory describes an unexecuted plan. It cannot replace a recorded
+      // proof failure or an invalid source with a request for clarification.
+      const planClarification = planFailed && editPreflight?.status === "needsClarification";
+      const clarification = !missing && !sourcePreflight && !sourceTrim && !verification
+        && (ambiguity !== null || planClarification);
+      const sourceMessage = sourcePreflight?.failure === "STEP_SOURCE_SOLID_COUNT"
+        ? `Source STEP contains ${sourcePreflight.solidCount} solids; editing requires one solid.`
+        : "Source STEP contains one solid, but the CAD kernel reports an invalid B-rep; no edit was attempted.";
+      const message = sourcePreflight
+        ? sourceMessage
+        : sourceTrim
+        ? "Source STEP has inconsistent trimming at a protected perpendicular bore; no edit was delivered."
+        : missing
         ? "Install the Python dependencies in README or set AGENTSCAD_CAD_PYTHON."
-        : conflict
-          ? ambiguity.conflicts.join(" · ") ||
-            "No visual target selected."
-          : String(error).trim().split("\n").at(-1)?.slice(0, 500) ||
-            "CAD import failed.";
+        : clarification
+          ? ambiguity?.conflicts.join(" · ") || editPreflight?.message ||
+            "No unambiguous target selected."
+          : verification
+            ? `${verification.status}: ${verification.reason}`
+            : dimensional
+              ? "STEP_DIMENSION_" + dimensional.status + ": " + dimensional.reason
+              : String(error).trim().split("\n").at(-1)?.slice(0, 500) ||
+                "CAD import failed.";
+      // Preserve the public error category and expose a stable, bounded reason
+      // for host agents; never promote arbitrary renderer text into a code.
+      const drawingFailure = drawing && scad
+        ? /^ValueError: (?:EXPORT_FAILED: )?(STEP_(?:NO_SOLID|NO_SHELL|NESTED_SHELL_UNSUPPORTED|SOLID_COUNT_MISMATCH|INVALID_BREP|OPEN_SHELL|PREVIEW_FAILED|UNMESHED_FACE|TOPOLOGY_UNKNOWN)|COMPILE_FAILED|RENDER_FAILED|RENDER_TIMEOUT|EXPORT_FAILED):/.exec(message)?.[1]
+        : undefined;
       return {
         result: null,
         llmCalls: await callCount(),
-        status: conflict
+        status: clarification
           ? ("CLARIFICATION_REQUIRED" as const)
           : ("FAILED" as const),
         errors: [
           {
             code: missing
               ? ("MISSING_DEPENDENCY" as const)
-              : conflict
+              : clarification
                 ? ("CLARIFICATION_REQUIRED" as const)
-                : ("VERIFICATION_FAILED" as const),
-            stage: "drawing" as const,
-            ...(ambiguity?.candidates ? { details: { candidates: ambiguity.candidates } } : {}),
+                : planFailed ? ("PLAN_FAILED" as const) : ("VERIFICATION_FAILED" as const),
+            stage: sourcePreflight || sourceTrim || (stepEdit && nativeStage === "import") ? ("input" as const)
+              : !stepEdit ? ("drawing" as const)
+                : verification ? ("verify" as const)
+                  : planFailed || clarification ? ("plan" as const) : ("runtime" as const),
+            details: {
+              ...(nativeStage ? { nativeStage } : {}),
+              ...(editPreflight ? { stepEditPreflight: editPreflight } : {}),
+              ...(sourcePreflight ? { sourcePreflight }
+              : sourceTrim ? { sourceTrim }
+              : clarification && ambiguity?.candidates ? {
+                candidates: ambiguity.candidates,
+                ...(ambiguity.boreRelations?.version === "step-bore-relations/1"
+                  ? { boreRelations: ambiguity.boreRelations } : {}),
+              }
+              : verification ? { verificationStatus: verification.status }
+              : meshPreflight ? {
+                drawingFailure: meshPreflight.failure,
+                measurementStage: "pre_step_export",
+                stepPreflight: meshPreflight,
+              } : dimensional ? {
+                drawingFailure: "STEP_DIMENSION_" + dimensional.status,
+                measurementStage: "step_readback",
+                dimensionalAcceptance: dimensional,
+              } : drawingFailure ? { drawingFailure } : {}),
+            },
             message,
-            ...(drawing && !scad ? { suggestions: ["Supply source or sourcePath (--source part.scad) to build locally without a provider."] } : {}),
+            ...(editPreflight ? { suggestions: ["STEP preflight: " + (
+              typeof editPreflight.message === "string" ? editPreflight.message : editPreflight.reason
+            )] }
+              : drawing && !scad ? { suggestions: ["Supply source or sourcePath (--source part.scad) to build locally without a provider."] } : {}),
             recoverable: true,
           },
         ],
@@ -183,10 +337,30 @@ export async function localImport(
       await fs.readFile(path.join(root, "summary.json"), "utf8"),
     );
     const llmCalls = await callCount();
-    if (!destination) return { result, llmCalls };
+    const previewUnavailable = !drawing
+      && result.diagnostics?.stepReadbackGate?.previewMeshing?.status === "unavailable";
+    const nativeWarnings: unknown = result.diagnostics?.warnings;
+    const volumeAdvisory = name === "step.edit" && Array.isArray(nativeWarnings)
+      && nativeWarnings.some((entry) => entry?.code === "WHOLE_VOLUME_DRIFT");
+    const relocationDrift = name === "step.edit" && Array.isArray(nativeWarnings)
+      ? nativeWarnings.find((entry) => entry?.code === "RELOCATION_WHOLE_VOLUME_DRIFT")
+      : undefined;
+    const warnings = [
+      ...(relocationDrift ? [
+        "Bore relocation verified by oriented trims and directed material; whole-volume residual "
+        + String(relocationDrift.signedResidualMm3) + " mm³ exceeds "
+        + String(relocationDrift.strictLimitMm3) + " mm³. See summary.json.",
+      ] : []),
+      ...(volumeAdvisory ? [
+        "STEP geometry verified; whole-volume residual is within the no-edit allowance. See summary.json.",
+      ] : []),
+      ...(result.reviewRequired ? ["Review the detected constraints and conflicts in summary.json."] : []),
+      ...(previewUnavailable ? ["STEP verified, but the optional STL preview is unavailable. See summary.json."] : []),
+    ];
+    if (!destination) return { result, llmCalls, warnings };
     const names = [
       "model.step",
-      "model.stl",
+      ...(drawing || (opts.preview !== false && !previewUnavailable) ? ["model.stl"] : []),
       "summary.json",
       ...(drawing ? ["model.scad"] : []),
     ];
@@ -213,9 +387,7 @@ export async function localImport(
       },
       artifacts,
       llmCalls,
-      warnings: result.reviewRequired
-        ? ["Review the detected constraints and conflicts in summary.json."]
-        : [],
+      warnings,
     };
   } finally {
     if (stage) await fs.rm(stage, { recursive: true, force: true });

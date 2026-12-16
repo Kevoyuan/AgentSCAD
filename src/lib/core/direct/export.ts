@@ -11,7 +11,7 @@ import {
 } from "@/lib/core/contracts";
 import type { OperationOutcome } from "@/lib/core/handler";
 import { workspaceRelative } from "@/lib/core/workspace/paths";
-import { compareStepToMesh, parseStl, parseStep, weldMesh, writeStepFromStl } from "@/lib/core/step";
+import { compareStepToMesh, parseStl, parseStep, StepWriteError, weldMesh, writeStepFromStl } from "@/lib/core/step";
 import { renderBinaryStlPreview } from "@/lib/tools/stl-preview";
 import { usesOpenScadWasm } from "@/lib/tools/openscad-backend";
 import { collectOpenScadWarnings } from "@/lib/tools/scad-renderer";
@@ -122,19 +122,24 @@ export async function exportHandler(
           details = { triangles: triangleCount };
         } else if (format === "step") {
           const step = writeStepFromStl(stlBuffer, {
+            closedSolids: input.stepClosedSolids,
+            compactPlanarPairs: process.env.AGENTSCAD_COMPACT_STEP === "1",
             schema: input.stepSchema ?? "AP214",
             ...(input.productName ? { productName: input.productName } : {}),
           });
-          await fs.writeFile(target, step.step, "utf8");
           const parsed = parseStep(step.step);
           const welded = weldMesh(parseStl(stlBuffer), step.weldToleranceMm);
           const differences = parsed.ok ? compareStepToMesh(parsed, welded) : [];
           const consistent = parsed.ok && differences.length === 0;
           details = {
+            ...(step.preflight ? { stepPreflight: step.preflight } : {}),
             schema: step.schema,
             representation: step.representation,
             closedShells: step.closedShellCount,
             openShells: step.openShellCount,
+            solidCount: step.solidCount,
+            voidCount: step.voidCount,
+            ...(step.voidCount > 0 ? { materialVolumeMm3: step.materialVolumeMm3 } : {}),
             faces: step.faceCount,
             vertices: step.vertexCount,
             triangles: step.triangleCount,
@@ -150,7 +155,7 @@ export async function exportHandler(
             id: "export:step",
             status: consistent ? "PASS" : "FAIL",
             reason: consistent
-              ? "The written STEP file read back with the same shells, faces and bounds as the welded mesh."
+              ? "The written STEP file matched the welded mesh on readback (shells, faceted geometry and bounds)."
               : "The written STEP file did not read back consistently with the welded mesh.",
             scope,
             details,
@@ -163,7 +168,9 @@ export async function exportHandler(
               recoverable: true,
               details: { errors: parsed.errors.slice(0, 20), differences: differences.slice(0, 20) },
             });
+            continue; // An inconsistent STEP must never be published.
           }
+          await fs.writeFile(target, step.step, "utf8");
         } else {
           const output = await exportWithOpenScad(scadPath, target, input.definitions, ctx.signal);
           formatWarnings = collectOpenScadWarnings(output);
@@ -190,12 +197,16 @@ export async function exportHandler(
         }
       } catch (error) {
         const structured = toAgentScadError(error, "export");
-        errors.push(structured.toShape());
+        const preflight = error instanceof StepWriteError ? error.preflight : undefined;
+        errors.push({
+          ...structured.toShape(),
+          ...(preflight ? { details: { measurementStage: "pre_step_export", stepPreflight: preflight } } : {}),
+        });
         evidence.push({
           id: "export:" + format,
-          status: "ERROR",
+          status: preflight ? (preflight.status === "MISMATCH" ? "FAIL" : "NOT_RUN") : "ERROR",
           reason: structured.message,
-          scope,
+          scope: preflight ? "Welded mesh and cavity plan before STEP serialization; no native readback." : scope,
         });
       }
     }

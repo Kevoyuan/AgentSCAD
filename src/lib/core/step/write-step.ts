@@ -2,18 +2,23 @@ import { createHash } from "node:crypto";
 import type { TriangleMesh, Vec3 } from "@/lib/geometry/stl-mesh";
 import { StepInputError, StepWriteError } from "./errors";
 import { formatReal, stepString, wrapEntity } from "./format";
+import { planarLoops } from "./planar-pairs";
 import { parseStl } from "./stl";
-import { analyzeShells, type ShellTopology } from "./topology";
+import { prepareStep, type StepPreflight } from "./step-preflight";
 import { weldMesh, type WeldedMesh } from "./weld";
 
-export const STEP_WRITER_VERSION = "agentscad-step-writer/1.1";
+export const STEP_WRITER_VERSION = "agentscad-step-writer/1.3";
 export const DEFAULT_MAX_TRIANGLES = 200_000;
 export const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
 
 export type StepSchema = "AP214" | "AP203";
-export type StepRepresentation = "faceted_brep" | "shell_based_surface_model" | "mixed";
+export type StepRepresentation = "advanced_brep" | "faceted_brep" | "shell_based_surface_model" | "mixed";
 
 export interface StepWriteOptions {
+  /** Opt-in material contract. Default export still permits surface models. */
+  closedSolids?: "any" | number;
+  /** Only unambiguously planar, strictly convex paired facets in closed shells. */
+  compactPlanarPairs?: boolean;
   schema?: StepSchema;
   productName?: string;
   description?: string;
@@ -25,6 +30,7 @@ export interface StepWriteOptions {
 }
 
 export interface StepWriteResult {
+  preflight?: StepPreflight;
   step: string;
   bytes: number;
   sha256: string;
@@ -33,6 +39,9 @@ export interface StepWriteResult {
   units: "mm";
   shellCount: number;
   closedShellCount: number;
+  solidCount: number;
+  voidCount: number;
+  materialVolumeMm3: number;
   openShellCount: number;
   faceCount: number;
   vertexCount: number;
@@ -98,8 +107,9 @@ function refList(ids: readonly number[]): string {
 /**
  * Write an ISO 10303-21 file for a welded mesh.
  *
- * Closed shells become `FACETED_BREP` solids in a
- * `FACETED_BREP_SHAPE_REPRESENTATION`. Open or non-manifold shells become
+ * Isolated closed shells become `FACETED_BREP` solids. A file with proven
+ * voids uses the advanced edge/face form and `BREP_WITH_VOIDS`; closed
+ * void shells are not emitted as independent solids. Non-manifold shells become
  * `OPEN_SHELL` items of a `SHELL_BASED_SURFACE_MODEL`, because a solid cannot
  * be claimed for them. Each face is a planar `FACE_SURFACE` bounded by a
  * `POLY_LOOP`; coplanar faces share one `PLANE`.
@@ -116,7 +126,10 @@ export function writeStepFromWelded(welded: WeldedMesh, options: StepWriteOption
     );
   }
 
-  const topology: ShellTopology = analyzeShells(welded);
+  const { topology, partPlan, preflight } = prepareStep(welded, options.closedSolids);
+  const voidCount = partPlan.reduce((count, solid) => count + solid.voids.length, 0);
+  const advanced = voidCount > 0;
+  const materialVolumeMm3 = partPlan.reduce((volume, solid) => volume + solid.materialVolumeMm3, 0);
   const schema = options.schema ?? "AP214";
   const productName = (options.productName ?? "agentscad-part").trim().slice(0, 64) || "agentscad-part";
   const timestamp = options.timestamp ?? new Date().toISOString().replace(/\.\d{3}Z$/, "");
@@ -151,7 +164,7 @@ export function writeStepFromWelded(welded: WeldedMesh, options: StepWriteOption
   const placement = builder.add(`AXIS2_PLACEMENT_3D('',#${origin},#${zAxis},#${xAxis})`);
 
   const vertices = welded.vertices;
-  const triangles = welded.triangles;
+
   const pointIds = new Int32Array(welded.vertexCount);
   for (let index = 0; index < welded.vertexCount; index += 1) {
     pointIds[index] = builder.add(
@@ -172,32 +185,56 @@ export function writeStepFromWelded(welded: WeldedMesh, options: StepWriteOption
   const planeCache = new Map<string, number>();
   const vertex = (index: number): Vec3 => [vertices[index * 3], vertices[index * 3 + 1], vertices[index * 3 + 2]];
 
-  const solidIds: number[] = [];
+  // ADVANCED_FACE requires topological edges (not a faceted POLY_LOOP).
+  // Adjacent faces refer to the same EDGE_CURVE via opposite oriented uses.
+  const topologicalVertices = new Map<number, number>();
+  const topologicalEdges = new Map<string, number>();
+  const topologicalVertex = (i: number): number => {
+    let v = topologicalVertices.get(i);
+    if (v === undefined) {
+      v = builder.add(`VERTEX_POINT('',#${pointIds[i]})`);
+      topologicalVertices.set(i, v);
+    }
+    return v;
+  };
+  const advancedLoop = (vertices: number[]): number => {
+    const uses = vertices.map((from, i) => {
+      const to = vertices[(i + 1) % vertices.length];
+      const [a, b] = from < to ? [from, to] : [to, from];
+      const key = `${a}_${b}`;
+      let edge = topologicalEdges.get(key);
+      if (edge === undefined) {
+        const direction = directionId(unit(subtract(vertex(b), vertex(a)), "Edge"));
+        const vector = builder.add(`VECTOR('',#${direction},1.)`);
+        const line = builder.add(`LINE('',#${pointIds[a]},#${vector})`);
+        edge = builder.add(`EDGE_CURVE('',#${topologicalVertex(a)},#${topologicalVertex(b)},#${line},.T.)`);
+        topologicalEdges.set(key, edge);
+      }
+      return builder.add(`ORIENTED_EDGE('',*,*,#${edge},${from === a ? ".T." : ".F."})`);
+    });
+    return builder.add(`EDGE_LOOP('',(${refList(uses)}))`);
+  };
+
+  const closedShellIds = new Map<number, number>();
   const openShellIds: number[] = [];
   let faceCount = 0;
   let reorientedShellCount = 0;
 
-  for (const shell of topology.shells) {
+  for (const [shellIndex, shell] of topology.shells.entries()) {
+    const useAdvancedFace = advanced && shell.kind === "closed";
     const flip = shell.orientation === "inward";
     if (flip) reorientedShellCount += 1;
     const faceIds: number[] = [];
 
-    for (const triangle of shell.triangles) {
-      const i0 = triangles[triangle * 3];
-      let i1 = triangles[triangle * 3 + 1];
-      let i2 = triangles[triangle * 3 + 2];
-      if (flip) {
-        const swap = i1;
-        i1 = i2;
-        i2 = swap;
-      }
+    for (const loopVertices of planarLoops(welded, shell, options.compactPlanarPairs === true)) {
+      const [i0, i1, i2] = loopVertices;
       const p0 = vertex(i0);
       const p1 = vertex(i1);
       const p2 = vertex(i2);
       const edge1 = subtract(p1, p0);
       const edge2 = subtract(p2, p0);
-      const normal = unit(cross(edge1, edge2), `Triangle ${triangle}`);
-      const reference = unit(edge1, `Triangle ${triangle}`);
+      const normal = unit(cross(edge1, edge2), `Face ${faceIds.length}`);
+      const reference = unit(edge1, `Face ${faceIds.length}`);
       const offset = normal[0] * p0[0] + normal[1] * p0[1] + normal[2] * p0[2];
       // Faces on one plane share a PLANE. The key resolution is far below the
       // declared uncertainty, so a shared plane never moves a vertex measurably.
@@ -208,24 +245,33 @@ export function writeStepFromWelded(welded: WeldedMesh, options: StepWriteOption
         plane = builder.add(`PLANE('',#${axis})`);
         planeCache.set(planeKey, plane);
       }
-      const loop = builder.add(`POLY_LOOP('',(#${pointIds[i0]},#${pointIds[i1]},#${pointIds[i2]}))`);
+      const loop = useAdvancedFace ? advancedLoop(loopVertices) :
+        builder.add(`POLY_LOOP('',(#${loopVertices.map(i => pointIds[i]).join(',#')}))`);
       const bound = builder.add(`FACE_OUTER_BOUND('',#${loop},.T.)`);
-      faceIds.push(builder.add(`FACE_SURFACE('',(#${bound}),#${plane},.T.)`));
+      faceIds.push(builder.add(`${useAdvancedFace ? "ADVANCED_FACE" : "FACE_SURFACE"}('',(#${bound}),#${plane},.T.)`));
     }
 
     faceCount += faceIds.length;
     if (shell.kind === "closed") {
-      const closedShell = builder.add(`CLOSED_SHELL('',(${refList(faceIds)}))`);
-      solidIds.push(builder.add(`FACETED_BREP(${stepString(productName)},#${closedShell})`));
+      closedShellIds.set(shellIndex, builder.add(`CLOSED_SHELL('',(${refList(faceIds)}))`));
     } else {
       openShellIds.push(builder.add(`OPEN_SHELL('',(${refList(faceIds)}))`));
     }
   }
 
+  const solidIds = partPlan.map(solid => {
+    const outer = closedShellIds.get(solid.outer)!;
+    if (solid.voids.length === 0) {
+      return builder.add(`${advanced ? "MANIFOLD_SOLID_BREP" : "FACETED_BREP"}(${stepString(productName)},#${outer})`);
+    }
+    const voidRefs = solid.voids.map(i =>
+      builder.add(`ORIENTED_CLOSED_SHELL('',*,#${closedShellIds.get(i)!},.F.)`));
+    return builder.add(`BREP_WITH_VOIDS(${stepString(productName)},#${outer},(${refList(voidRefs)}))`);
+  });
   const representations: number[] = [];
   if (solidIds.length > 0) {
     representations.push(builder.add(
-      `FACETED_BREP_SHAPE_REPRESENTATION('',(#${placement},${refList(solidIds)}),#${context})`,
+      `${advanced ? "ADVANCED_BREP_SHAPE_REPRESENTATION" : "FACETED_BREP_SHAPE_REPRESENTATION"}('',(#${placement},${refList(solidIds)}),#${context})`,
     ));
   }
   if (openShellIds.length > 0) {
@@ -247,6 +293,9 @@ export function writeStepFromWelded(welded: WeldedMesh, options: StepWriteOption
   const limitations = [
     "The STEP geometry is a faceted B-rep tessellated from the STL mesh. Planar and cylindrical surfaces are not analytic surfaces.",
   ];
+  if (faceCount < welded.triangleCount) {
+    limitations.push(`${welded.triangleCount - faceCount} exact coplanar triangle pairs were emitted as convex quadrilaterals.`);
+  }
   if (topology.openShellCount > 0) {
     limitations.push(
       `${topology.openShellCount} shell(s) are not closed 2-manifolds and are exported as open surface models, not solids.`,
@@ -258,11 +307,18 @@ export function writeStepFromWelded(welded: WeldedMesh, options: StepWriteOption
   if (welded.droppedDegenerate > 0) {
     limitations.push(`${welded.droppedDegenerate} degenerate triangle(s) were dropped before export.`);
   }
+  if (welded.reconciledCollinearSeams) {
+    limitations.push(`${welded.reconciledCollinearSeams} collinear seam(s) were reconciled by exact edge subdivision.`);
+  }
+  if (voidCount > 0) {
+    limitations.push(`${voidCount} enclosed rectangular void(s) were verified and represented with reversed shell uses.`);
+  }
   if (reorientedShellCount > 0) {
     limitations.push(`${reorientedShellCount} closed shell(s) had inward winding and were re-oriented outward.`);
   }
 
   return {
+    ...(preflight ? { preflight } : {}),
     step,
     bytes,
     sha256: createHash("sha256").update(step, "utf8").digest("hex"),
@@ -270,11 +326,14 @@ export function writeStepFromWelded(welded: WeldedMesh, options: StepWriteOption
     representation: solidIds.length > 0 && openShellIds.length > 0
       ? "mixed"
       : solidIds.length > 0
-        ? "faceted_brep"
+        ? advanced ? "advanced_brep" : "faceted_brep"
         : "shell_based_surface_model",
     units: "mm",
     shellCount: topology.shells.length,
     closedShellCount: topology.closedShellCount,
+    solidCount: solidIds.length,
+    voidCount,
+    materialVolumeMm3,
     openShellCount: topology.openShellCount,
     faceCount,
     vertexCount: welded.vertexCount,

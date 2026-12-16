@@ -1,5 +1,6 @@
 import type { TriangleMesh } from "@/lib/geometry/stl-mesh";
 import { StepInputError } from "./errors";
+import { reconcileCollinearSeams } from "./collinear-seams";
 
 export interface WeldedMesh {
   /** Unique vertices, three coordinates each, in first-seen order. */
@@ -8,8 +9,9 @@ export interface WeldedMesh {
   /** Three vertex indices per kept triangle. */
   triangles: Int32Array;
   triangleCount: number;
-  /** Triangles that collapsed to fewer than three distinct vertices. */
+  /** Facets with repeated vertices after welding or zero geometric area. */
   droppedDegenerate: number;
+  reconciledCollinearSeams?: number;
   toleranceMm: number;
 }
 
@@ -114,18 +116,34 @@ export function weldMesh(mesh: TriangleMesh, toleranceMm?: number): WeldedMesh {
   }
 
   const kept: number[] = [];
+  const seams: [number, number, number][] = [];
   let droppedDegenerate = 0;
   for (let triangle = 0; triangle < triangleCount; triangle += 1) {
     const a = indices[triangle * 3];
     const b = indices[triangle * 3 + 1];
     const c = indices[triangle * 3 + 2];
-    if (a === b || b === c || a === c) {
+    // Distinct welded vertices can still be collinear. A zero-area facet
+    // has no STEP plane; discard it before shell analysis so its edges
+    // cannot make an otherwise open surface appear closed. Avoid an area
+    // threshold: arbitrarily narrow nonzero facets can carry topology.
+    const abx = xs[b] - xs[a];
+    const aby = ys[b] - ys[a];
+    const abz = zs[b] - zs[a];
+    const acx = xs[c] - xs[a];
+    const acy = ys[c] - ys[a];
+    const acz = zs[c] - zs[a];
+    const collinear = aby * acz - abz * acy === 0
+      && abz * acx - abx * acz === 0
+      && abx * acy - aby * acx === 0;
+    if (a === b || b === c || a === c || collinear) {
+      if (a !== b && b !== c && a !== c) seams.push([a, b, c]);
       droppedDegenerate += 1;
       continue;
     }
     kept.push(a, b, c);
   }
 
+  const seamResult = reconcileCollinearSeams(kept, seams, (vertex, axis) => [xs, ys, zs][axis][vertex]);
   const vertices = new Float64Array(xs.length * 3);
   for (let index = 0; index < xs.length; index += 1) {
     vertices[index * 3] = xs[index];
@@ -136,9 +154,10 @@ export function weldMesh(mesh: TriangleMesh, toleranceMm?: number): WeldedMesh {
   return {
     vertices,
     vertexCount: xs.length,
-    triangles: Int32Array.from(kept),
-    triangleCount: kept.length / 3,
+    triangles: Int32Array.from(seamResult.triangles),
+    triangleCount: seamResult.triangles.length / 3,
     droppedDegenerate,
+    reconciledCollinearSeams: seamResult.repaired,
     toleranceMm: tolerance,
   };
 }

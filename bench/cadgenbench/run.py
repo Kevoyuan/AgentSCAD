@@ -16,6 +16,15 @@ from measure import constraints, measure
 
 CLI = ["bun", "src/cli/agentscad.ts"]
 MODEL = ["bun", "bench/cadgenbench/model.ts"]
+DRAWING_TOPOLOGY_VERSION = "drawing-step-shells/4"
+
+
+class DrawingPreflightError(ValueError):
+    """Preserve the writer's measured failure across the CLI subprocess."""
+
+    def __init__(self, message, evidence):
+        super().__init__(message)
+        self.evidence = evidence
 
 
 def run(cmd, timeout=120):
@@ -30,6 +39,13 @@ def run(cmd, timeout=120):
                     messages = []
                     for error in errors[:3]:
                         details = error.get("details") or {}
+                        preflight = details.get("stepPreflight") if isinstance(details, dict) else None
+                        if (error.get("code") == "EXPORT_FAILED" and isinstance(preflight, dict)
+                                and preflight.get("version") == "step-mesh-preflight/1"
+                                and preflight.get("status") in ("MISMATCH", "INCONCLUSIVE")
+                                and all(type(preflight.get(k)) is int and preflight[k] >= 0
+                                        for k in ("openShells", "closedShells"))):
+                            raise DrawingPreflightError(str(error["message"])[:800], preflight)
                         causes = details.get("errors", []) if isinstance(details, dict) else []
                         causes = causes if isinstance(causes, list) else []
                         line = ": ".join(str(error[k]) for k in ("code", "message") if error.get(k))
@@ -61,15 +77,55 @@ def cached(path, cmd):
     return json.loads(path.read_text())["result"]
 
 
+def _drawing_step_details(response):
+    """Use the writer's shell inventory; consistent export can be a surface."""
+    try:
+        envelope = json.loads(response)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("STEP_TOPOLOGY_UNKNOWN: invalid export response") from exc
+    payload = envelope.get("result") if isinstance(envelope, dict) else None
+    formats = payload.get("formats") if isinstance(payload, dict) else None
+    if not isinstance(formats, list):
+        raise ValueError("STEP_TOPOLOGY_UNKNOWN: missing export formats")
+    steps = [row for row in formats if isinstance(row, dict) and row.get("format") == "step"]
+    details = steps[0].get("details") if len(steps) == 1 else None
+    keys = ("closedShells", "openShells")
+    if not isinstance(details, dict) or any(
+        type(details.get(key)) is not int or details[key] < 0 for key in keys
+    ):
+        raise ValueError("STEP_TOPOLOGY_UNKNOWN: missing export shell counts")
+    return details
+
+
+def drawing_step_topology(response):
+    details = _drawing_step_details(response)
+    return {key: details[key] for key in ("closedShells", "openShells")}
+
+
+def _single_material_with_voids(details):
+    """Native writer/readback proved shell ownership, not just shell count."""
+    count = details.get("voidCount")
+    solids = details.get("solidCount")
+    readback = details.get("readBack")
+    if (type(count) is int and count > 0 and type(solids) is int and solids == 1
+        and details["closedShells"] == count + 1 and details["openShells"] == 0
+        and details.get("representation") == "advanced_brep"
+        and isinstance(readback, dict) and readback.get("consistent") is True):
+        return count
+    return 0
+
+
 def evaluate(folder, source, image, target):
     folder.mkdir()
     (folder / "model.scad").write_text(source)
+    topology = None
+    preflight = None
     try:
         if re.search(
             r"\b(include|use|import\w*|surface)\b", re.sub(r"//[^\n]*", "", source)
         ):
             raise ValueError("External references rejected")
-        run(
+        exported = run(
             CLI
             + [
                 "export",
@@ -78,6 +134,8 @@ def evaluate(folder, source, image, target):
                 str(folder),
                 "--format",
                 "stl,step",
+                "--step-closed-solids",
+                str(target.get("expectedSolidCount", "any")),
                 "--out",
                 "artifacts",
                 "--name",
@@ -87,9 +145,34 @@ def evaluate(folder, source, image, target):
                 "--json",
             ]
         )
-        report = measure(folder / "artifacts/output.stl", image, target, folder)
+        details = _drawing_step_details(exported)
+        preflight = details.get("stepPreflight")
+        topology = {key: details[key] for key in ("closedShells", "openShells")}
+        if not topology["closedShells"] or topology["openShells"]:
+            code = "STEP_NO_SOLID" if not topology["closedShells"] else "STEP_OPEN_SHELL"
+            raise ValueError(
+                f"{code}: {topology['closedShells']} closed and {topology['openShells']} open "
+                "shells. Resolve open boundaries or non-manifold joins in the source; "
+                "do not discard entire shells."
+            )
+        cavity_count = _single_material_with_voids(details)
+        report = measure(
+            folder / "artifacts/output.stl", image, target, folder,
+            expected_boundary_count=(cavity_count + 1 if cavity_count else 1),
+        )
+        if cavity_count:
+            report["stepMaterial"] = {"solidCount": 1, "voidCount": cavity_count}
+    except DrawingPreflightError as exc:
+        preflight = exc.evidence
+        topology = {key: preflight[key] for key in ("closedShells", "openShells")}
+        report = {"failure": str(exc)}
     except (ValueError, subprocess.TimeoutExpired) as exc:
         report = {"failure": str(exc)}
+    if preflight is not None:
+        report["stepPreflight"] = preflight
+    report["stepTopologyVersion"] = DRAWING_TOPOLOGY_VERSION
+    if topology is not None:
+        report["stepTopology"] = topology
     save(folder / "report.json", report)
     return report
 
@@ -117,6 +200,8 @@ def editing_sample(args, directory, request):
     )
     if getattr(args, "feature_ids", None):
         save(trial / "feature-ids.json", args.feature_ids)
+    if getattr(args, "step_plan", None):
+        save(trial / "edit-plan.json", args.step_plan)
     try:
         run(
             [
@@ -136,11 +221,40 @@ def editing_sample(args, directory, request):
     except subprocess.TimeoutExpired as exc:
         timing = trial / "timings.json"
         stage = json.loads(timing.read_text())["active"] if timing.exists() else "import"
-        raise ValueError(f"STEP edit timed out after {exc.timeout}s during {stage}") from exc
+        reason = f"STEP edit timed out after {exc.timeout}s during {stage}"
+        from edit import EPS
+        from review_checkpoint import pending_readback_checkpoint
+
+        if pending_readback_checkpoint(trial, EPS) is not None:
+            save(trial / "verification-error.json", {"status": "INCONCLUSIVE", "reason": reason})
+        raise ValueError(reason) from exc
     step = trial / "output.step"
-    gate = run([sys.executable, str(args.check), str(step)], timeout=300)
+    check = [sys.executable, str(args.check)]
+    builtin = Path(args.check).resolve() == Path(__file__).with_name("workspace.py").resolve()
+    if builtin:
+        check.append("--step-without-preview")
+    gate = run([*check, str(step)], timeout=300)
     (trial / "gate.txt").write_text(gate)
     report = json.loads((trial / "report.json").read_text())
+    # Native warnings can precede the built-in checker's final JSON line.
+    # External benchmark checkers may emit arbitrary text and are unchanged.
+    try:
+        topology = json.loads(gate.rstrip().split("\n")[-1])
+    except json.JSONDecodeError:
+        topology = None
+    if isinstance(topology, dict) and topology.get("version") == "native-step-solid-count/1":
+        if builtin and getattr(args, "step_preview", True):
+            try:
+                raw = run([sys.executable, str(args.check), "--step-preview-only", str(step)], timeout=45)
+                meshing = json.loads(raw.rstrip().split("\n")[-1])
+                preview = step.with_suffix(".preview.stl")
+                if (not isinstance(meshing, dict) or meshing.get("missingFaces") != []
+                        or not preview.is_file() or preview.stat().st_size <= 84):
+                    raise ValueError("STEP preview worker did not produce a complete mesh")
+                topology["previewMeshing"] = {"status": "ready", "evidence": meshing}
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                topology["previewMeshing"] = {"status": "unavailable", "reason": str(exc)}
+        report["stepReadbackGate"] = topology
     visual = report.get("visualSelection")
     review = bool(
         visual and (visual["conflicts"] or visual["response"]["result"]["conflicts"])
@@ -268,6 +382,10 @@ def sample(args, directory):
             "validity": "PASS",
         }
     detail = "; ".join(" ".join(failure.split()) for failure in failures)[:750]
+    # Do not blame an earlier preflight if a later candidate reached readback.
+    if all(report.get("stepPreflight", {}).get("failure") for report, _ in candidates):
+        last = candidates[-1][0]
+        raise DrawingPreflightError(last["failure"], last["stepPreflight"])
     raise ValueError(f"No valid candidate in {trial}" + (f": {detail}" if detail else ""))
 
 

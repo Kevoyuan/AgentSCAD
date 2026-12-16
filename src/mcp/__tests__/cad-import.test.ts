@@ -29,7 +29,10 @@ test("local CAD import advertises the four tools and enforces the workspace", as
       expect(byName.get(name)?.annotations?.openWorldHint).toBe(name !== "cad_step_inspect");
     }
     expect(byName.get("cad_step_edit")?.description).toContain("Offline by default");
+    expect(byName.get("cad_step_edit")?.inputSchema.properties).toHaveProperty("plan");
     expect(byName.get("cad_step_inspect")?.annotations?.readOnlyHint).toBe(true);
+    expect(byName.get("cad_step_inspect")?.inputSchema.properties).toHaveProperty("circularTransitions");
+    expect(byName.get("cad_step_edit")?.inputSchema.properties).not.toHaveProperty("circularTransitions");
     const result = await client.callTool({ name: "cad_step_inspect", arguments: { path: "../outside.step" } });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("PATH_OUTSIDE_WORKSPACE");

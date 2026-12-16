@@ -261,6 +261,84 @@ describe("STEP writer", () => {
     expect(parsed.openShellCount).toBe(1);
   });
 
+  test("preserves a 992 mm³ body with one oriented inner shell, including whole-body inversion", () => {
+    const outer = boxStl([0, 0, 0], [10, 10, 10]);
+    const cavity = boxStl([4, 4, 4], [6, 6, 6]);
+    const hollow = mergeStl(outer, flipWinding(cavity));
+    const topology = analyzeShells(weldMesh(parseStl(hollow)));
+    expect(topology.shells.map(shell => shell.signedVolumeMm3)).toEqual([1000, -8]);
+    for (const mesh of [hollow, flipWinding(hollow)]) {
+      for (const compactPlanarPairs of [false, true]) {
+        const out = writeStepFromStl(mesh, { compactPlanarPairs });
+        expect(out.representation).toBe("advanced_brep");
+        expect(out.step).toContain("EDGE_LOOP");
+        expect(out.step).toContain("ADVANCED_FACE");
+        expect(out.step).toContain("BREP_WITH_VOIDS");
+        expect(out).toMatchObject({ solidCount: 1, closedShellCount: 2, voidCount: 1, materialVolumeMm3: 992 });
+        const parsed = parseStep(out.step);
+        expect(parsed.errors).toEqual([]);
+        expect(parsed.solids[0].materialVolumeMm3).toBeCloseTo(992, 10);
+        expect(compareStepToMesh(parsed, weldMesh(parseStl(mesh)))).toEqual([]);
+      }
+    }
+  });
+
+  test("supports separated rectangular voids off origin and preserves other solids", () => {
+    const offset = (a: [number, number, number], b: [number, number, number]) =>
+      boxStl([a[0] + 1e6, a[1] - 2e6, a[2] + 3e6], [b[0] + 1e6, b[1] - 2e6, b[2] + 3e6]);
+    const outer = offset([0, 0, 0], [30, 20, 10]);
+    const v1 = offset([2, 2, 2], [7, 5, 6]);
+    const v2 = offset([9, 3, 2], [15, 7, 6]);
+    const detached = offset([40, 0, 0], [42, 4, 1]);
+    const input = mergeStl(outer, flipWinding(v1), flipWinding(v2), detached);
+    const out = writeStepFromStl(input);
+    expect(out).toMatchObject({ solidCount: 2, closedShellCount: 4, voidCount: 2, materialVolumeMm3: 5852 });
+    const parsed = parseStep(out.step);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.solids.map(solid => solid.materialVolumeMm3)).toEqual([5844, 8]);
+    expect(compareStepToMesh(parsed, weldMesh(parseStl(input)))).toEqual([]);
+  });
+
+  test("refuses ambiguous, touching, overlapping and non-box cavities", () => {
+    const outer = boxStl([0, 0, 0], [10, 10, 10]);
+    const v1 = flipWinding(boxStl([1, 1, 1], [5, 5, 5]));
+    const otherVoids = [
+      flipWinding(boxStl([5, 2, 2], [8, 8, 8])),
+      flipWinding(boxStl([4, 2, 2], [8, 8, 8])),
+      flipWinding(boxStl([8, 2, 2], [12, 8, 8])),
+    ];
+    for (const v2 of otherVoids) expect(() => writeStepFromStl(mergeStl(outer, v1, v2))).toThrow(/STEP_NESTED_SHELL_UNSUPPORTED/);
+    const cavityInCurvedContainer = mergeStl(
+      tubeStl({ outerRadius: 10, innerRadius: 3, height: 8, segments: 24 }),
+      flipWinding(boxStl([5, 1, 2], [7, 3, 4])),
+    );
+    expect(() => writeStepFromStl(cavityInCurvedContainer)).toThrow(/STEP_NESTED_SHELL_UNSUPPORTED/);
+    // Material island inside a void is a second nesting level, not a separate
+    // disjoint box. This deliberately does not infer a third boundary parity.
+    expect(() => writeStepFromStl(mergeStl(outer, v1, boxStl([2, 2, 2], [3, 3, 3]))))
+      .toThrow(/STEP_NESTED_SHELL_UNSUPPORTED/);
+  });
+
+  test("readback rejects altered void orientation or an omitted void link", () => {
+    const outer = boxStl([0, 0, 0], [10, 10, 10]);
+    const cavity = flipWinding(boxStl([4, 4, 4], [6, 6, 6]));
+    const { step } = writeStepFromStl(mergeStl(outer, cavity));
+    const inverted = step.replace(/(ORIENTED_CLOSED_SHELL[^;]*),\.F\.\);/, "$1,.T.);");
+    expect(inverted).not.toBe(step);
+    expect(parseStep(inverted).errors.join(" ")).toContain("orientation FALSE");
+    const omitted = step.replace(/BREP_WITH_VOIDS\(([^,]+),(#\d+),\(#\d+\)\);/, "MANIFOLD_SOLID_BREP($1,$2);");
+    expect(omitted).not.toBe(step);
+    expect(parseStep(omitted).errors.join(" ")).toContain("not bound to a solid");
+  });
+
+  test("an independent inward component can still be re-oriented without discarding either body", () => {
+    const detached = flipWinding(boxStl([21, 21, 31], [23, 23, 33]));
+    const out = writeStepFromStl(mergeStl(CUBE, detached));
+    expect(out.closedShellCount).toBe(2);
+    expect(out.reorientedShellCount).toBe(1);
+    expect(parseStep(out.step).shells.map(shell => shell.signedVolumeMm3)).toEqual([6000, 8]);
+  });
+
   test("an inward shell is re-oriented outward and the change is recorded", () => {
     const result = writeStepFromStl(flipWinding(CUBE), { timestamp: "2026-01-01T00:00:00" });
     expect(result.reorientedShellCount).toBe(1);
@@ -277,6 +355,43 @@ describe("STEP writer", () => {
     expect(result.droppedDegenerateTriangles).toBe(1);
     expect(result.faceCount).toBe(12);
     expect(result.limitations.join(" ")).toContain("degenerate");
+  });
+
+  test("drops an exactly collinear facet without rejecting an intact solid", () => {
+    const collinear = stlFrom([[[0, 0, 0], [5, 0, 0], [10, 0, 0]]]);
+    const result = writeStepFromStl(mergeStl(CUBE, collinear));
+    expect(result.droppedDegenerateTriangles).toBe(1);
+    expect(result.faceCount).toBe(12);
+    const parsed = parseStep(result.step);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.closedShellCount).toBe(1);
+  });
+
+  test("does not discard a narrow but nonzero triangular face", () => {
+    const thin = stlFrom([[[0, 0, 0], [5, 0.00001, 0], [10, 0, 0]]]);
+    const result = writeStepFromStl(thin);
+    expect(result.droppedDegenerateTriangles).toBe(0);
+    expect(result.faceCount).toBe(1);
+    expect(result.openShellCount).toBe(1);
+  });
+
+  test("subdivides only a collinear seam with exact opposed boundary evidence", () => {
+    const raw = parseStl(CUBE).coordinates;
+    const faces = Array.from({ length: raw.length / 9 }, (_, i) =>
+      [0, 3, 6].map(offset => Array.from(raw.slice(9 * i + offset, 9 * i + offset + 3))),
+    );
+    const [a, b, c] = faces.shift()!;
+    const middle = a.map((value, i) => (value + b[i]) / 2);
+    const split = [...faces, [a, middle, c], [middle, b, c]];
+    const unwitnessed = writeStepFromStl(stlFrom(split));
+    expect(unwitnessed.closedShellCount).toBe(0);
+    const repaired = writeStepFromStl(stlFrom([...split, [a, b, middle]]));
+    expect(repaired.closedShellCount).toBe(1);
+    expect(repaired.openShellCount).toBe(0);
+    expect(repaired.limitations.join(" ")).toContain("exact edge subdivision");
+    const parsed = parseStep(repaired.step);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.shells[0].signedVolumeMm3).toBeCloseTo(6000, 5);
   });
 
   test("the triangle budget is enforced", () => {
@@ -324,5 +439,63 @@ describe("STEP reader", () => {
     const open = parseStep(writeStepFromStl(OPEN_QUAD, { timestamp: "2026-01-01T00:00:00" }).step);
     expect(open.closedShellCount).toBe(0);
     expect(open.representation).toBe("shell_based_surface_model");
+  });
+});
+
+describe("drawing STEP preflight", () => {
+  const separate = mergeStl(CUBE, boxStl([20, 0, 0], [22, 3, 5]));
+  const options = { timestamp: "2026-01-01T00:00:00", closedSolids: 1 };
+
+  test("single solid includes proven voids without changing STEP bytes", () => {
+    const hollow = mergeStl(CUBE, flipWinding(boxStl([2, 2, 2], [4, 4, 4])));
+    const checked = writeStepFromStl(hollow, options);
+    expect(checked.step).toBe(writeStepFromStl(hollow, { timestamp: options.timestamp }).step);
+    expect(checked.preflight).toMatchObject({ status: "PASS", closedShells: 2, solidCount: 1, voidCount: 1 });
+  });
+
+  test("explicit and unspecified multi-solid counts stay distinct", () => {
+    expect(writeStepFromStl(separate, { closedSolids: "any" }).solidCount).toBe(2);
+    expect(writeStepFromStl(separate, { closedSolids: 2 }).solidCount).toBe(2);
+    // The topology refusal must happen before the writer's byte budget.
+    expect(() => writeStepFromStl(separate, { ...options, maxBytes: 1 })).toThrow(/STEP_SOLID_COUNT_MISMATCH/);
+    expect(() => writeStepFromStl(CUBE, { closedSolids: 2 })).toThrow(/STEP_SOLID_COUNT_MISMATCH/);
+  });
+
+  test("mixed and wrongly wound shells supply bounded witnesses instead of a surface export", () => {
+    const mixed = mergeStl(CUBE, ...Array.from({ length: 20 }, (_, i) =>
+      stlFrom([[[0,0,i+50], [10,0,i+50], [0,5,i+50]]])));
+    const flipped = Buffer.from(CUBE);
+    const start = 84 + 12;
+    const second = Buffer.from(flipped.subarray(start+12, start+24));
+    flipped.copy(flipped, start+12, start+24, start+36);
+    second.copy(flipped, start+24);
+    for (const [mesh, code, kind] of [
+      [mixed, "STEP_OPEN_SHELL", "boundary"],
+      [flipped, "STEP_NO_SOLID", "winding"],
+    ] as const) {
+      expect(writeStepFromStl(mesh).openShellCount).toBeGreaterThan(0);
+      let refusal;
+      try { writeStepFromStl(mesh, options); } catch (error) {
+        if (!(error instanceof StepWriteError)) throw error;
+        refusal = error.preflight;
+      }
+      expect(refusal).toMatchObject({ status: "MISMATCH", failure: code, solidCount: null });
+      expect(refusal?.edgeSamples[0].kind).toBe(kind);
+      expect(refusal?.edgeSamples.length).toBeLessThanOrEqual(6);
+      expect(refusal?.shellSamples.length).toBeLessThanOrEqual(8);
+      if (mesh === mixed) expect(refusal?.truncated).toBe(true);
+    }
+  });
+
+  test("an unproven cavity is not reported as disconnected material", () => {
+    const nested = mergeStl(tubeStl({ outerRadius: 10, innerRadius: 3, height: 8, segments: 24 }),
+      flipWinding(boxStl([5, 1, 2], [7, 3, 4])));
+    let refusal;
+    try { writeStepFromStl(nested, options); } catch (error) {
+      if (!(error instanceof StepWriteError)) throw error;
+      refusal = error.preflight;
+    }
+    expect(refusal).toMatchObject({ status: "INCONCLUSIVE", failure: "STEP_NESTED_SHELL_UNSUPPORTED",
+      closedShells: 2, solidCount: null, voidCount: null });
   });
 });

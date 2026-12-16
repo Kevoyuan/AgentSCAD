@@ -129,7 +129,11 @@ export async function POST(request: NextRequest) {
     cleanup = paths.artifactsDir;
     snapshot = importDirectory(id);
     await fs.mkdir(snapshot, { recursive: true });
-    await fs.copyFile(path.join(root, "model.stl"), paths.stlFilePath);
+    const previewStatus = result.diagnostics?.stepReadbackGate?.previewMeshing?.status;
+    const stepWithoutPreview = editing &&
+      (previewStatus === "unavailable" || previewStatus === "not_requested");
+    if (!stepWithoutPreview)
+      await fs.copyFile(path.join(root, "model.stl"), paths.stlFilePath);
     await fs.copyFile(
       path.join(root, "model.step"),
       path.join(snapshot, "import.step"),
@@ -145,7 +149,7 @@ export async function POST(request: NextRequest) {
         builderName: editing ? "OpenCascade" : "OpenSCAD",
         modelId: model || null,
         scadSource,
-        stlPath: paths.stlPublicPath,
+        stlPath: stepWithoutPreview ? null : paths.stlPublicPath,
         executionLogs: JSON.stringify([
           {
             timestamp: new Date().toISOString(),
