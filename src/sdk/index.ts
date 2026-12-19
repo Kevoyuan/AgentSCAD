@@ -373,3 +373,10 @@ export type {
   VerifiedAssemblyBundle,
 };
 export { exitCodeForResponse };
+
+
+// Optional process-scoped warm STEP runtime; no CAD dependency imported here.
+export async function disposeWarmStepRuntime(): Promise<void> {
+  const {disposeCadWorkspaceRuntime} = await import("@/lib/core/direct/cad-workspace-runtime");
+  await disposeCadWorkspaceRuntime();
+}

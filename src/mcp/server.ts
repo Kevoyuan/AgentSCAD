@@ -43,6 +43,11 @@ async function main(): Promise<void> {
   const { workspace, profile } = parseOptions(process.argv.slice(2));
   const server = await createAgentScadMcpServer({ workspace, profile });
   await server.connect(new StdioServerTransport());
+  process.stdin.once("end", () => {
+    void import("../lib/core/direct/cad-workspace-runtime")
+      .then(({disposeCadWorkspaceRuntime}) => disposeCadWorkspaceRuntime())
+      .finally(() => server.close());
+  });
 }
 
 redirectConsoleToStderr();

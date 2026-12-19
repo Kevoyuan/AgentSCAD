@@ -260,7 +260,7 @@ def inspect_source_status(source, valid, solid_count):
     }
 
 
-def workspace(root):
+def workspace(root, *, native_runner=None):
     config = json.loads((root / "settings.json").read_text())
     if config.get("circularTransitions") is True and (not config.get("inspect") or config.get("host")):
         raise ValueError("Circular-transition inventory is only available in offline STEP inspection")
@@ -350,7 +350,9 @@ def workspace(root):
                                      planarFaceCount=len(targets)))
         features = inspect_features(shape)
         graph = bore_relations(shape, features) if source_status["eligibleForSingleSolidEdit"] else None
+        from typed_slot_selector import candidates as through_slot_candidates
         report = {
+            "throughSlotCandidates": through_slot_candidates(shape) if valid else [],
             "counterbores": counterbores(features),
             "boreRelations": graph,
             "planarWallEvidence": planar_wall_evidence(shape, graph) if graph is not None else None,
@@ -393,6 +395,7 @@ def workspace(root):
         step_plan=config.get("stepPlan"),
         step_preview=config.get("stepPreview") is not False,
         retain_review_candidate=config.get("retainReviewCandidate") is True,
+        native_runner=native_runner,
     )
     try:
         summary = sample(args, folder)
@@ -406,6 +409,9 @@ def workspace(root):
         intent_preflight = root / "work/input/step-edit-intent-preflight.json"
         if editing and intent_preflight.is_file():
             shutil.copyfile(intent_preflight, root / "step-edit-intent-preflight.json")
+        compound_failure = root / "work/input/compound-failure.json"
+        if editing and compound_failure.is_file():
+            shutil.copyfile(compound_failure, root / "compound-failure.json")
         source_preflight = root / "work/input/source-preflight-error.json"
         if source_preflight.exists():
             shutil.copyfile(source_preflight, root / "source-preflight-error.json")

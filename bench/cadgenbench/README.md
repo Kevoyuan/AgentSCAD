@@ -249,14 +249,135 @@ For cylindrical bore enlargement the cutter removes only the annular increment,
 preserving recessed material inside the original bore. The editor checks both
 differences before export, then uses OpenCascade GlueShift for the coincident
 faces on STEP readback and checks both differences again. See
-`diagnostics.timingsSeconds` for stage durations. A timeout reports the active
-stage within the 300-second edit budget.
+`diagnostics.timingsSeconds` for native edit stages. Successful runs also expose
+`diagnostics.runnerTimingsSeconds` for input staging, the edit worker, the
+independent structural checker, optional preview, and artifact publication.
+Worker durations include interpreter startup; they are not pure geometry time.
+Drawing projection dependencies load only when needed. The edit and check
+subprocesses, timeouts, and acceptance rules are unchanged. A timeout reports
+the active stage within the 300-second edit budget.
 
 The runner copies conflict-free results to results/<sample>/output.step after the
 official local validity check succeeds.
 
 Run the fixture suite with
 `.venv/bin/python -m unittest discover -s bench/cadgenbench`.
+
+## Experimental warm STEP execution
+
+A long-lived local MCP server or SDK host can opt into interpreter reuse:
+
+```sh
+AGENTSCAD_STEP_WARM=1 bun src/mcp/server.ts --profile cad-import --workspace "$PWD"
+```
+
+The browser's local import route uses the same Core operation and can use this
+setting when its server is started with the opt-in environment variable.
+Disable vision for STEP edits; drawings, inspection, model-assisted edits,
+retained review candidates, Windows and ephemeral hosts use the cold path.
+An independent checker still imports and verifies each completed STEP. The
+warm worker only reuses imported dependencies, not source shapes or accepted
+geometry. Requests have distinct temporary directories. The coordinator
+retains a single serial pair, retires after 32 requests or 60 seconds idle,
+and kills its process group on cancellation; a busy host or different workspace/browser owner uses the original
+cold path. Startup fallback is allowed only before a request is dispatched.
+There is no automatic replay of a failed or cancelled edit. Optional preview
+still uses the existing bounded subprocess and can dominate browser latency.
+A one-shot CLI always stays cold. Persistent MCP/SDK amortizes startup;
+SDK hosts can call `disposeWarmStepRuntime()` when shutting down. Default behavior is cold, with no change to gate or
+tolerance semantics.
+
+The browser API also accepts a JSON `plan` form field in lieu of text, model
+or vision. The shared source-bound plan validator and error envelope apply;
+the frontend may continue sending ordinary instruction text.
+
+## Selecting a through bore by diameter
+
+For a complete inventory of straight, single-stage through-bores, “fill the
+smallest round through-hole” ranks the measured diameters. Use “smaller” when
+comparing two diameter classes. A tie within the existing comparison tolerance
+returns `CLARIFICATION_REQUIRED`, with measured candidates and no output STEP.
+Select a candidate by its two native transverse coordinates, for example:
+
+```sh
+agentscad step edit part.step 'Fill the round through-hole whose axis crosses X=-12 mm and Y=0 mm. Keep everything else unchanged.' --out edited
+```
+
+The same source binding, material proof and STEP readback still apply. The
+selector does not compare incomplete inventories or stepped through passages.
+
+## Declarative source-bound bore selector
+
+An external coding agent can use the existing typed plan envelope without
+manually copying a face ID, center or diameter from each candidate. Inspect
+the source to get its actual SHA, then write a JSON plan such as:
+
+```json
+{
+  "version": 1,
+  "sourceSha256": "<64-character SHA from the original STEP inspection>",
+  "operation": {
+    "kind": "selectStraightThroughBore",
+    "selector": {
+      "axis": "Z",
+      "coordinateMm": {"Y": 9},
+      "rank": {"by": "diameter", "order": "max"}
+    },
+    "mutation": {"kind": "resize", "targetDiameterMm": 8.4}
+  }
+}
+```
+
+```sh
+agentscad step inspect part.step --plan plan.json --json
+agentscad step edit part.step --plan plan.json --out edited --no-preview --json
+```
+
+This scope is only certified, axis-aligned, straight single-stage through
+bores. Combine optional exact diameter and one/two transverse coordinate
+filters; rank optionally by diameter or native transverse X/Y/Z using min
+or max **after filtering**. Use `{"kind":"fill"}` to fill one selected bore.
+The engine requires a complete inventory and unique measured target. It
+rejects stale source hashes, conflicting predicates and axial ranks; ties
+within existing measurement tolerance require clarification. Preflight
+returns a source-bound `compiledPlan` only when eligibility is established.
+The editor repeats binding against the original source and executes the
+existing verified fill/resize operator. No model is called by these commands;
+the host interprets the user's words into the explicit query. English parsing
+is unchanged; this is not a general natural-language solver.
+
+## Atomic compound bore editing
+
+Use the same selector and mutation schema to compose two to eight distinct
+straight through-bores in a single plan. Every action specifies its exact
+expected target count; ties are only accepted when the explicit count includes
+the whole tied set. Example operation within a version-1 source-bound plan:
+
+```json
+{
+  "kind": "composeStraightThroughBoreEdits",
+  "actions": [
+    {"selector": {"axis":"Z","diameterMm":4},
+     "mutation":{"kind":"fill"}, "expectedCount":2},
+    {"selector": {"axis":"Z","coordinateMm":{"Y":12},"rank":{"by":"diameter","order":"max"}},
+     "mutation":{"kind":"resize","targetDiameterMm":9}, "expectedCount":1}
+  ]
+}
+```
+
+All selections are bound on the original STEP once, before any mutation.
+Original IDs provide evidence, not identity on edited files: each next stage
+rebinds the locked measured location, diameter and axial span against the
+previous verified STEP. Ranks never change during execution. Duplicate targets,
+wrong counts and overlapping/touching affected bounds refuse the entire plan.
+Each native fill/resize uses its original proof and a separate STEP readback;
+the cumulative measured outside material change stays within 0.001 mm³.
+The final inventory confirms preserved and edited straight through-bores, and
+the outer structural checker remains independent. Intermediate files live in a
+temporary transaction directory; no partial candidate is published on failure.
+Preflight only reports eligibility, not verification. This intentionally does
+not support conflicting changes to the same bore, interacting swept regions,
+arbitrary CAD scripts, or unknown operation families.
 
 ## Filling a measured pair of through bores
 
@@ -390,3 +511,154 @@ is reported as `RELOCATION_WHOLE_VOLUME_DRIFT`, not used to replace the
 local proof. `roundtripProof.wholeVolumeAccounting` retains both measurements,
 the signed residual and threshold. A local mismatch, uncertain Boolean, changed
 protected trim or nonfinite result still stops delivery.
+
+## Declarative planar caps and mixed atomic edits
+
+A `selectPlanarFace` operation selects a **single-wire, axis-aligned planar
+face** from the original STEP using a signed native normal, optional measured
+center coordinates/area, and optional min/max rank. It compiles to the existing
+`extendPlanarFace` operator; selection is not a geometry acceptance claim.
+
+```json
+{
+  "kind": "selectPlanarFace",
+  "selector": {"axis": "Z", "direction": 1, "coordinateMm": {"X": 22}, "areaMm2": 120},
+  "mutation": {"kind": "extend", "distanceMm": 3}
+}
+```
+
+With `composeStepEdits`, the same selection mechanism can bind multiple
+independent planar caps and straight through-bores in a single transaction.
+Every action specifies its family and exact expected count (2–8 total).
+For example, extend a mounting pad and enlarge a separate bore:
+
+```json
+{
+  "kind": "composeStepEdits",
+  "actions": [
+    {"family": "plane", "selector": {"axis": "Z", "direction": 1, "coordinateMm": {"X": 22}, "areaMm2": 120},
+     "mutation": {"kind": "extend", "distanceMm": 3}, "expectedCount": 1},
+    {"family": "bore", "selector": {"axis": "Z", "diameterMm": 4},
+     "mutation": {"kind": "resize", "targetDiameterMm": 6}, "expectedCount": 1}
+  ]
+}
+```
+
+Place the operation in the ordinary version-1 envelope with the inspected
+`sourceSha256`. Use the same plan in STEP inspect and edit. All target locks
+are made before the first edit. Ranking is applied after filtering, with ties
+accepted only if the explicitly requested count matches. A pad is rebound
+using its original normal, center, area and bounding box; final readback must
+also find its translated cap. Each intermediate undergoes the original native
+material proof and a separate structural check. The original certified bore
+inventory must still match the requested final state, and the total outside
+material difference remains subject to the existing 0.001 mm³ budget. No
+intermediate output is published on failure.
+
+This is deliberately scoped to isolated outward extensions of planar caps
+(such as flat mounting pads) and straight through-bores. It does not imply
+support for arbitrary surfaces, local trims, overlapping/contacting mutations,
+slots, or all boss geometries. An eligible preflight can still fail at native
+construction or verification. The existing bore-only compound format remains
+compatible.
+
+## Measured straight through-slot resizing
+
+`step inspect` lists advisory `throughSlotCandidates` by pairing capsule-shaped
+openings on opposing local planar host faces of the source. `selectThroughSlot` binds a
+native passage axis, optional transverse length axis, measured coordinates,
+width/length and optional min/max rank. Overall length includes the two round
+ends. Width and length can be set independently; center, axis, orientation
+and passage depth stay fixed.
+
+```json
+{
+  "kind": "selectThroughSlot",
+  "selector": {"axis": "Z", "lengthAxis": "X", "coordinateMm": {"X": -18}, "widthMm": 6},
+  "mutation": {"kind": "resize", "targetLengthMm": 24, "targetWidthMm": 8}
+}
+```
+
+As with other typed operations, wrap in the version-1 envelope with
+`sourceSha256`; preflight with `step inspect --plan`, then use
+`step edit --plan`. Ranking follows filtering and ties require clarification.
+Paired openings are not a proof of an unobstructed passage.
+
+The native edit checks that the original capsule is empty and that a continuous
+local material collar surrounds both old and proposed contours before editing.
+It then verifies the exact intended material additions/removals in both Boolean
+directions, exports and reads back the new slot dimensions and position,
+and compares the STEP roundtrip in both directions. Since STEP can repartition
+arc edges, the reimported shape must independently match the entire new
+capsule void and its surrounding material collar. If the four-edge opening
+pattern is absent but those geometric and roundtrip proofs pass, the report
+labels the dimensions material-verified rather than claiming an edge-based
+measurement. All material discrepancies
+share the existing 0.001 mm³ budget. The separate structural checker still
+runs before product output. A failed operation does not publish a STEP.
+
+Scope: isolated straight capsule through-slots between opposing local
+planar openings, with a native passage axis and unobstructed straight outward
+approach to the exterior. The measured centerline can have
+an arbitrary in-plane direction; the optional lengthAxis filter only matches
+native-aligned centerlines. Blind, oblique passage axes, internally obstructed
+and interacting slots are outside this scope. The collar is a conservative
+geometric applicability check, not a manufacturing or structural certification.
+Certified isolated slots can also be members of a mixed transaction, as described below.
+
+### Through-bore fill of a placed STEP body
+
+On a source-bound, certified single straight through-bore, source-record
+grafting remains preferred. Some valid exported solids are wrapped in a
+STEP placement relationship, so the raw-record graft cannot bind geometry
+in the imported coordinate frame. If graft **preparation** is unsupported,
+the editor may fill the exact same measured native passage and re-export the
+solid. It verifies the exported B-rep directly against the original and the
+intended addition in both Boolean directions, using the existing shared
+0.001 mm³ budget. An unsupported or failed proof **after** a graft candidate
+has been built never switches routes. The alternative preserves verified
+geometry, not the original STEP entity text. Separate output structure checks
+still apply. This does not broaden pair-fill or unsupported bore selections.
+
+
+### Circular bores and capsule slots on one STEP solid
+
+An interrupted cylinder is not automatically a bore or a slot. The bore
+selector may account for an otherwise unresolved wall only if **both distinct
+half-cylinder end stages** of the same measured paired slot match in axis,
+center, diameter and axial span, and the original source proves an empty
+capsule and complete surrounding material collar. Unaccounted or ambiguous
+walls still block inventory-based selection. The certificate is exposed as
+`classifiedSlots`; slot ends never participate in circular-bore ranking.
+
+`composeStepEdits` accepts a slot action with `family: "slot"`, the same
+selector and resize mutation as `selectThroughSlot`, and `expectedCount: 1`.
+Together with bore and planar-cap actions, it uses the existing 2–8 original
+target lock and atomic execution. The affected regions must be disjoint;
+overlap with any original certified slot or bore is rejected. Final readback
+recertifies both inventories, including unchanged slots and the dimensions
+of resized slots. A failed stage never publishes a partial model.
+
+This is limited to complete, isolated native-axis through capsules and the
+existing supported bore/planar-cap operations. In-plane slot direction may
+be rotated. Blind/obstructed slots, open notches, unresolved cylinder walls,
+overlapping edits and arbitrary freeform geometry remain unsupported.
+
+
+Local slot mouths need not be at the global extrema of the part. For
+example, an unrelated raised mounting pad may stand above the local slot
+deck. The source and final material proofs additionally require the straight
+approach prism from each local opening to the solid's outer bounds to be
+empty. This certifies exterior access instead of merely allowing internal
+paired cavities; an overhead bridge that blocks the approach is rejected.
+
+### Exact separation when affected boxes overlap
+
+Bore and compound STEP plans first reject any unresolved target, then use
+axis-aligned bounding boxes as a fast separation screen. Overlapping boxes
+are not proof of interference. In that case the native cylinder, slot
+collar or matched planar sweep must independently show positive clearance
+above the existing 0.0001 mm margin and zero common solid material. The
+positive evidence is reported in `nativeClearances`; touching, containment,
+real intersection and unresolved native proofs still refuse. The source
+target locks, material verification budget and atomic execution are unchanged.

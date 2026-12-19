@@ -880,6 +880,7 @@ async function main(): Promise<number> {
     ...(numberFlag(args, "timeout") === undefined ? {} : { timeoutMs: numberFlag(args, "timeout") }),
     ...(has(args, "dry-run") ? { dryRun: true } : {}),
     signal: controller.signal,
+    env: {AGENTSCAD_DISABLE_WARM_STEP: "1"}, // A one-shot CLI cannot amortize startup.
     ...(verbose
       ? {
           onProgress: (event) => {

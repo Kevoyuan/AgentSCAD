@@ -9,14 +9,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
-from measure import constraints, measure
 
 CLI = ["bun", "src/cli/agentscad.ts"]
 MODEL = ["bun", "bench/cadgenbench/model.ts"]
 DRAWING_TOPOLOGY_VERSION = "drawing-step-shells/4"
+
+
+def constraints(*args, **kwargs):
+    # Drawing-only dependencies must not load in the STEP orchestration process.
+    from measure import constraints as compute_constraints
+    return compute_constraints(*args, **kwargs)
+
+
+def measure(*args, **kwargs):
+    from measure import measure as measure_drawing
+    return measure_drawing(*args, **kwargs)
 
 
 class DrawingPreflightError(ValueError):
@@ -186,6 +197,8 @@ def rank(report):
 
 
 def editing_sample(args, directory, request):
+    start = time.monotonic()
+    timings = {}
     sources = [p for p in directory.iterdir() if p.suffix.lower() in (".step", ".stp")]
     if len(sources) != 1 or not isinstance(request, str) or not request.strip():
         raise ValueError("Editing requires one STEP and a description")
@@ -202,8 +215,11 @@ def editing_sample(args, directory, request):
         save(trial / "feature-ids.json", args.feature_ids)
     if getattr(args, "step_plan", None):
         save(trial / "edit-plan.json", args.step_plan)
+    timings["requestStaging"] = time.monotonic() - start
+    edit_start = time.monotonic()
+    native_runner = getattr(args, "native_runner", None) or run
     try:
-        run(
+        native_runner(
             [
                 sys.executable,
                 str(Path(__file__).with_name("edit.py")),
@@ -228,12 +244,15 @@ def editing_sample(args, directory, request):
         if pending_readback_checkpoint(trial, EPS) is not None:
             save(trial / "verification-error.json", {"status": "INCONCLUSIVE", "reason": reason})
         raise ValueError(reason) from exc
+    timings["editWorker"] = time.monotonic() - edit_start
     step = trial / "output.step"
     check = [sys.executable, str(args.check)]
     builtin = Path(args.check).resolve() == Path(__file__).with_name("workspace.py").resolve()
     if builtin:
         check.append("--step-without-preview")
-    gate = run([*check, str(step)], timeout=300)
+    check_start = time.monotonic()
+    gate = (native_runner if builtin else run)([*check, str(step)], timeout=300)
+    timings["structuralChecker"] = time.monotonic() - check_start
     (trial / "gate.txt").write_text(gate)
     report = json.loads((trial / "report.json").read_text())
     # Native warnings can precede the built-in checker's final JSON line.
@@ -242,8 +261,10 @@ def editing_sample(args, directory, request):
         topology = json.loads(gate.rstrip().split("\n")[-1])
     except json.JSONDecodeError:
         topology = None
+    timings["previewWorker"] = 0.0
     if isinstance(topology, dict) and topology.get("version") == "native-step-solid-count/1":
         if builtin and getattr(args, "step_preview", True):
+            preview_start = time.monotonic()
             try:
                 raw = run([sys.executable, str(args.check), "--step-preview-only", str(step)], timeout=45)
                 meshing = json.loads(raw.rstrip().split("\n")[-1])
@@ -254,14 +275,20 @@ def editing_sample(args, directory, request):
                 topology["previewMeshing"] = {"status": "ready", "evidence": meshing}
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 topology["previewMeshing"] = {"status": "unavailable", "reason": str(exc)}
+            finally:
+                timings["previewWorker"] = time.monotonic() - preview_start
         report["stepReadbackGate"] = topology
     visual = report.get("visualSelection")
     review = bool(
         visual and (visual["conflicts"] or visual["response"]["result"]["conflicts"])
     )
+    publish_start = time.monotonic()
     dest = args.run / ("review" if review else "results") / directory.name
     dest.mkdir(parents=True)
     shutil.copyfile(step, dest / "output.step")
+    timings["artifactPublication"] = time.monotonic() - publish_start
+    timings["total"] = time.monotonic() - start
+    report["runnerTimingsSeconds"] = {k: round(v, 6) for k, v in timings.items()}
     return {
         "task": "editing",
         "validity": "PASS",

@@ -41,6 +41,17 @@ class OptionalEditPreviewTests(unittest.TestCase):
         self.assertEqual((self.args.run / "results/source/output.step").read_bytes(), b"edited")
         self.assertIn("--step-without-preview", self.calls[1])
 
+    def test_stage_timings_keep_the_existing_gate_and_preview_separate(self):
+        with patch("run.run", side_effect=self.native):
+            summary = run.editing_sample(self.args, self.source, "Edit a test piece")
+        timings = summary["diagnostics"]["runnerTimingsSeconds"]
+        self.assertEqual(set(timings), {"requestStaging", "editWorker", "structuralChecker",
+                                       "previewWorker", "artifactPublication", "total"})
+        self.assertGreaterEqual(timings["total"], 0)
+        self.assertTrue(all(v >= 0 for v in timings.values()))
+        self.assertIn("--step-without-preview", self.calls[1])
+        self.assertIn("--step-preview-only", self.calls[2])
+
     def test_external_checker_is_not_changed_or_suppressed(self):
         self.args.check = self.root / "independent.py"
         with patch("run.run", side_effect=self.native):

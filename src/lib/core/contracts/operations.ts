@@ -83,6 +83,51 @@ const planarFaceSelection = z.object({
   expectedCenterMm: z.tuple([z.number(), z.number(), z.number()]),
   expectedAreaMm2: length.max(1e10), distanceMm: stepLength.gt(0.0001),
 }).strict();
+const straightBoreSelector = z.object({
+  axis: stepAxis.optional(),
+  coordinateMm: z.object({
+    X:z.number().min(-1000000).max(1000000).optional(),
+    Y:z.number().min(-1000000).max(1000000).optional(),
+    Z:z.number().min(-1000000).max(1000000).optional(),
+  }).strict().refine(v => Object.keys(v).length >= 1 && Object.keys(v).length <= 2).optional(),
+  diameterMm: stepLength.optional(),
+  rank: z.object({by:z.enum(["diameter","X","Y","Z"]),order:z.enum(["min","max"])}).strict().optional(),
+}).strict().refine(v => Object.keys(v).length > 0);
+const straightBoreMutation = z.discriminatedUnion("kind",[
+  z.object({kind:z.literal("fill")}).strict(),
+  z.object({kind:z.literal("resize"),targetDiameterMm:stepLength}).strict(),
+]);
+const planarCapSelector = z.object({
+  axis:stepAxis, direction:stepDirection,
+  coordinateMm:z.object({
+    X:z.number().min(-1000000).max(1000000).optional(),
+    Y:z.number().min(-1000000).max(1000000).optional(),
+    Z:z.number().min(-1000000).max(1000000).optional(),
+  }).strict().refine(v=>Object.keys(v).length>0).optional(),
+  areaMm2:length.max(1e10).optional(),
+  rank:z.object({by:z.enum(["X","Y","Z","area"]),order:z.enum(["min","max"])}).strict().optional(),
+}).strict();
+const planarCapMutation=z.object({kind:z.literal("extend"),distanceMm:stepLength.gt(0.0001)}).strict();
+const compoundCount=z.number().int().min(1).max(8);
+const throughSlotSelector=z.object({
+  axis:stepAxis, lengthAxis:stepAxis.optional(),
+  coordinateMm:z.object({
+    X:z.number().min(-1000000).max(1000000).optional(),
+    Y:z.number().min(-1000000).max(1000000).optional(),
+    Z:z.number().min(-1000000).max(1000000).optional(),
+  }).strict().refine(v=>Object.keys(v).length>0).optional(),
+  widthMm:stepLength.optional(), lengthMm:stepLength.optional(),
+  rank:z.object({by:z.enum(["X","Y","Z","width","length"]),order:z.enum(["min","max"])}).strict().optional(),
+}).strict();
+const slotResize=z.object({kind:z.literal("resize"),
+  targetLengthMm:stepLength.optional(),targetWidthMm:stepLength.optional(),
+}).strict().refine(m=>(m.targetLengthMm!==undefined || m.targetWidthMm!==undefined)
+  && (m.targetLengthMm===undefined || m.targetWidthMm===undefined || m.targetLengthMm-m.targetWidthMm>0.0002));
+const mixedStepAction=z.discriminatedUnion("family",[
+  z.object({family:z.literal("bore"),selector:straightBoreSelector,mutation:straightBoreMutation,expectedCount:compoundCount}).strict(),
+  z.object({family:z.literal("plane"),selector:planarCapSelector,mutation:planarCapMutation,expectedCount:compoundCount}).strict(),
+  z.object({family:z.literal("slot"),selector:throughSlotSelector,mutation:slotResize,expectedCount:z.literal(1)}).strict(),
+]);
 export const stepEditPlan = z.object({
   version: z.literal(1),
   sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -123,6 +168,15 @@ export const stepEditPlan = z.object({
       axisCenterMm: z.tuple([z.number(), z.number(), z.number()]),
       expectedBoreDiameterMm: stepLength, expectedGrooveDiameterMm: stepLength,
       expectedStartMm: z.number(), expectedEndMm: z.number() }).strict(),
+    z.object({kind:z.literal("selectThroughSlot"),selector:throughSlotSelector,mutation:slotResize}).strict(),
+    z.object({kind:z.literal("selectPlanarFace"),selector:planarCapSelector,mutation:planarCapMutation}).strict(),
+    z.object({kind:z.literal("composeStepEdits"),actions:z.array(mixedStepAction).min(1).max(8)}).strict(),
+    z.object({kind:z.literal("selectStraightThroughBore"),selector:straightBoreSelector,
+      mutation:straightBoreMutation}).strict(),
+    z.object({kind:z.literal("composeStraightThroughBoreEdits"),
+      actions:z.array(z.object({selector:straightBoreSelector,mutation:straightBoreMutation,
+        expectedCount:z.number().int().min(1).max(8)}).strict()).min(1).max(8),
+    }).strict(),
     fillBoreTarget.extend({ kind: z.literal("fillThroughBore") }),
     z.object({ kind: z.literal("relocateBorePair"), spacingAxis: stepAxis,
       fixedFeatureId: z.number().int().nonnegative().optional(),
@@ -172,6 +226,35 @@ export const stepEditPlan = z.object({
       ctx.addIssue({code: "custom", path: ["operation", "transitions"],
         message: "Use distinct measured coaxial supports and specify a real profile change."});
     }
+  }
+  if(op.kind==="selectThroughSlot"){
+    const s=op.selector;
+    if(s.lengthAxis===s.axis || (s.coordinateMm && s.axis in s.coordinateMm) || s.rank?.by===s.axis){
+      ctx.addIssue({code:"custom",path:["operation","selector"],message:"Slot length direction, coordinates and rank must be transverse."});
+    }
+  }
+  if (op.kind === "composeStepEdits") {
+    const count=op.actions.reduce((n,a)=>n+a.expectedCount,0);
+    if(count<2 || count>8 || op.actions.some(a=>a.family==="bore" && a.selector.axis!==undefined &&
+      ((a.selector.coordinateMm && a.selector.axis in a.selector.coordinateMm) || a.selector.rank?.by===a.selector.axis))
+      || op.actions.some(a=>a.family==="slot" && (a.selector.lengthAxis===a.selector.axis
+        || (a.selector.coordinateMm && a.selector.axis in a.selector.coordinateMm) || a.selector.rank?.by===a.selector.axis))) {
+      ctx.addIssue({code:"custom",path:["operation","actions"],message:"Bind two to eight total targets; bore and slot filters must be transverse."});
+    }
+  }
+  if (op.kind === "composeStraightThroughBoreEdits") {
+    const count=op.actions.reduce((n,a)=>n+a.expectedCount,0);
+    if (count<2 || count>8 || op.actions.some(({selector:s})=>s.axis!==undefined &&
+        ((s.coordinateMm && s.axis in s.coordinateMm) || s.rank?.by===s.axis))) {
+      ctx.addIssue({code:"custom",path:["operation","actions"],
+        message:"Bind two to eight total bores and use only transverse coordinate filters/ranking."});
+    }
+  }
+  if (op.kind === "selectStraightThroughBore" && op.selector.axis !== undefined
+      && ((op.selector.coordinateMm && op.selector.axis in op.selector.coordinateMm)
+          || op.selector.rank?.by === op.selector.axis)) {
+    ctx.addIssue({code:"custom",path:["operation","selector"],
+      message:"Coordinate filters and rank must be transverse to the selected axis."});
   }
   if (op.kind === "fillThroughBore" && op.expectedEndMm <= op.expectedStartMm) {
     ctx.addIssue({ code: "custom", path: ["operation", "expectedEndMm"],
