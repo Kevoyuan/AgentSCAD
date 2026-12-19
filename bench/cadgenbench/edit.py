@@ -135,6 +135,32 @@ def slot_openings(shape):
     for face in shape.faces().filter_by(GeomType.PLANE):
         for wire in face.inner_wires():
             edges = wire.edges()
+            # STEP producers may partition a single line or circular arc into
+            # several co-domain edges. Canonicalize only the detached opening
+            # wire used for recognition; never alter the source solid.
+            if len(edges) > 4:
+                if any(e.geom_type not in (GeomType.LINE, GeomType.CIRCLE) for e in edges):
+                    continue
+                from build123d import Wire
+                from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+                from OCP.TopoDS import TopoDS
+                try:
+                    unify = ShapeUpgrade_UnifySameDomain(wire.wrapped, True, False, False)
+                    unify.SetSafeInputMode(True)
+                    # Imported analytic side fragments can straddle OCCT's
+                    # default angular comparison at STEP decimal precision.
+                    # This recognition-only angular bound is smaller than the
+                    # selector's directional comparison; material acceptance,
+                    # original source topology and linear tolerance stay intact.
+                    unify.SetAngularTolerance(1e-10)
+                    unify.Build()
+                    merged = Wire(TopoDS.Wire_s(unify.Shape()))
+                    if (not merged.is_valid or not merged.is_closed
+                            or abs(wire.length - merged.length) > EPS):
+                        continue
+                    edges = merged.edges()
+                except (ValueError, RuntimeError):
+                    continue
             arcs = edges.filter_by(GeomType.CIRCLE)
             sides = edges.filter_by(GeomType.LINE)
             if len(edges) != 4 or len(arcs) != 2 or len(sides) != 2:
@@ -2363,6 +2389,50 @@ def complete_round_boss_shorten(source, shape, features, folder, distance, mark)
             "verification":"source-graft-and-rounded-cylindrical-terminal-material"}
 
 
+def native_bound_bore_fill(source, shape, target, folder, digest, mark, graft_reason):
+    """Fill the already certified native passage, never re-select a target."""
+    budget = .001
+    if sha256_file(source) != digest:
+        raise MaterialMismatch("The source changed after through-bore selection")
+    output = folder / "candidate.step"
+    try:
+        mark("hole_native_fill_source_void")
+        tool = tube(target, target["diameter"])
+        expected = material_mass(tool)
+        occupancy = material_mass(strict_material_boolean(shape, tool, "common"))
+        if expected <= budget or occupancy > budget:
+            raise MaterialMismatch("Bound bore is not a measurable empty cylinder")
+        mark("hole_native_fill_construct")
+        candidate = shape.fuse(tool)
+        if not getattr(candidate, "is_valid", False) or len(candidate.solids()) != 1:
+            raise MaterialMismatch("Native bore fill did not construct one valid solid")
+        if not export_preserving_source_uncertainty(candidate, output, source):
+            raise ProofInconclusive("Could not export the native bore fill")
+        mark("hole_native_fill_readback")
+        after = import_step(output)
+        if not after.is_valid or len(after.solids()) != 1 or len(after.shells()) != 1:
+            raise MaterialMismatch("Native bore fill readback is not one valid solid and shell")
+        # Certify the exported shape against the original and the intended
+        # material directly, not just against the result the Boolean produced.
+        proof = prove_local_intent(shape, after, tool, mark)
+        signed = abs(material_mass(after) - material_mass(shape)
+                     - (proof["addedMm3"] - proof["removedMm3"]))
+        balance = abs(proof["addedMm3"] - expected - (proof["outsideMm3"] - proof["missingMm3"]))
+        total = occupancy + signed + balance + sum(proof[k] for k in ("removedMm3","outsideMm3","missingMm3"))
+        if total > budget or sha256_file(source) != digest:
+            raise MaterialMismatch("The exported native bore fill failed source integrity or the shared material budget")
+        output.rename(folder / "output.step")
+        return {"operation":"remove", "targets":[target], "expected":0, "measured":0,
+                "volumeDelta":expected, "measuredVolumeDelta":proof["addedMm3"]-proof["removedMm3"],
+                "outsideChangeMm3":proof["outsideMm3"]+proof["removedMm3"],
+                "verification":"bound-bore-native-whole-material",
+                "roundtripProof":{**proof,"sourceOccupancyMm3":occupancy,"signedErrorMm3":signed,
+                                  "differenceErrorMm3":balance,"totalErrorMm3":total,
+                                  "graftPrecondition":graft_reason}}
+    finally:
+        output.unlink(missing_ok=True)
+
+
 def complete_source_hole_fill(source, shape, features, folder, request, mark, *, bound=None):
     from hole_fill_graft import (HoleFillMismatch, UnsupportedHoleFill, prepare_source,
                                  verify_candidate, write_candidate)
@@ -2377,7 +2447,15 @@ def complete_source_hole_fill(source, shape, features, folder, request, mark, *,
     output = folder / "candidate.step"
     try:
         mark("hole_source_shell_binding")
-        prep = prepare_source(source, shape, targets, tube)
+        try:
+            prep = prepare_source(source, shape, targets, tube)
+        except UnsupportedHoleFill as exc:
+            if bound is None or bound["operation"]["kind"] != "fillThroughBore":
+                raise
+            # This route is available only before any graft candidate exists.
+            # A failed or inconclusive candidate verification never retries.
+            reason = str(exc.__cause__ or exc)
+            return native_bound_bore_fill(source, shape, targets[0], folder, bound["sourceSha256"], mark, reason)
         if bound is not None and prep.source_sha256 != bound["sourceSha256"]:
             raise HoleFillMismatch("The source changed after through-bore selection")
         mark("hole_write_source_graft")
@@ -2682,6 +2760,20 @@ def edit(source, description, folder, model=None, cache=None):
     structured = json.loads(plan_path.read_text()) if plan_path.exists() else None
     from flange_intent import KIND as flange_kind, looks_like_instruction as is_flange_instruction
 
+    from paired_wall_frame import classify_paired_wall, qualify_native_pair
+
+    from plane_edit_intent import PlaneIntentConflict, parse as parse_plane_intent, bind as bind_plane_intent
+
+    plane_intent = plane_error = plane_binding = None
+    if structured is None:
+        try:
+            plane_intent = parse_plane_intent(description)
+        except PlaneIntentConflict as exc:
+            plane_error = exc
+    plane_digest = sha256_file(source) if plane_intent else None
+    wall_intent = classify_paired_wall(description) if structured is None else None
+    wall_digest = sha256_file(source) if wall_intent else None
+    wall_binding = None
     raw_flange = structured is None and is_flange_instruction(description)
     flange_digest = sha256_file(source) if raw_flange else None
     spacing_text = " ".join(description.lower().split()) if structured is None else ""
@@ -2706,13 +2798,127 @@ def edit(source, description, folder, model=None, cache=None):
         raise ValueError("Expected a single valid solid")
     features = (
         inspect_features(shape)
-        if structured or spacing_digest or raw_flange or "diameter" in description.lower()
+        if structured or spacing_digest or raw_flange or wall_intent or (plane_intent and plane_intent.keep_bore)
+        or "diameter" in description.lower()
         else cylinders(shape)
     )
     (folder / "features.json").write_text(
         json.dumps([*features, *slot_openings(shape)], indent=2)
     )
     mark("plan")
+    if structured is not None:
+        from partitioned_bore_adapter import KINDS, run as run_normalized
+        if structured["operation"].get("kind") in KINDS:
+            if (set(structured)!={"version","sourceSha256","operation"}
+                or model is not None or (folder/"feature-ids.json").exists()
+                or description.strip() not in ("","Structured STEP edit")):
+                raise ValueError("Choose only the source-bound declarative plan, with no overrides.")
+            if run_normalized(source,shape,features,structured,folder,mark):return
+    if structured is not None and structured["operation"].get("kind")=="selectThroughSlot":
+        from typed_slot_selector import bind, execute
+        from typed_bore_selector import SelectorConflict
+        if (set(structured)!={"version","sourceSha256","operation"}
+                or model is not None or (folder/"feature-ids.json").exists()
+                or description.strip() not in ("","Structured STEP edit")):
+            raise ValueError("Choose only the source-bound slot plan, with no overrides.")
+        try:
+            binding=bind(shape,structured["operation"])
+            if sha256_file(source)!=structured["sourceSha256"]:
+                raise SelectorConflict("SOURCE_DIGEST_MISMATCH","Source STEP changed during binding.",complete=False)
+        except SelectorConflict as exc:
+            if exc.complete:
+                (folder/"ambiguous.json").write_text(json.dumps({"conflicts":[str(exc)],"candidates":exc.candidates}))
+            (folder/"step-edit-intent-preflight.json").write_text(json.dumps({
+                "version":"step-edit-intent-preflight/1","sourceSha256":structured["sourceSha256"],
+                "executionStatus":"notRun","candidateVerified":False,"operationFamily":"straightThroughSlotSelector",
+                "status":"needsClarification" if exc.complete else "unsupportedOperation",
+                "reason":exc.reason,"message":str(exc),"observations":{"candidates":exc.candidates}}))
+            raise
+        report=execute(source,shape,folder,structured,binding,mark)
+        try:
+            report["timingsSeconds"]=timings
+            (folder/"report.json").write_text(json.dumps(report,indent=2))
+            (folder/"candidate.step").rename(folder/"output.step")
+        except Exception:
+            (folder/"candidate.step").unlink(missing_ok=True)
+            raise
+        return
+    if structured is not None and structured["operation"].get("kind") in ("composeStraightThroughBoreEdits","composeStepEdits"):
+        from compound_bore_edit import bind_compound, execute_compound
+        from typed_bore_selector import SelectorConflict
+        if (set(structured) != {"version","sourceSha256","operation"}
+                or model is not None or (folder/"feature-ids.json").exists()
+                or description.strip() not in ("","Structured STEP edit")):
+            raise ValueError("Choose only the source-bound compound plan, with no overrides.")
+        try:
+            binding=bind_compound(shape,features,structured["operation"])
+            if sha256_file(source)!=structured["sourceSha256"]:
+                raise SelectorConflict("SOURCE_DIGEST_MISMATCH","Source STEP changed during binding.",complete=False)
+        except SelectorConflict as exc:
+            if exc.complete:
+                (folder/"ambiguous.json").write_text(json.dumps({
+                    "conflicts":[str(exc)],"candidates":exc.candidates}))
+            (folder/"step-edit-intent-preflight.json").write_text(json.dumps({
+                "version":"step-edit-intent-preflight/1","sourceSha256":structured["sourceSha256"],
+                "executionStatus":"notRun","candidateVerified":False,"operationFamily":"compoundStepEdit" if structured["operation"]["kind"]=="composeStepEdits" else "compoundBoreEdit",
+                "status":"needsClarification" if exc.complete else "unsupportedOperation",
+                "reason":exc.reason,"message":str(exc),"observations":{"candidates":exc.candidates},
+            }))
+            raise
+        report=execute_compound(source,folder,structured,binding,mark)
+        try:
+            report["timingsSeconds"]=timings
+            (folder/"report.json").write_text(json.dumps(report,indent=2))
+            (folder/"candidate.step").rename(folder/"output.step")
+        except Exception:
+            (folder/"candidate.step").unlink(missing_ok=True)
+            raise
+        return
+    selector_plan = selector_binding = None
+    if structured is not None and structured["operation"].get("kind") in ("selectStraightThroughBore","selectPlanarFace"):
+        from typed_bore_selector import SelectorConflict
+        if structured["operation"]["kind"]=="selectPlanarFace":
+            from typed_plane_selector import bind as bind_selector
+        else:
+            from typed_bore_selector import bind as bind_selector
+        if (set(structured) != {"version","sourceSha256","operation"}
+                or model is not None or (folder/"feature-ids.json").exists()
+                or description.strip() not in ("","Structured STEP edit")):
+            raise ValueError("Choose only the source-bound selector plan, with no overrides.")
+        try:
+            bound, selector_binding = bind_selector(shape, features, structured["operation"])
+            if sha256_file(source) != structured["sourceSha256"]:
+                raise SelectorConflict("SOURCE_DIGEST_MISMATCH","Source STEP changed during binding.",complete=False)
+        except SelectorConflict as exc:
+            if exc.complete:
+                (folder/"ambiguous.json").write_text(json.dumps({
+                    "conflicts":[str(exc)],"candidates":exc.candidates,
+                }))
+            (folder/"step-edit-intent-preflight.json").write_text(json.dumps({
+                "version":"step-edit-intent-preflight/1","sourceSha256":structured["sourceSha256"],
+                "executionStatus":"notRun","candidateVerified":False,"operationFamily":"planarFaceSelector" if structured["operation"]["kind"]=="selectPlanarFace" else "straightThroughBoreSelector",
+                "status":"needsClarification" if exc.complete else (
+                    "unsupportedOperation" if exc.reason=="INVALID_SELECTOR" else "unsupportedGeometry"),
+                "reason":exc.reason,"message":str(exc),"observations":{"candidates":exc.candidates,
+                    "inventoryComplete":exc.complete},
+            }))
+            raise
+        selector_plan = structured
+        structured = {"version":1,"sourceSha256":selector_plan["sourceSha256"],"operation":bound}
+    if plane_error or plane_intent:
+        try:
+            if plane_error:
+                raise plane_error
+            if (folder / "feature-ids.json").exists():
+                raise PlaneIntentConflict("A measured plane plan does not accept a bore feature override.")
+            operation = bind_plane_intent(shape, plane_intent, features)
+            if sha256_file(source) != plane_digest:
+                raise PlaneIntentConflict("The measured plane intent no longer matches the original STEP bytes.")
+            structured = {"version":1,"sourceSha256":plane_digest,"operation":operation}
+            plane_binding = {"version":"step-plane-edit-intent/1","clauses":list(plane_intent.clauses)}
+        except PlaneIntentConflict as exc:
+            (folder / "ambiguous.json").write_text(json.dumps({"conflicts":[str(exc)],"candidates":[]}))
+            raise
     if structured is None:
         from step_edit_preflight import circular_transition_instruction, preflight as transition_preflight
         if circular_transition_instruction(description):
@@ -2723,6 +2929,21 @@ def edit(source, description, folder, model=None, cache=None):
             if advisory:
                 (folder / "step-edit-intent-preflight.json").write_text(json.dumps(advisory, indent=2))
             raise ValueError(message)
+    if wall_intent:
+        witness, operation = qualify_native_pair(shape, features, wall_intent)
+        if (operation is None or (folder / "feature-ids.json").exists()
+                or sha256_file(source) != wall_digest):
+            message = "A unique exterior-wall pair in the stated native coordinates could not be bound. Confirm the frame and target bores."
+            (folder / "ambiguous.json").write_text(json.dumps({
+                "conflicts": [message],
+                "candidates": witness["requestedFrameMatches"] or witness["alternateFrameMatches"],
+            }))
+            from step_edit_preflight import wall_pair_result
+            (folder / "step-edit-intent-preflight.json").write_text(json.dumps(
+                wall_pair_result(wall_digest, wall_intent, witness, None), indent=2))
+            raise ValueError(message)
+        structured = {"version": 1, "sourceSha256": wall_digest, "operation": operation}
+        wall_binding = {"frame": "native", **witness["requestedFrameMatches"][0]}
     # Consume spacing constraints before any other instruction-based dispatch.
     # An unrecognized clause must never become an unqualified midpoint edit.
     try:
@@ -2886,7 +3107,9 @@ def edit(source, description, folder, model=None, cache=None):
         _, passages = resolve_pair(shape, features, structured["operation"],
                                    (folder / "feature-ids.json").exists(), eps=EPS)
         report = complete_source_hole_fill(source, shape, features, folder, None, mark, bound=structured)
-        report["structuredPlan"] = structured
+        report["compiledPlan" if wall_binding else "structuredPlan"] = structured
+        if wall_binding:
+            report["wallPairBinding"] = wall_binding
         report["throughBorePair"] = passages
         mark("complete")
         report["timingsSeconds"] = timings
@@ -2909,6 +3132,8 @@ def edit(source, description, folder, model=None, cache=None):
         bound = structured or {"version": 1, "sourceSha256": sha256_file(source), "operation": operation}
         report = complete_source_hole_fill(source, shape, features, folder, None, mark, bound=bound)
         report["structuredPlan" if structured else "compiledPlan"] = bound
+        if selector_plan:
+            report.update(structuredPlan=selector_plan, compiledPlan=bound, selectorBinding=selector_binding)
         report["throughBore"] = passage
         mark("complete")
         report["timingsSeconds"] = timings
@@ -2957,7 +3182,11 @@ def edit(source, description, folder, model=None, cache=None):
     try:
         if structured:
             result, region, report = from_structured_plan(shape, features, structured["operation"])
-            report["structuredPlan"] = structured
+            report["compiledPlan" if plane_binding else "structuredPlan"] = structured
+            if selector_plan:
+                report.update(structuredPlan=selector_plan, compiledPlan=structured, selectorBinding=selector_binding)
+            if plane_binding:
+                report["instructionEvidence"] = plane_binding
         else:
             result, region, report = plan(shape, features, description, selected=ids.exists(),
                                           catalog=source_feature_catalog)
@@ -3053,21 +3282,14 @@ def edit(source, description, folder, model=None, cache=None):
         # generic planning failures, never replace preflight or proof gates.
         if structured is None and not ids.exists() and str(exc) in (
                 "Unsupported STEP edit instruction", "Expected an explicit positive length in mm"):
-            advisory = None
             try:
-                from paired_wall_frame import classify_paired_wall
                 from step_edit_preflight import preflight
-                # Only this bounded grammar opts into the relational wall scan.
-                # Other failures retain the previous inexpensive diagnostic path.
-                advisory = preflight(source, shape, instruction=description,
-                                     include_hints=classify_paired_wall(description) is not None)
+                advisory = preflight(source, shape, instruction=description, include_hints=False)
                 if advisory is not None:
                     (folder / "step-edit-intent-preflight.json").write_text(json.dumps(advisory, indent=2))
             except Exception:
                 # The optional diagnostic may not mask the original failure.
-                advisory = None
-            if advisory and advisory["reason"] == "WALL_PAIR_FRAME_CONFLICT":
-                raise ValueError(advisory["message"]) from exc
+                pass
         raise
     if report["operation"] == "resize":
         target = report["target"]
@@ -3136,7 +3358,7 @@ def edit(source, description, folder, model=None, cache=None):
             (folder / "report.json").write_text(json.dumps(report, indent=2))
             candidate.rename(folder / "output.step")
             return
-    if not result.is_valid or len(result.solids()) != 1:
+    if not getattr(result, "is_valid", False) or len(result.solids()) != 1:
         raise ValueError("Edit changed topology or produced an invalid solid")
     annular = (
         report["operation"] == "resize"
@@ -3381,19 +3603,21 @@ def edit(source, description, folder, model=None, cache=None):
     output.rename(folder / "output.step")
 
 
-if __name__ == "__main__":
-    folder = Path(sys.argv[3])
+def edit_with_failure_record(source, description, folder, model=None, cache=None):
+    """Use the same failure artifact for cold and warm execution."""
     try:
-        edit(
-            Path(sys.argv[1]),
-            sys.argv[2],
-            folder,
-            sys.argv[4] if len(sys.argv) > 4 else None,
-            Path(sys.argv[5]) if len(sys.argv) > 5 else None,
-        )
+        edit(source, description, folder, model, cache)
     except (MaterialMismatch, ProofInconclusive) as exc:
         status = "INCONCLUSIVE" if isinstance(exc, ProofInconclusive) else "MISMATCH"
         (folder / "verification-error.json").write_text(json.dumps({
             "status": status, "reason": str(exc),
         }))
         raise
+
+
+if __name__ == "__main__":
+    edit_with_failure_record(
+        Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]),
+        sys.argv[4] if len(sys.argv) > 4 else None,
+        Path(sys.argv[5]) if len(sys.argv) > 5 else None,
+    )

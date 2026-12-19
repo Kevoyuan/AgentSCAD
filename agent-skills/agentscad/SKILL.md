@@ -32,7 +32,10 @@ Start with the user's input and goal. Read only the relevant command help. Use
 
 - Use your own vision and reasoning first. Read the trusted drawing, write self-contained OpenSCAD, then call `agentscad drawing build plate.png --source plate.scad --constraints checks.json --out build --json`. A minimal checks file is `{"size":[50,30,5]}` in mm. Omit unknown checks. Do not invent dimensions.
 - For observations alone, validate your reading with `drawing interpret plate.png --spec observations.json`. Inspect the spec schema with `agentscad help drawing.interpret --json`. Omitting the spec or building without source delegates to another provider. Use that mode only when requested.
-- For STEP, inspect locally first. On ambiguity use `errors[0].details.candidates` and retry the same edit with `--features ID` if the intended target is clear. Only `--vision` enables external matching.
+- For STEP, inspect locally first and bind a typed plan to the returned `sourceSha256`. For one complete straight through-bore fill or absolute resize, prefer `selectStraightThroughBore`: express the source axis, measured coordinates/diameter and optional min/max rank instead of guessing a feature ID. Inspect with `--plan` first; eligible preflight returns the exact compiled native plan, not a verification claim. Execute with `step edit --plan`. Confirm measured candidates when selection is ambiguous; never select a tie arbitrarily. Other operations can use measured exact plans. Only `--vision` enables external matching.
+- For two to eight distinct straight through-bores, use `composeStraightThroughBoreEdits` with an exact `expectedCount` per action. All targets are locked on the original source before mutation; rank is never re-evaluated after another edit. The engine executes validated fill/resize actions only in disjoint affected regions and publishes no intermediate artifact. Preflight first, confirm any count/region conflict, then execute the one source-bound compound plan.
+- For single-wire axis-aligned planar caps, `selectPlanarFace` binds a signed normal and optional measured center coordinates/area/min-max rank to the native outward extension operator. `composeStepEdits` accepts family-tagged plane and bore actions with exact counts (2–8 total). All original targets are locked once and swept regions must be disjoint; original bore geometry and shifted cap readbacks are checked at the end. Use inspect preflight first; do not treat eligibility as successful geometry verification.
+- For isolated straight capsule through-slots on ordinary flat plates, inspect `throughSlotCandidates` and use `selectThroughSlot` to change absolute overall length or width at fixed center. Filter by native axis, measured transverse coordinates, width/length or rank. Only execution proves the original unobstructed passage, surrounding material, and readback. For disjoint mixed edits, use a family=slot action (expectedCount=1); the engine certifies both original slot end walls and surrounding material before circular-bore ranking, then checks the final bore and slot inventories.
 - Choose a fresh output directory. Read `summary.json`, check `reviewRequired` and inspect the resulting STEP. Report uncertain dimensions and stop for clarification when targets are ambiguous.
 
 ## Start here
@@ -132,7 +135,7 @@ Choose the smallest local profile that covers the task. Use `modeling` by defaul
 
 For drawing and STEP imports, start `bun src/mcp/server.ts --profile cad-import --workspace "$PWD"`
 in the checkout. Only this local profile provides `cad_drawing_interpret`, `cad_drawing_build`,
-`cad_step_inspect` and `cad_step_edit`. Pass `source` or `sourcePath` for builds, `spec` for readings and `featureIds` for ambiguous STEP edits.
+`cad_step_inspect` and `cad_step_edit`. Pass `source` or `sourcePath` for builds, `spec` for readings and a source-bound `plan` for STEP edits.
 If the server lacks these tools, use the installed CLI. See `docs/integrations/MCP.md`.
 
 ## When something fails

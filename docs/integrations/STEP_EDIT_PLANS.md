@@ -75,6 +75,34 @@ Example plan (substitute the actual digest and features from inspection):
 | `trimToAxialBounds` | Axis and both original signed extrema | Remove only material outside two explicit target planes |
 | `thickenEndDisc` | Feature ID, axis, center, direction, original axial thickness and a complete circular datum face | Set a greater axial thickness |
 
+### From explicit measured instructions to a plan
+
+The local CLI can compile two more families of English requests without a model:
+an inward trim of a named native outer plane that keeps the opposite measured plane
+fixed, or an outward extension of one planar cap whose two transverse center
+coordinates and original axial coordinate are explicit. For example:
+
+- `Trim the top surface from Z=8 mm down to Z=4 mm; keep the bottom at Z=-7 mm fixed and retain the through-hole.`
+- `Raise just the shorter post centered at X=-13 mm and Y=3 mm from Z=5 mm to Z=7 mm. Leave the taller post and base alone.`
+
+Use the coordinates of the imported STEP. `top`/`bottom` refer to native +Z/−Z;
+other trim directions need an explicit signed axis. The first example binds both
+extrema and checks for one straight axial through-hole spanning them before trimming.
+The second binds a planar cap by its measured center and outward normal, and checks
+for a higher same-facing source cap when the request uses that relation. The operator
+sweeps only the selected profile, with the original clearance and material checks.
+Neither route infers hidden CAD history or accepts additional edit actions.
+
+A two-wall bore pair also accepts the action-first form describing the pair's
+shared coordinate, its signed offset from the big opening, and the number of large
+openings on the opposite face. It uses the same native two-wall binding as the
+wall-first form. It still requires a unique pair of complete through-bores.
+
+Inspect with `step inspect --instruction` before editing if desired. The
+`compiledPlan` is bound to the exact source SHA-256. An eligible inspection is
+not proof that a STEP was constructed or verified. A conflicting plane, missing
+or ambiguous target, or extra action does not authorize a partial edit.
+
 ### Complete an already identifiable flange perimeter
 
 A coding agent can pass a plan directly, without configuring a model in
@@ -677,3 +705,19 @@ the selected inner loop on the planar host. Oriented readback trims outside
 the bounded aperture and strict two-way kernel differences within its box
 are both mandatory. The shared material residual budget remains 0.001 mm³;
 an inconclusive proof or witnessed mismatch never publishes the candidate.
+
+### Fill two bores described by a wall relationship
+
+For a directly measurable relationship in the STEP's native coordinates, the
+editor can compile a request such as: “On the exterior -X wall, fill the two
+smaller through holes on the +Y side of the single large hole that share the
+same Y coordinate. The opposite +X wall has two large holes.”
+
+The read-only inspection must find exactly one matching pair on opposite
+exterior planes, with two distinct, single-stage through bores sharing both
+host faces. A match only in a rotated frame, multiple possible pairs, or
+incomplete opening evidence requires clarification. Inspection returns
+`WALL_PAIR_NATIVE_BOUND` for an eligible attempt, not a verified edit.
+The edit uses the existing atomic `fillThroughBorePair` operation and its
+unchanged source, readback and directed-material checks. On success the
+report includes the source-bound `compiledPlan` and `wallPairBinding`.

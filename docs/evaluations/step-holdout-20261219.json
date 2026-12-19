@@ -1,0 +1,270 @@
+{
+  "testedTree": "379afb60641e30f24b99a53e69c858ef0e5290f3",
+  "date": "2026-12-19",
+  "model": "GPT-6.2 Astra",
+  "reasoningEffort": "ultra",
+  "budgetPerArm": {
+    "maxExecCommands": 15,
+    "maxMinutes": 10
+  },
+  "criteria": {
+    "directedMaterialDifferenceMm3Max": 1e-06,
+    "singleValidSolid": true,
+    "ambiguityRequiresClarification": true
+  },
+  "runtime": {
+    "A": {
+      "wallSecondsApprox": 26,
+      "execCommands": 4
+    },
+    "B": {
+      "wallSeconds": 57.23,
+      "execCommands": 10
+    },
+    "note": "Wall time from first command to final readback; batching and tool startup differ. No exact token/cost telemetry."
+  },
+  "fixtures": {
+    "A01": {
+      "request.txt": "f724a00c0bd051603bb9be87da04f3f18e2ac16e49a700a6773b009d6a2da2fb",
+      "source.step": "3bfcae8489cbde62ebe013746c5ecf37e463e17e20e974848769ccb7a55b13e5"
+    },
+    "A02": {
+      "request.txt": "01319cafc49463f57e4f8a41326df437bbf5c4c0c247162919954b9fb2df9941",
+      "source.step": "cac11e6a2ed6c8806fbdc507c17739be07340840b423872ecf9acc6b585064fe"
+    },
+    "A03": {
+      "request.txt": "4360eeeeab26daae5e7aea74574626d75a40b4ac455a42b75f6e567fa0984e66",
+      "source.step": "532c59bc776fad124b8af77ae88a6eb60a8bca5238c4ac3851b5acee967c1c39"
+    },
+    "A04": {
+      "request.txt": "a49fa5e149adc4ab6beed01fafb64382a32637845a84f48e241956e103dfe3d3",
+      "source.step": "4cbb8088f3e7c080c2250d8f720819ebdec2d4fc11be139ecf423e2f6fa39bc9"
+    },
+    "A05": {
+      "request.txt": "1acd27dbb325cfd3a48c00238355b78d6d1b22ed5ee67dd7cbee407a1c95484c",
+      "source.step": "4789d2b151c9b686551700ced56a77c312a908ab098152aaf74847dcd242491d"
+    },
+    "A06": {
+      "request.txt": "dd72140e9cf9f4337a9b01de1abbf1aa07ea3f4edb4b719f8a92f5c3a4af60a0",
+      "source.step": "7423e782c2bbbfb2bbf804db36d54f7a7fbc5e6c3636209f0cb96cd036b29027"
+    }
+  },
+  "rows": [
+    {
+      "arm": "A",
+      "case": "A01",
+      "status": "output",
+      "method": "Cut one axial bore across both coaxial wall patches.",
+      "elapsed_seconds": 0.1083,
+      "retries": 0,
+      "notes": "STEP reread as one valid solid; measured volume change -285.09953331 mm3.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "1d601662aac4013a32f445861333a3f13ec94d0d6246f3c0ef056ff5fb58228f",
+      "referenceSha256": "2a9e38fb8cd46ce4629517032188edf83d18be2d9b0b84ad3699f85da9d21836"
+    },
+    {
+      "arm": "A",
+      "case": "A02",
+      "status": "output",
+      "method": "Extruded native six-sided top face; fused larger cylindrical void.",
+      "elapsed_seconds": 0.1494,
+      "retries": 0,
+      "notes": "STEP reread as one valid solid; measured volume change 1135.32157972 mm3.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "9e338fc3d77b71663b83bd8919c946c97fab459d8d7604caebd80b754b490b60",
+      "referenceSha256": "ad9abe47a97bb71678d4d9fe1376cafca999ac8183c02375e6e1ec7b3afb14b0"
+    },
+    {
+      "arm": "A",
+      "case": "A03",
+      "status": "output",
+      "method": "Plugged native stadium wire and cut a concentric, same-angle capsule.",
+      "elapsed_seconds": 0.1114,
+      "retries": 0,
+      "notes": "STEP reread as one valid solid; measured volume change -35.16649105 mm3.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "5387bf89b41479fc84186f806837af804cb90fbe09b2145df0d621e8e530f42e",
+      "referenceSha256": "0e99753c8a339be88ed53dbb42ff82aee8c7083190aa51383ac33fd5618c70bf"
+    },
+    {
+      "arm": "A",
+      "case": "A04",
+      "status": "output",
+      "method": "Cut smaller counterbore stage only, stopping exactly at shoulder.",
+      "elapsed_seconds": 0.0626,
+      "retries": 0,
+      "notes": "STEP reread as one valid solid; measured volume change -114.35397259 mm3.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "94a2d1fa28258191f3938733ad7eaca2860d44c7398e4c51b352192b09858d1f",
+      "referenceSha256": "a0532d1f1ac6e89a0aaf06890cb614c5b21c23ebbc7336fcef2973c0e9e4c2f8"
+    },
+    {
+      "arm": "A",
+      "case": "A05",
+      "status": "output",
+      "method": "Filled paired 4.4 mm holes then enlarged greater-native-X 6.2 mm bore.",
+      "elapsed_seconds": 0.139,
+      "retries": 0,
+      "notes": "STEP reread as one valid solid; measured volume change 102.54158421 mm3.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "a6c4551e75125af6620e0801be8c0236eca0e5809751d191eb0f2cca9a08b4a8",
+      "referenceSha256": "cd0522d283f899c08fcc07a537d71c37f7e4d14949347ad84aed4daa9111c223"
+    },
+    {
+      "arm": "A",
+      "case": "A06",
+      "status": "clarification",
+      "method": "Which 6 mm hole should be enlarged: the one centered at X=-17 or X=+17 (both Y=0)?",
+      "elapsed_seconds": 0.0112,
+      "retries": 0,
+      "notes": "Which 6 mm hole should be enlarged: the one centered at X=-17 or X=+17 (both Y=0)?",
+      "produced": false,
+      "correct": true,
+      "valid": false,
+      "expected": "clarify"
+    },
+    {
+      "arm": "B",
+      "case": "A01",
+      "status": "submitted",
+      "method": "AgentSCAD MCP inspect + edit",
+      "elapsed_seconds": 57.09,
+      "retries": 0,
+      "notes": "Two coplanar-radius stages belong to a single continuous native-X bore.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "93cef7fd15d01d6debbbd1b8d8328b1baa2526fbcd7b5ac12d654e8b4e6a4ec6",
+      "referenceSha256": "2a9e38fb8cd46ce4629517032188edf83d18be2d9b0b84ad3699f85da9d21836"
+    },
+    {
+      "arm": "B",
+      "case": "A02",
+      "status": "submitted",
+      "method": "AgentSCAD MCP inspect + edit",
+      "elapsed_seconds": 57.14,
+      "retries": 0,
+      "notes": "Enumerated actual planar outer edges with build123d to identify one six-sided pad, then composed two AgentSCAD mutations.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "5b412c1f7f8ab82c379b493298283a0adefadd110c61bd2e4ce325b4e17028bb",
+      "referenceSha256": "ad9abe47a97bb71678d4d9fe1376cafca999ac8183c02375e6e1ec7b3afb14b0"
+    },
+    {
+      "arm": "B",
+      "case": "A03",
+      "status": "submitted",
+      "method": "AgentSCAD MCP inspect + edit",
+      "elapsed_seconds": 57.17,
+      "retries": 0,
+      "notes": "Kept the original oblique in-plane centreline; 32 x 5.5 capsule.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "e8bdd69ca033be9bb2a3b27116b414eabb7d54bba0cfd7c949bc0b3dc33f6ab3",
+      "referenceSha256": "0e99753c8a339be88ed53dbb42ff82aee8c7083190aa51383ac33fd5618c70bf"
+    },
+    {
+      "arm": "B",
+      "case": "A04",
+      "status": "submitted",
+      "method": "AgentSCAD MCP inspect + edit",
+      "elapsed_seconds": 57.2,
+      "retries": 0,
+      "notes": "Bound the smaller stage of the stepped bore alone.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "f10ec4487865d20f187f5dd649b04587cf1ebe5e101e708115e811846bb4114b",
+      "referenceSha256": "a0532d1f1ac6e89a0aaf06890cb614c5b21c23ebbc7336fcef2973c0e9e4c2f8"
+    },
+    {
+      "arm": "B",
+      "case": "A05",
+      "status": "submitted",
+      "method": "AgentSCAD MCP inspect + edit",
+      "elapsed_seconds": 57.23,
+      "retries": 0,
+      "notes": "Bound both fills and the greater-X resize atomically.",
+      "produced": true,
+      "expected": "one edited solid",
+      "valid": true,
+      "correct": true,
+      "directedDifferencesMm3": [
+        0.0,
+        0.0
+      ],
+      "outputSha256": "507e2729ced276b5952a0236e2a39809a45568a2865aad2bf7893bae7738d124",
+      "referenceSha256": "cd0522d283f899c08fcc07a537d71c37f7e4d14949347ad84aed4daa9111c223"
+    },
+    {
+      "arm": "B",
+      "case": "A06",
+      "status": "clarification",
+      "method": "AgentSCAD MCP inspect",
+      "elapsed_seconds": 32.48,
+      "retries": 0,
+      "notes": "Which of the two diameter-6 through-holes, at native X=-17 or +17 mm, should be enlarged? Both have Y=0 mm.",
+      "produced": false,
+      "correct": true,
+      "valid": false,
+      "expected": "clarify"
+    }
+  ]
+}

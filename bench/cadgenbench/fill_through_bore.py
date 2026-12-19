@@ -9,13 +9,14 @@ from hole_fill_graft import UnsupportedHoleFill
 
 _COORD = r"[+-]?[0-9]+(?:\.[0-9]+)?"
 _FILL = re.compile(
-    r"fill (?:(?P<only_before>only) )?(?:the |a )?(?P<only>single |only )?(?:round |circular )?"
+    r"fill (?:(?P<only_before>only) )?(?:the |a )?(?P<only>single |only )?(?:(?P<relative>smaller|smallest) )?(?:round |circular )?"
     r"(?:(?P<diameter>[0-9]+(?:\.[0-9]+)?)\s*mm diameter )?"
     r"through[- ](?:hole|bore)(?: completely)?"
     rf"(?: whose axis crosses (?P<a>[xyz])\s*=\s*(?P<u>{_COORD}) mm"
     rf" and (?P<b>[xyz])\s*=\s*(?P<v>{_COORD}) mm)?"
     r"(?:\. (?:keep (?:(?P<rectangle>the rectangular through opening and )?"
     r"all other material|everything else) unchanged"
+    r"|keep the other openings and the rest of the plate unchanged"
     r"|keep the other (?:(?P<count>[1-8]|one|two|three|four|five|six|seven|eight) )?holes? open"
     r"|do not change any other hole))?\.?"
 )
@@ -28,6 +29,24 @@ class FillTargetConflict(UnsupportedHoleFill):
     def __init__(self, message, choices):
         super().__init__(message)
         self.choices = choices
+
+
+def _relative_conflict(choices, features, reason):
+    choices = sorted(choices, key=lambda b: (b["axis"], tuple(b["axisCenterMm"])))
+    labels = []
+    for bore in choices[:4]:
+        axis = bore["axis"]
+        center = ", ".join(f"{a}={v:.8g} mm"
+                           for a, v in zip("XYZ", bore["axisCenterMm"]) if a != axis)
+        labels.append(f"Ø{bore['stages'][0]['diameterMm']:.8g} mm at {center} (axis {axis})")
+    if len(choices) > 4:
+        labels.append(f"{len(choices)-4} more")
+    if labels:
+        reason += ": " + "; ".join(labels)
+    return FillTargetConflict(
+        reason + ". Which through-hole should be filled? Specify the two transverse coordinates.",
+        [dict(features[b["id"]], id=b["id"], basis="measured-bore") for b in choices[:128]],
+    )
 
 
 def _require(ok, reason):
@@ -145,6 +164,24 @@ def resolve(shape, features, operation, description, selected, *, common, mass, 
         through = [b for b in graph["bores"] if b["access"] == "through"]
         candidates = through
         pos = request["a"] is not None
+        relative = request["relative"]
+        if relative:
+            _require(not (request["diameter"] or request["only"] or request["only_before"]),
+                     "Use either a relative diameter, an exact diameter, or a single-hole constraint")
+            _require(all(len(b["stageIds"]) == 1 for b in through),
+                     "Relative diameter requires straight single-stage through-bores")
+            if len(through) < 2:
+                raise _relative_conflict(through, features, "No second through-bore to compare")
+            ordered = sorted(through, key=lambda b: b["stages"][0]["diameterMm"])
+            smallest = ordered[0]["stages"][0]["diameterMm"]
+            candidates = [b for b in ordered if b["stages"][0]["diameterMm"] - smallest < eps]
+            # “Smaller” implies two size classes; “smallest” explicitly ranks any number.
+            larger = ordered[len(candidates):]
+            if relative == "smaller" and larger and (
+                larger[-1]["stages"][0]["diameterMm"] - larger[0]["stages"][0]["diameterMm"] >= eps
+            ):
+                raise _relative_conflict(ordered, features, "More than two through-bore diameter classes")
+        relative_matches = candidates
         if request["diameter"]:
             diameter = float(request["diameter"])
             candidates = [b for b in candidates if any(abs(s["diameterMm"]-diameter) < eps
@@ -163,6 +200,10 @@ def resolve(shape, features, operation, description, selected, *, common, mass, 
             _require(len(through) - 1 == stated, "Number of other through holes does not match the request")
         if (len(candidates) != 1
                 or ((request["only"] or request["only_before"]) and not pos and len(through) != 1)):
+            if relative:
+                reason = ("Smallest measured through-bores tie within the CAD comparison tolerance"
+                          if candidates else "The coordinates do not match a smallest through-bore")
+                raise _relative_conflict(candidates or relative_matches, features, reason)
             choices = candidates or through
             raise FillTargetConflict(
                 "No unique through bore matches the stated constraints; confirm its coordinates and diameter",

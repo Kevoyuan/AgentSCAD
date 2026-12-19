@@ -1,10 +1,8 @@
 import { hostSource, invalidHost, readHostJson } from "./host-input";
 import { drawingSpec, hostConstraints, stepEditPlan } from "../contracts/operations";
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import {
   AgentScadError,
   throwIfAborted,
@@ -14,8 +12,9 @@ import {
 import { resolveWorkspacePath, workspaceRelative } from "../workspace/paths";
 import { artifactRefFor, sha256Of } from "../workspace/files";
 
+import { runCadWorkspace } from "./cad-workspace-runtime";
+
 type ImportName = "drawing.build" | "step.edit" | "step.inspect";
-const execute = promisify(execFile);
 
 export async function localImport(
   name: ImportName,
@@ -81,7 +80,12 @@ export async function localImport(
       recoverable: true,
     });
   }
-  const project = path.resolve(import.meta.dir, "../../../..");
+  // Browser routes run from the trusted application root; bundled Next modules
+  // do not preserve the source module's physical directory.
+  const browserKey = ctx.env?.AGENTSCAD_BROWSER_IMPORT_CACHE_KEY;
+  const browserImport = Boolean(browserKey && /^[a-f0-9]{64}$/.test(browserKey));
+  const project = browserImport || typeof import.meta.dir !== "string"
+    ? process.cwd() : path.resolve(import.meta.dir, "../../../..");
   const python =
     process.env.AGENTSCAD_CAD_PYTHON ||
     path.join(os.homedir(), ".local/share/agentscad/.agentscad/python/bin/python");
@@ -118,7 +122,9 @@ export async function localImport(
     }
     const text = opts.instruction ?? opts.hint ?? "";
     const key = sha256Of(JSON.stringify([ctx.workspace, model, text]));
-    const cache = path.join(project, ".agentscad", "cli-cache", key);
+    const cache = browserImport && browserKey
+      ? path.join(project, ".agentscad", "import-cache", browserKey)
+      : path.join(project, ".agentscad", "cli-cache", key);
     await fs.mkdir(path.join(root, "input"));
     await fs.copyFile(source, path.join(root, "input", "source" + ext));
     await fs.writeFile(
@@ -144,11 +150,10 @@ export async function localImport(
     const callCount = async () =>
       (await fs.readFile(calls, "utf8").catch(() => "")).length;
     try {
-      await execute(python, [script, root], {
-        cwd: project,
-        signal: ctx.signal,
-        env: { ...process.env, AGENTSCAD_IMPORT_CALL_LOG: calls },
-      });
+      await runCadWorkspace({python, project, root, callLog: calls, signal: ctx.signal,
+        isolationKey: ctx.env?.AGENTSCAD_BROWSER_IMPORT_OWNER ?? ctx.workspace,
+        offlineStep: name === "step.edit" && opts.vision !== true && opts.retainReviewCandidate !== true
+          && ctx.env?.AGENTSCAD_DISABLE_WARM_STEP !== "1"});
     } catch (error) {
       throwIfAborted(ctx);
       const missing =
@@ -254,6 +259,19 @@ export async function localImport(
         && sourceTrimRaw.failure === "SOURCE_TRIM_INCONSISTENT"
         && Array.isArray(sourceTrimRaw.findings) && sourceTrimRaw.findings.length > 0
         ? sourceTrimRaw : null;
+      const compoundRaw = name === "step.edit"
+        ? await fs.readFile(path.join(root,"compound-failure.json"),"utf8")
+          .then(text => text.length<4096 ? JSON.parse(text) : null).catch(()=>null)
+        : null;
+      const compoundFailure = compoundRaw?.version === "compound-bore-failure/1"
+        && compoundRaw.candidateVerified === false
+        && typeof compoundRaw.sourceSha256 === "string" && /^[a-f0-9]{64}$/.test(compoundRaw.sourceSha256)
+        && Number.isInteger(compoundRaw.targetCount) && compoundRaw.targetCount>=2 && compoundRaw.targetCount<=8
+        && Number.isInteger(compoundRaw.completedSteps) && compoundRaw.completedSteps>=0
+        && compoundRaw.completedSteps<=compoundRaw.targetCount
+        && (compoundRaw.failedStep===null || (Number.isInteger(compoundRaw.failedStep)
+          && compoundRaw.failedStep>=1 && compoundRaw.failedStep<=compoundRaw.targetCount))
+        && typeof compoundRaw.message==="string" ? compoundRaw : null;
       const stepEdit = name === "step.edit";
       const planFailed = stepEdit && nativeStage === "plan" && !verification
         && !sourcePreflight && !sourceTrim && !missing;
@@ -301,10 +319,12 @@ export async function localImport(
             stage: sourcePreflight || sourceTrim || (stepEdit && nativeStage === "import") ? ("input" as const)
               : !stepEdit ? ("drawing" as const)
                 : verification ? ("verify" as const)
+                  : compoundFailure ? ("verify" as const)
                   : planFailed || clarification ? ("plan" as const) : ("runtime" as const),
             details: {
               ...(nativeStage ? { nativeStage } : {}),
               ...(editPreflight ? { stepEditPreflight: editPreflight } : {}),
+              ...(compoundFailure ? { compoundFailure } : {}),
               ...(sourcePreflight ? { sourcePreflight }
               : sourceTrim ? { sourceTrim }
               : clarification && ambiguity?.candidates ? {

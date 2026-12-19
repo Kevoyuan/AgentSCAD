@@ -77,6 +77,88 @@ describe("input validation", () => {
     expect(parsed.formats).toEqual(["stl", "step"]);
   });
 
+  test("compound STEP plans accept exact counts and reject unbounded or axial selection", () => {
+    const action = {selector:{axis:"Z",diameterMm:4},mutation:{kind:"fill"},expectedCount:2} as const;
+    const plan = {version:1,sourceSha256:"a".repeat(64),operation:{
+      kind:"composeStraightThroughBoreEdits",actions:[action]}} as const;
+    for (const command of ["step.inspect","step.edit"] as const) {
+      expect(parseOperationInput(command,{path:"part.step",plan}).plan?.operation.kind).toBe("composeStraightThroughBoreEdits");
+      for (const actions of [[],[{...action,expectedCount:1}],[{...action,expectedCount:9}],
+        [{...action,expectedCount:5},{...action,expectedCount:4}],
+        [{...action,selector:{axis:"Z",rank:{by:"Z",order:"min"}}}]]) {
+        expect(()=>parseOperationInput(command,{path:"part.step",plan:{...plan,operation:{...plan.operation,actions}}})).toThrow();
+      }
+    }
+    expect(()=>parseOperationInput("step.edit",{path:"part.step",plan,vision:true})).toThrow();
+  });
+
+  test("slot selector accepts measured transverse predicates and absolute dimensions",()=>{
+    const operation={kind:"selectThroughSlot",selector:{axis:"Z",lengthAxis:"X",coordinateMm:{Y:10},rank:{by:"width",order:"min"}},
+      mutation:{kind:"resize",targetLengthMm:24,targetWidthMm:6}};
+    const plan={version:1,sourceSha256:"a".repeat(64),operation};
+    for(const command of ["step.inspect","step.edit"] as const){
+      expect<unknown>(parseOperationInput(command,{path:"plate.step",plan}).plan).toEqual(plan);
+      for(const op of [
+        {...operation,selector:{axis:"Z",lengthAxis:"Z"}},
+        {...operation,selector:{axis:"X",coordinateMm:{X:1}}},
+        {...operation,selector:{axis:"Z",rank:{by:"Z",order:"max"}}},
+        {...operation,mutation:{kind:"resize"}},
+        {...operation,mutation:{kind:"resize",targetLengthMm:6,targetWidthMm:7}},
+        {...operation,mutation:{kind:"resize",targetWidthMm:-1}},
+      ])expect(()=>parseOperationInput(command,{path:"plate.step",plan:{...plan,operation:op}})).toThrow();
+    }
+  });
+
+  test("mixed slot and bore transaction validates exact one-slot actions",()=>{
+    const slot={family:"slot",selector:{axis:"Z",coordinateMm:{X:-18}},mutation:{kind:"resize",targetLengthMm:24},expectedCount:1};
+    const bore={family:"bore",selector:{axis:"Z",diameterMm:8},mutation:{kind:"fill"},expectedCount:1};
+    const plan={version:1,sourceSha256:"a".repeat(64),operation:{kind:"composeStepEdits",actions:[slot,bore]}};
+    for(const command of ["step.inspect","step.edit"] as const){
+      expect<unknown>(parseOperationInput(command,{path:"plate.step",plan}).plan).toEqual(plan);
+      for(const bad of [{...slot,expectedCount:2},{...slot,selector:{axis:"Z",rank:{by:"Z",order:"max"}}},
+        {...slot,selector:{axis:"Z",lengthAxis:"Z"}},{...slot,selector:{axis:"Z",coordinateMm:{Z:0}}}]) {
+        expect(()=>parseOperationInput(command,{path:"plate.step",
+          plan:{...plan,operation:{...plan.operation,actions:[bad,bore]}}})).toThrow();
+      }
+    }
+  });
+
+  test("mixed and planar selectors share a bounded source-bound contract", () => {
+    const plane={family:"plane",selector:{axis:"Z",direction:1,areaMm2:120,rank:{by:"Z",order:"max"}},
+      mutation:{kind:"extend",distanceMm:3},expectedCount:1};
+    const bore={family:"bore",selector:{axis:"Z",diameterMm:4},mutation:{kind:"fill"},expectedCount:1};
+    const envelope={version:1,sourceSha256:"a".repeat(64)};
+    for(const command of ["step.inspect","step.edit"] as const){
+      const mixed={...envelope,operation:{kind:"composeStepEdits",actions:[plane,bore]}};
+      expect<unknown>(parseOperationInput(command,{path:"part.step",plan:mixed}).plan).toEqual(mixed);
+      const single={...envelope,operation:{kind:"selectPlanarFace",selector:plane.selector,mutation:plane.mutation}};
+      expect<unknown>(parseOperationInput(command,{path:"part.step",plan:single}).plan).toEqual(single);
+      for(const actions of [[plane],[{...plane,expectedCount:8},bore],
+        [{...plane,selector:{axis:"Z",direction:0}},bore],
+        [plane,{...bore,selector:{axis:"Z",coordinateMm:{Z:0}}}],
+        [{...plane,mutation:{kind:"extend",distanceMm:0}},bore]]) {
+        expect(()=>parseOperationInput(command,{path:"part.step",plan:{...mixed,operation:{...mixed.operation,actions}}})).toThrow();
+      }
+    }
+  });
+
+  test("declarative STEP bore selectors validate in inspect and edit without IDs", () => {
+    const plan = {version:1,sourceSha256:"a".repeat(64),operation:{
+      kind:"selectStraightThroughBore",selector:{axis:"Z",coordinateMm:{Y:9},rank:{by:"diameter",order:"max"}},
+      mutation:{kind:"resize",targetDiameterMm:8.4},
+    }} as const;
+    for (const command of ["step.inspect","step.edit"] as const) {
+      expect(parseOperationInput(command,{path:"part.step",plan}).plan).toEqual(plan);
+      for (const selector of [{},{guess:true},{axis:"Z",coordinateMm:{Z:0}},
+        {axis:"X",rank:{by:"X",order:"max"}},{diameterMm:-1},{coordinateMm:{}}]) {
+        expect(()=>parseOperationInput(command,{path:"part.step",plan:{
+          ...plan,operation:{...plan.operation,selector}}})).toThrow();
+      }
+    }
+    expect(()=>parseOperationInput("step.edit",{path:"part.step",plan,instruction:"another command"})).toThrow();
+    expect(()=>parseOperationInput("step.edit",{path:"part.step",plan,vision:true})).toThrow();
+  });
+
   test("STEP local face plans require measured selectors and allow a bounded batch", () => {
     const face = { axis: "Y", direction: 1, expectedCenterMm: [0, 0, 2],
       expectedAreaMm2: 12, distanceMm: 5 };

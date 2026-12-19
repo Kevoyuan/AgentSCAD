@@ -21,20 +21,74 @@ _WALL_PAIR = re.compile(
     r"whose axes share the same (?P<shared>[xyz]) value\. (?:remove|fill) these two holes\.?"
 )
 
+_WALL_PAIR_COMPACT = re.compile(
+    r"on the exterior -(?P<neg>[xyz]) wall, fill the two smaller through holes "
+    r"on the \+(?P<offset>[xyz]) side of the single large hole that share the same "
+    r"(?P<shared>[xyz]) coordinate\. the opposite \+(?P<pos>[xyz]) wall has "
+    r"(?P<pos_count>one|two|three|[123]) large holes?\.?"
+)
+
+# Independent clause predicates: action/count, aligned centers, native wall,
+# landmark offset, and the opposite-face count. Their axes must agree.
+_SIGNED_WORD = r"(?:minus|negative|plus|positive)-[xyz]|[+-][xyz]"
+_TARGETED = re.compile(
+    r"(?:plug|fill|close) (?:the )?(?:small(?:er)? pair|two small(?:er)? (?:through )?holes)"
+    r" whose (?:cent(?:re|er) lines|axes) (?:sit at|share|have) the same ([xyz])(?: coordinate)?"
+    rf" on the ({_SIGNED_WORD}) (?:exterior(?: wall)?|wall|face)"
+    rf", on the ({_SIGNED_WORD}) side of its (?:only|single) (?:big|large) (?:opening|hole)"
+)
+_OPPOSITE = re.compile(
+    rf"(?:the )?(?:far|opposite) ({_SIGNED_WORD}) (?:wall|face) has "
+    r"(one|two|three|[123]) (?:big|large) (?:holes?|openings?)"
+)
+
+
+def _signed(word):
+    if word[0] in "+-":
+        return word[0], word[-1]
+    return ("-" if word.startswith(("minus", "negative")) else "+"), word[-1]
+
+
+def _clause_intent(text):
+    clauses = re.split(r";\s*|(?<=\.)\s+", text)
+    if len(clauses) != 2:
+        return None
+    target = _TARGETED.fullmatch(clauses[0].removesuffix("."))
+    opposite = _OPPOSITE.fullmatch(clauses[1].removesuffix("."))
+    if not target or not opposite:
+        return None
+    shared, near_wall, offset = target.groups()
+    far_wall, count = opposite.groups()
+    sign, wall = _signed(near_wall)
+    if sign != "-" or _signed(far_wall) != ("+",wall) or _signed(offset) != ("+",shared) or shared == wall:
+        return None
+    return _intent(wall,shared,1,_COUNT[count])
+
 
 def classify_paired_wall(text):
     if not isinstance(text,str) or len(text)>8192:
         return None
-    m = _WALL_PAIR.fullmatch(" ".join(text.casefold().split()))
+    normalized = " ".join(text.casefold().split())
+    compact = _WALL_PAIR_COMPACT.fullmatch(normalized)
+    if compact:
+        axis, shared = compact["pos"], compact["shared"]
+        if compact["neg"] != axis or compact["offset"] != shared or axis == shared:
+            return None
+        return _intent(axis, shared, 1, _COUNT[compact["pos_count"]])
+    m = _WALL_PAIR.fullmatch(normalized)
     if not m:
-        return None
+        return _clause_intent(normalized)
     a=m["pos"]
     b=m["shared"]
     if m["neg"]!=a or m["chosen"]!=a or m["offset"]!=b or b==a or set(m["plane"])!=set("xyz")-{a}:
         return None
-    return {"operationFamily":"wallReferencedBorePair", "requestedWallAxis":a.upper(),
-            "requestedSharedAxis":b.upper(), "negativeLargeRimCount":_COUNT[m["neg_count"]],
-            "positiveLargeRimCount":_COUNT[m["pos_count"]]}
+    return _intent(a, b, _COUNT[m["neg_count"]], _COUNT[m["pos_count"]])
+
+
+def _intent(wall, shared, negative_count, positive_count):
+    return {"operationFamily": "wallReferencedBorePair", "requestedWallAxis": wall.upper(),
+            "requestedSharedAxis": shared.upper(), "negativeLargeRimCount": negative_count,
+            "positiveLargeRimCount": positive_count}
 
 
 def _is_outer(face, bounds):
@@ -109,3 +163,41 @@ def find_frame_witnesses(evidence, intent):
         out[k].sort(key=lambda m:(not m["atBothAxisExtents"], m["negativeWallFaceId"],m["positiveWallFaceId"],
                                   m["featureIds"],tuple(m["requestedToStepAxes"].values())))
     return out
+
+
+def qualify_native_pair(shape, features, intent):
+    """Compile only a unique, completely observed native exterior-wall pair."""
+    from bore_relations import bore_relations
+    from planar_wall_evidence import planar_wall_evidence
+
+    graph = bore_relations(shape, features)
+    evidence = planar_wall_evidence(shape, graph)
+    witness = find_frame_witnesses(evidence, intent)
+    matches = witness["requestedFrameMatches"]
+    if (not witness["inventoryComplete"] or len(matches) != 1
+            or not matches[0]["atBothAxisExtents"]):
+        return witness, None
+    match = matches[0]
+    walls = (match["negativeWallFaceId"], match["positiveWallFaceId"])
+    hosts = [h for h in evidence["hosts"] if h["faceId"] in walls]
+    if (len(hosts) != 2 or any(h["innerLoopCount"] != len(h["circularInnerLoops"]) for h in hosts)):
+        return witness, None
+    by_id = {b["id"]: b for b in graph["bores"]}
+    members = []
+    if len(match["boreIds"]) != 2 or len(set(match["featureIds"])) != 2:
+        return witness, None
+    for bore_id, feature_id in zip(match["boreIds"], match["featureIds"], strict=True):
+        bore = by_id.get(bore_id)
+        if (bore is None or bore["stageIds"] != [feature_id] or bore["access"] != "through"
+                or {e["face"]["id"] for e in bore["ends"]} != set(walls)):
+            return witness, None
+        f = features[feature_id]
+        members.append({
+            "featureId": feature_id, "axis": f["axis"], "centerMm": f["center"],
+            "expectedDiameterMm": f["diameter"], "expectedStartMm": f["start"],
+            "expectedEndMm": f["end"],
+        })
+    if len(members) != 2:
+        return witness, None
+    return witness, {"kind": "fillThroughBorePair",
+                     "sharedCoordinateAxis": intent["requestedSharedAxis"], "members": members}

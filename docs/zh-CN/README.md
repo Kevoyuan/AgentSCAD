@@ -221,6 +221,10 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 
 [完整评测报告](../BENCHMARK_REPORT.md) · [复现命令](../../bench/README.md) · [证据范围](../EVIDENCE_MODEL.md) · [失败案例](../FAILURE_ATLAS.md)
 
+### 新增 STEP 编辑盲测
+
+使用五个新的普通安装件编辑任务和一个歧义任务，相同的 GPT-6.2 Astra Ultra 模型在有无 AgentSCAD 的两组对照中均达到 **5/5 几何精确、1/1 正确澄清**。AgentSCAD 组全部五项通过原生 MCP 执行，与独立参考件的双向体积差为零。该测试证明可复用的受验证执行路径，不代表高于裸模型的正确率或速度。[结果与局限](../evaluations/step-holdout-20261219.md)。
+
 ### CADGenBench
 
 [官方逐题报告](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html) · [参评提交](https://github.com/Kevoyuan/AgentSCAD/commit/ee4314044fb76c001a0bb75878be2fb8a1d9957e) · [运行与验形说明](../../bench/cadgenbench/README.md)

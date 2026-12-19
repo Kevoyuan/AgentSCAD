@@ -1,11 +1,10 @@
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { runOperation } from "@/lib/core/run-operation";
 import { getJobAccessScope, jobAccessFilter } from "@/lib/job-session";
 import { toPublicJob } from "@/lib/public-job";
 import {
@@ -13,7 +12,6 @@ import {
   importDirectory,
 } from "@/lib/tools/artifact-store";
 
-const execute = promisify(execFile);
 const python =
   process.env.AGENTSCAD_CAD_PYTHON ||
   path.join(os.homedir(), ".local/share/agentscad/.agentscad/python/bin/python");
@@ -85,13 +83,22 @@ export async function POST(request: NextRequest) {
   const editing = ext === ".step" || ext === ".stp";
   const text = String(form.get("text") || "").trim();
   const model = String(form.get("model") || "");
-  if (text.length > 4000 || (editing && !text))
+  const planText = form.get("plan");
+  let plan: unknown;
+  if (planText !== null) {
+    if (!editing || typeof planText !== "string" || planText.length > 32_768
+        || text || model || form.get("vision") === "true")
+      return fail("Choose either an instruction or an offline structured STEP plan");
+    try { plan = JSON.parse(planText); } catch { return fail("Invalid structured STEP plan"); }
+    if (plan === null || typeof plan !== "object") return fail("Invalid structured STEP plan");
+  }
+  if (text.length > 4000 || (editing && !text && !plan))
     return fail("Enter an edit instruction up to 4000 characters");
   if ((!editing && !model) || model.length > 200 || model.startsWith("-"))
     return fail("Choose a vision model");
   const owner = access.kind === "browser" ? access.browserSessionId : "admin";
   const key = createHash("sha256")
-    .update(JSON.stringify([owner, model, text]))
+    .update(JSON.stringify(plan ? [owner, model, text, plan] : [owner, model, text]))
     .digest("hex");
   if (active.has(key)) return fail("Import in progress", 409);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-import-"));
@@ -99,31 +106,25 @@ export async function POST(request: NextRequest) {
   let cleanup: string | undefined;
   let snapshot: string | undefined;
   try {
-    await fs.mkdir(path.join(root, "input"));
-    await fs.writeFile(
-      path.join(root, "input", "source" + ext),
-      new Uint8Array(await file.arrayBuffer()),
-    );
-    await fs.writeFile(
-      path.join(root, "settings.json"),
-      JSON.stringify({
-        editing,
-        text,
-        model,
-        repair: form.get("repair") === "true",
-        vision: form.get("vision") === "true",
-        cache: path.resolve(".agentscad/import-cache", key),
-      }),
-    );
-    await execute(python, ["bench/cadgenbench/workspace.py", root], {
-      timeout: 600000,
-      signal: request.signal,
-    });
-    const report = await fs.readFile(path.join(root, "summary.json"), "utf8");
+    const inputPath = "source" + ext;
+    await fs.writeFile(path.join(root, inputPath), new Uint8Array(await file.arrayBuffer()));
+    const common = { path: inputPath, outputDirectory: "result", ...(model ? {model} : {}) };
+    const response = await runOperation<Record<string, unknown>>(editing ? "step.edit" : "drawing.build",
+      editing ? (plan ? {...common, plan} : {...common, instruction: text, vision: Boolean(model) && form.get("vision") === "true"})
+        : {...common, hint: text, repair: form.get("repair") === "true"},
+      {workspace: root, signal: request.signal, timeoutMs: 600000,
+        env: {AGENTSCAD_BROWSER_IMPORT_CACHE_KEY: key,
+          AGENTSCAD_BROWSER_IMPORT_OWNER: createHash("sha256").update(owner).digest("hex")}});
+    if (!response.success || !response.result) {
+      const error = response.errors?.[0];
+      const status = error?.code === "MISSING_DEPENDENCY" ? 503 : 422;
+      return NextResponse.json({error: error?.message ?? "CAD import failed",
+        errors: response.errors ?? [], status: response.status}, {status});
+    }
+    const output = path.join(root, "result");
+    const report = await fs.readFile(path.join(output, "summary.json"), "utf8");
     const result = JSON.parse(report);
-    const scadSource = editing
-      ? null
-      : await fs.readFile(path.join(root, "model.scad"), "utf8");
+    const scadSource = editing ? null : await fs.readFile(path.join(output, "model.scad"), "utf8");
     const id = randomUUID();
     const paths = await ensureJobArtifactsDir(id);
     cleanup = paths.artifactsDir;
@@ -133,9 +134,9 @@ export async function POST(request: NextRequest) {
     const stepWithoutPreview = editing &&
       (previewStatus === "unavailable" || previewStatus === "not_requested");
     if (!stepWithoutPreview)
-      await fs.copyFile(path.join(root, "model.stl"), paths.stlFilePath);
+      await fs.copyFile(path.join(output, "model.stl"), paths.stlFilePath);
     await fs.copyFile(
-      path.join(root, "model.step"),
+      path.join(output, "model.step"),
       path.join(snapshot, "import.step"),
     );
     await fs.writeFile(path.join(snapshot, "import.json"), report);
@@ -162,24 +163,9 @@ export async function POST(request: NextRequest) {
     cleanup = undefined;
     snapshot = undefined;
     return NextResponse.json({ job: toPublicJob(job), report: result });
-  } catch (error) {
-    const details = await fs
-      .readFile(path.join(root, "error.json"), "utf8")
-      .catch(() => null);
-    if (details)
-      return fail(
-        JSON.parse(details).conflicts.join(" · ") || "No matching feature",
-        422,
-      );
-    const message = error instanceof Error ? error.message : "";
-    if (message.includes("ENOENT"))
-      return fail("Install the local CAD Python environment", 503);
-    return fail(
-      editing
-        ? "STEP edit failed. Check the target, units and direction."
-        : "Drawing reconstruction failed. Check the vision model and drawing.",
-      422,
-    );
+  } catch {
+    return fail(editing ? "STEP edit failed. Check the target, units and direction."
+      : "Drawing reconstruction failed. Check the vision model and drawing.", 422);
   } finally {
     active.delete(key);
     if (snapshot) await fs.rm(snapshot, { recursive: true, force: true });

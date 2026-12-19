@@ -20,6 +20,11 @@ beforeAll(async () => {
 set -eu
 root="$2"
 status=unavailable
+if grep -q '"text":"ambiguous"' "$root/settings.json"; then
+  printf '%s' '{"conflicts":["Which measured hole?"],"candidates":[{"id":1},{"id":2}]}' > "$root/error.json"
+  printf '%s' '{"active":"plan"}' > "$root/step-edit-timings.json"
+  exit 1
+fi
 if grep -q '"text":"ready"' "$root/settings.json"; then status=ready; fi
 printf '{"reviewRequired":false,"diagnostics":{"stepReadbackGate":{"previewMeshing":{"status":"%s"}}}}' "$status" > "$root/summary.json"
 echo fixture-verified-step > "$root/model.step"
@@ -37,11 +42,12 @@ afterAll(async () => {
   for (const { id } of rows) await fs.rm(path.resolve(".agentscad", "imports", id), {recursive:true, force:true});
   if (root) await fs.rm(root, {recursive:true, force:true});
 });
-async function submit(text: string) {
+async function submit(text: string, plan?: unknown) {
   const { POST } = await import("@/app/api/jobs/import/route");
   const form = new FormData();
   form.set("file", new File(["fixture-input"], "part.step"));
   form.set("text", text);
+  if (plan !== undefined) form.set("plan", JSON.stringify(plan));
   return POST(new Request("http://localhost/api/jobs/import", {
     method:"POST", body:form, headers: {
       host: "localhost", origin: "http://localhost",
@@ -65,5 +71,29 @@ test("a worker that claims the preview is ready must supply the actual STL", asy
   const count = rows.length;
   const response = await submit("ready");
   expect(response.status).not.toBe(200);
+  expect(rows.length).toBe(count);
+});
+
+
+test("browser import preserves the core conflict code and measured candidates", async () => {
+  const count = rows.length;
+  const response = await submit("ambiguous");
+  expect(response.status).toBe(422);
+  const data = await response.json();
+  expect(data.error).toContain("Which measured hole?");
+  expect(data.errors[0]).toMatchObject({
+    code: "CLARIFICATION_REQUIRED", stage: "plan",
+    details: { candidates: [{id:1},{id:2}] },
+  });
+  expect(rows.length).toBe(count);
+});
+
+
+test("browser STEP import delegates typed-plan validation to core", async () => {
+  const count = rows.length;
+  const response = await submit("", {version:1,sourceSha256:"bad",operation:{kind:"fillThroughBore"}});
+  expect(response.status).toBe(422);
+  const data = await response.json();
+  expect(data.errors[0].code).toBe("INVALID_INPUT");
   expect(rows.length).toBe(count);
 });

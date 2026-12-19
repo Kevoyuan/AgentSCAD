@@ -1,9 +1,10 @@
 """Scoped source-bound STEP editability diagnosis.
 
-This does not route editing, build a candidate, run a Boolean, verify material,
+This does not route editing, build or verify a candidate,
 or turn a prose request into a guessed typed plan. None leaves the request
 to existing dispatch. 'eligible' only means the stated typed operation passed
 the known source binding and scope checks; execution and proof remain separate.
+Source binding may query original material to classify complete slot walls.
 """
 import hashlib
 import math
@@ -33,6 +34,11 @@ _OTHER_ACTION = re.compile(
 )
 _TRIM_KEYS = {"kind", "axis", "expectedMinMm", "expectedMaxMm", "targetMinMm", "targetMaxMm"}
 _TYPED = {
+    "selectThroughSlot":"straightThroughSlotSelector",
+    "composeStepEdits": "compoundStepEdit",
+    "selectPlanarFace": "planarFaceSelector",
+    "composeStraightThroughBoreEdits": "compoundBoreEdit",
+    "selectStraightThroughBore": "straightThroughBoreSelector",
     "trimToAxialBounds": "axialThicknessTrim",
     "extendRoundedRectTerminal": "roundedRectTerminalGrowth",
     "filletFlangePerimeter": "flangePerimeterFillet",
@@ -134,6 +140,26 @@ def _small_positive(x):
     return _number(x) and 0 < x <= 100000
 
 
+def wall_pair_result(digest, intent, witness, operation):
+    observations = {k:v for k,v in intent.items() if k != "operationFamily"}
+    if witness is not None:
+        observations["wallFrameWitness"] = witness
+    result = {"version": VERSION, "sourceSha256": digest, "executionStatus": "notRun",
+              "candidateVerified": False, "inputKind": "instruction",
+              "operationFamily": "wallReferencedBorePair", "observations": observations}
+    if operation is not None:
+        observations["compiledPlan"] = {"version": 1, "sourceSha256": digest, "operation": operation}
+        return {**result, "status": "eligible", "reason": "WALL_PAIR_NATIVE_BOUND",
+                "message": "A unique native wall pair binds; no edit or verification has run.", "requiredFacts": []}
+    conflict = (witness is not None and witness["inventoryComplete"]
+                and not witness["requestedFrameMatches"] and bool(witness["alternateFrameMatches"]))
+    return {**result, "status": "needsClarification",
+            "reason": "WALL_PAIR_FRAME_CONFLICT" if conflict else "WALL_PAIR_BINDING_REQUIRED",
+            "message": ("No match exists in the requested STEP axes. Confirm the frame before editing."
+                        if conflict else "Confirm the source coordinate frame and measured feature IDs."),
+            "requiredFacts": ["sourceCoordinateFrame", "measuredFeatureIds"]}
+
+
 def preflight(source, shape, *, instruction=None, operation=None, source_sha256=None, include_hints=True):
     """Diagnose only opted-in families for a STEP and its imported original shape.
 
@@ -142,6 +168,14 @@ def preflight(source, shape, *, instruction=None, operation=None, source_sha256=
     None marks an out-of-scope family, leaving existing dispatch unchanged.
     include_hints=False skips optional raw shape inventories, never a typed binding gate.
     """
+    from plane_edit_intent import PlaneIntentConflict, parse as parse_plane_intent, bind as bind_plane_intent
+
+    plane_intent = plane_error = None
+    if instruction and operation is None:
+        try:
+            plane_intent = parse_plane_intent(instruction)
+        except PlaneIntentConflict as exc:
+            plane_error = exc
     if operation is not None:
         if instruction:
             raise ValueError("Choose a STEP preflight instruction or a typed operation")
@@ -153,7 +187,10 @@ def preflight(source, shape, *, instruction=None, operation=None, source_sha256=
             return None
         classified = {"operationFamily":family,"proposedOperator":kind}
     else:
-        classified = classify_intent(instruction)
+        classified = (
+            {"operationFamily":"measuredPlaneEdit","proposedOperator":plane_intent.kind} if plane_intent
+            else {"operationFamily":"measuredPlaneEdit"} if plane_error else classify_intent(instruction)
+        )
         if classified is None:
             return None
         kind = None
@@ -179,6 +216,88 @@ def preflight(source, shape, *, instruction=None, operation=None, source_sha256=
     if not valid:
         return result("unsupportedGeometry","INVALID_SOURCE_SOLID",
                       "Source preflight requires one valid STEP solid, before any edit is attempted.")
+
+    from partitioned_bore_adapter import KINDS,prepare as prepare_normalized
+    if kind in KINDS:
+        from tempfile import TemporaryDirectory
+        from edit import inspect_features,ProofInconclusive,MaterialMismatch
+        from typed_bore_selector import SelectorConflict
+        try:
+            with TemporaryDirectory(prefix="partition-preflight-") as temp:
+                prepared=prepare_normalized(source,shape,inspect_features(shape),operation,temp)
+                if prepared is not None:
+                    canonical,normalized,proof=prepared
+                    if proof["originalSourceSha256"]!=digest:
+                        return result("needsClarification","SOURCE_DIGEST_MISMATCH","Original STEP changed.")
+                    inner=preflight(canonical,normalized,operation=operation)
+                    observations=dict(inner["observations"])
+                    observations.pop("compiledPlan",None)
+                    observations["sourceBoundPlan"]={"version":1,"sourceSha256":digest,"operation":operation}
+                    observations["sourceNormalization"]=proof
+                    return result(inner["status"],inner["reason"],inner["message"],
+                                  required=inner["requiredFacts"],observations=observations)
+        except SelectorConflict as exc:
+            return result("unsupportedGeometry",exc.reason,str(exc),observations={"candidates":exc.candidates})
+        except (ProofInconclusive,MaterialMismatch,RuntimeError) as exc:
+            return result("unsupportedGeometry","PARTITION_NORMALIZATION_UNPROVEN",str(exc))
+
+    if kind=="selectThroughSlot":
+        from typed_slot_selector import bind
+        from typed_bore_selector import SelectorConflict
+        try:
+            binding=bind(shape,operation)
+        except SelectorConflict as exc:
+            return result("needsClarification" if exc.complete else "unsupportedOperation",
+                          exc.reason,str(exc),required=("measuredTarget",),
+                          observations={"candidates":exc.candidates})
+        return result("eligible","SLOT_OPENINGS_BOUND",
+                      "Unique paired capsule openings bound. Material collar and edit verification have not run.",
+                      observations=binding)
+
+    if kind in ("composeStraightThroughBoreEdits","composeStepEdits"):
+        from compound_bore_edit import bind_compound
+        from typed_bore_selector import SelectorConflict
+        from edit import inspect_features
+        try:
+            binding=bind_compound(shape,inspect_features(shape),operation)
+        except SelectorConflict as exc:
+            return result("needsClarification" if exc.complete else "unsupportedOperation",
+                          exc.reason,str(exc),required=("measuredTargets",),
+                          observations={"candidates":exc.candidates})
+        return result("eligible","COMPOUND_TARGETS_BOUND",
+                      "All original targets are bound in disjoint affected regions. No edit or verification has run.",
+                      observations=binding)
+
+    if kind in ("selectStraightThroughBore","selectPlanarFace"):
+        from edit import inspect_features
+        from typed_bore_selector import SelectorConflict
+        if kind=="selectPlanarFace":
+            from typed_plane_selector import bind
+        else:
+            from typed_bore_selector import bind
+        try:
+            bound,evidence=bind(shape,inspect_features(shape),operation)
+        except SelectorConflict as exc:
+            return result("needsClarification" if exc.complete else (
+                          "unsupportedOperation" if exc.reason == "INVALID_SELECTOR" else "unsupportedGeometry"),
+                          exc.reason,str(exc),required=("measuredTarget",),
+                          observations={"candidates":exc.candidates,"inventoryComplete":exc.complete})
+        return result("eligible","SELECTOR_BOUND",
+                      "Unique measured target bound; no edit or verification has run.",
+                      observations={**evidence,"compiledPlan":{"version":1,"sourceSha256":digest,"operation":bound}})
+
+    if plane_error or plane_intent:
+        try:
+            if plane_error:
+                raise plane_error
+            from edit import inspect_features
+            bound = bind_plane_intent(shape, plane_intent, inspect_features(shape) if plane_intent.keep_bore else [])
+        except PlaneIntentConflict as exc:
+            return result("needsClarification","PLANE_INTENT_BINDING_REQUIRED",str(exc),
+                          required=("nativeMovingPlane","fixedOrProtectedGeometry"))
+        return result("eligible","PLANE_INTENT_BOUND",
+                      "The instruction uniquely binds a measured plane plan. Construction and verification have not run.",
+                      observations={"compiledPlan":{"version":1,"sourceSha256":digest,"operation":bound}})
 
     if kind == "trimToAxialBounds":
         # Mirror only the selector's numerical preconditions, not construction.
@@ -254,23 +373,13 @@ def preflight(source, shape, *, instruction=None, operation=None, source_sha256=
     family = classified["operationFamily"]
     obs = {k:v for k,v in classified.items() if k not in ("operationFamily","proposedOperator")}
     if family == "wallReferencedBorePair":
+        witness, bound = None, None
         if include_hints:
-            from bore_relations import bore_relations
             from edit import inspect_features
-            from paired_wall_frame import find_frame_witnesses
-            from planar_wall_evidence import planar_wall_evidence
+            from paired_wall_frame import qualify_native_pair
 
-            graph = bore_relations(shape, inspect_features(shape))
-            obs["wallFrameWitness"] = find_frame_witnesses(planar_wall_evidence(shape, graph), classified)
-            if (obs["wallFrameWitness"]["inventoryComplete"]
-                    and not obs["wallFrameWitness"]["requestedFrameMatches"]
-                    and obs["wallFrameWitness"]["alternateFrameMatches"]):
-                return result("needsClarification","WALL_PAIR_FRAME_CONFLICT",
-                              "No candidate in the requested STEP axes meets the wall relationship; see the alternative native-frame witnesses. Confirm the frame and feature IDs before editing.",
-                              required=("sourceCoordinateFrame","measuredFeatureIds"), observations=obs)
-        return result("needsClarification","WALL_PAIR_BINDING_REQUIRED",
-                      "Confirm the source coordinate frame and measured feature IDs. A wall relationship is not an edit plan.",
-                      required=("sourceCoordinateFrame","measuredFeatureIds"), observations=obs)
+            witness, bound = qualify_native_pair(shape, inspect_features(shape), classified)
+        return wall_pair_result(digest, classified, witness, bound)
     if family == "planarBorePairSpacing":
         if include_hints:
             from bore_relations import bore_relations
