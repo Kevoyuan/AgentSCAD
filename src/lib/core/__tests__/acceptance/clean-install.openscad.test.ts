@@ -124,6 +124,11 @@ describe("clean installation of the packed distribution", () => {
     expect(build.files).toContain("package/dist/index.js");
     expect(build.files).toContain("package/skills/manifest.json");
     expect(build.files).toContain("package/agent-skills/agentscad/SKILL.md");
+    for (const asset of ["runtime/step/workspace.py", "runtime/step/warm_workspace.py", "runtime/step/edit.py",
+      "scripts/step_pipeline.py", "scripts/step_compound_review.py", "scripts/step_intent.py"]) {
+      expect(build.files).toContain("package/" + asset);
+    }
+    expect(build.files.some((f) => /^package\/runtime\/step\/(run|test_.*)\.py$/.test(f))).toBe(false);
     expect(build.files).toContain("package/LICENSE");
     expect(build.files).toContain("package/README.md");
     expect(build.files).toContain("package/THIRD_PARTY_NOTICES.md");
@@ -135,6 +140,22 @@ describe("clean installation of the packed distribution", () => {
     expect(build.bundledPackages).toContain("@modelcontextprotocol/sdk");
     expect(build.bundledPackages).toContain("fflate");
   });
+
+  test.skipIf(!process.env.AGENTSCAD_CAD_PYTHON)("packed STEP CLI inspects an ordinary drawer spacer without a benchmark checkout", async () => {
+    const python = process.env.AGENTSCAD_CAD_PYTHON!;
+    const env = { ...cleanEnv(), AGENTSCAD_CAD_PYTHON: python };
+    const generated = spawnSync(python, ["-c", 'from build123d import Box,export_step; export_step(Box(38,17,5),"drawer-spacer.step")'],
+      { cwd: workDir, encoding: "utf8", env, timeout: 60_000 });
+    expect(generated.status).toBe(0);
+    const result = spawnSync(path.join(installDir, "node_modules", ".bin", "agentscad"),
+      ["step", "inspect", "drawer-spacer.step", "--workspace", workDir, "--json"],
+      { cwd: workDir, encoding: "utf8", env, timeout: 90_000 });
+    expect(result.status).toBe(0);
+    const reply = JSON.parse(result.stdout);
+    expect(reply.success).toBe(true);
+    expect(reply.execution.llmCalls).toBe(0);
+    expect(existsSync(path.join(packageDir, "bench"))).toBe(false);
+  }, 180_000);
 
   test("the archive carries licence and third-party notices", async () => {
     const license = await fs.readFile(path.join(build.stageDir, "LICENSE"), "utf8");

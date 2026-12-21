@@ -26,7 +26,7 @@ else:
 `,{mode:0o700});
   const mk=async(name:string)=>{
     const root=path.join(temp,name); await fs.mkdir(root);
-    return {python,project:temp,root,callLog:path.join(root,"calls"),offlineStep:true};
+    return {python,project:temp,workerDirectory:temp,root,callLog:path.join(root,"calls"),offlineStep:true};
   };
   try {
     const a=await mk("first"),b=await mk("second");

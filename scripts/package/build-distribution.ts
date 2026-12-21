@@ -18,6 +18,7 @@
  *
  * Usage: bun scripts/package/build-distribution.ts [--out <dir>]
  */
+import stepRuntimeFiles from "./step-runtime-files.json";
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -305,6 +306,11 @@ function packageReadme(version: string): string {
     "- Bun (tested with 1.3.13). The bins use `#!/usr/bin/env bun`; Node is untested.",
     "- OpenSCAD on `PATH`, or `OPENSCAD_BIN` pointing at the binary, for compile, render,",
     "  rebuild, export and drawing extrude.",
+    "- Native offline STEP: use Python 3.12 with build123d==0.10.0 and compatible cadquery-ocp<8.",
+    "  Set AGENTSCAD_CAD_PYTHON to the absolute path of that environment’s python executable.",
+    "  Source files are included; Bun, Python and native wheels are not bundled.",
+    "  Example: agentscad step inspect drawer.step --json; MCP: --profile cad-import or cad-import-thin.",
+    "  Provider-assisted STEP selection and drawing build require a source installation.",
     "- `sharp` is optional: install it next to this package for PNG previews.",
     "",
     "## Install",
@@ -316,6 +322,7 @@ function packageReadme(version: string): string {
     "## Use",
     "",
     "```bash",
+    "./node_modules/.bin/agentscad skills install codex   # or: skills install claude",
     "npx agentscad doctor",
     "npx agentscad render model.scad --no-preview",
     "npx agentscad verify --spec verify.json",
@@ -327,10 +334,11 @@ function packageReadme(version: string): string {
     'const rendered = await cad.render({ sourcePath: "model.scad", preview: false });',
     "```",
     "",
-    "MCP client configuration (stdio):",
+    "The skill installer writes only project-local instructions; MCP registration is separate.",
+    "Local STEP MCP configuration (stdio; replace paths; set AGENTSCAD_CAD_PYTHON as above):",
     "",
     "```json",
-    '{ "command": "bun", "args": ["<install-dir>/node_modules/agentscad/bin/agentscad-mcp.js"] }',
+    '{ "command": "bun", "args": ["<install-dir>/node_modules/agentscad/bin/agentscad-mcp.js", "--workspace", "<absolute-project>", "--profile", "cad-import"] }',
     "```",
     "",
     "## Limitations",
@@ -374,6 +382,8 @@ function stageManifest(version: string): Record<string, unknown> {
       "bin",
       "dist",
       "src",
+      "runtime/step",
+      "scripts",
       "skills",
       "cad_knowledge",
       "agent-skills",
@@ -438,6 +448,19 @@ export async function buildDistribution(options: BuildOptions = {}): Promise<Bui
   // 3. Engine assets.
   for (const directory of ASSET_DIRECTORIES) {
     await copyDirectory(path.join(REPO_ROOT, directory), path.join(stageDir, directory));
+  }
+
+  // Only runtime modules identified for offline STEP. Never copy a benchmark directory.
+  for (const [from, to, files] of [
+    ["bench/cadgenbench", "runtime/step", stepRuntimeFiles],
+    ["scripts", "scripts", ["step_pipeline.py", "step_intent.py", "step_compound_review.py"]],
+  ] as const) {
+    await fs.mkdir(path.join(stageDir, to), { recursive: true });
+    for (const file of files) {
+      if (!/^[a-z][a-z0-9_]*\.py$/.test(file) || file.startsWith("test_") || file === "run.py")
+        throw new Error("Not an offline STEP runtime asset: " + file);
+      await fs.copyFile(path.join(REPO_ROOT, from, file), path.join(stageDir, to, file));
+    }
   }
 
   // 4. Type sources: the import closure of the three entry points.

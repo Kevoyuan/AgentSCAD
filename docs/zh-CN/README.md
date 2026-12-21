@@ -128,7 +128,7 @@ uv pip install --python "$cad_env/bin/python" 'build123d==0.10.0' 'cadquery-ocp<
 
 | 目标 | 接入方式 |
 |---|---|
-| 让编码智能体按工作流调用 CAD 工具 | 安装 CLI，并从 `agent-skills/agentscad/` 接入 [Agent Skill](../integrations/AGENT_SKILL.md#install)。 |
+| 让编码智能体按工作流调用 CAD 工具 | 在项目内运行 `agentscad skills install codex`；Claude Code 将末尾的 `codex` 换为 `claude`。[技能安装与可选 MCP 配置](../integrations/AGENT_SKILL.md#install)。 |
 | 在终端或脚本中自动化建模 | [安装 CLI](#cli)，用 `--help` 查看示例，用 `--json` 获取结构化结果。 |
 | 让 MCP 客户端直接调用工具 | 配置本地 [stdio 服务](../integrations/MCP.md)，按下方说明选择工具集。 |
 | 在 TypeScript 应用中集成引擎 | 从 `src/sdk/index.ts` 导入 `createAgentSCAD`，参考 [SDK 示例](../integrations/SDK.md)。 |

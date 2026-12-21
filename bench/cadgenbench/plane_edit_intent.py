@@ -4,19 +4,31 @@ Only fully consumed English forms below are executable. No axis remapping, guess
 coordinates, rendering/model dependency, or numerical proof changes.
 """
 from dataclasses import dataclass
+from decimal import Decimal
 import re
 
-VERSION = "step-plane-edit-intent/1"
+VERSION = "step-plane-edit-intent/3"
 AXES = "XYZ"
 NUM = r"[+-]?(?:[0-9]{1,6}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})"
+# Only explicit length units; never infer a unit from preceding facts.
+UNIT_SCALE_MM = {
+    "mm": Decimal("1"), "millimeter": Decimal("1"), "millimeters": Decimal("1"),
+    "millimetre": Decimal("1"), "millimetres": Decimal("1"),
+    "cm": Decimal("10"), "centimeter": Decimal("10"), "centimeters": Decimal("10"),
+    "centimetre": Decimal("10"), "centimetres": Decimal("10"),
+    "in": Decimal("25.4"), "inch": Decimal("25.4"), "inches": Decimal("25.4"),
+}
+UNIT = "(?:" + "|".join(sorted(UNIT_SCALE_MM, key=len, reverse=True)) + ")"
+MEASURE = rf"{NUM}\s*{UNIT}"
+MEASURE_RE = re.compile(rf"({NUM})\s*({UNIT})")
 SIDE = r"(?:top|bottom|[+-][xyz])"
 SURFACE = r"(?: (?:surface|face|plane))?"
 OBJECT = r"(?:post|cap|pad)"
-FIX = re.compile(rf"(?:keep|leave) (?:the )?({SIDE}){SURFACE} at ([xyz])\s*=\s*({NUM})\s*mm (?:fixed|unchanged)")
-ENDPOINTS = rf"from ([xyz])\s*=\s*({NUM})\s*mm (?:(up|down) )?to ([xyz])\s*=\s*({NUM})\s*mm"
+FIX = re.compile(rf"(?:keep|leave) (?:the )?({SIDE}){SURFACE} at ([xyz])\s*=\s*({MEASURE}) (?:fixed|unchanged)")
+ENDPOINTS = rf"from ([xyz])\s*=\s*({MEASURE}) (?:(up|down) )?to ([xyz])\s*=\s*({MEASURE})"
 TRIM = re.compile(rf"(?:trim|shorten|cut back) (?:the )?({SIDE}){SURFACE} {ENDPOINTS}")
 CAP = re.compile(rf"(raise|lift|extend) (?:just |only )?(?:the )?(shorter )?{OBJECT} (?:centered|centred) at "
-                 rf"([xyz])\s*=\s*({NUM})\s*mm\s*(?:,|and)\s*([xyz])\s*=\s*({NUM})\s*mm {ENDPOINTS}")
+                 rf"([xyz])\s*=\s*({MEASURE})\s*(?:,|and)\s*([xyz])\s*=\s*({MEASURE}) {ENDPOINTS}")
 HOLE = r"(?:retain|preserve|keep) (?:the )?(?:round )?through[- ]hole(?: unchanged)?"
 KEEP_REST = re.compile(rf"(?:leave|keep) (?:the )?(?:(?:taller {OBJECT} and (?:the )?base)|all other (?:material|geometry)|the rest) (?:alone|unchanged)")
 
@@ -43,6 +55,17 @@ def _side(word):
     return word[1].upper(), 1 if word[0] == "+" else -1
 
 
+def _mm(measure):
+    matched = MEASURE_RE.fullmatch(measure)
+    if not matched:
+        raise PlaneIntentConflict("Specify an explicit length unit.")
+    value = Decimal(matched[1])*UNIT_SCALE_MM[matched[2]]
+    # Preserve the original coordinate range after normalization.
+    if abs(value) >= Decimal("1000000"):
+        raise PlaneIntentConflict("The converted coordinate exceeds the supported range.")
+    return float(value)
+
+
 def _direction(a, b, spoken, axis):
     if a == b or (spoken and (axis != "Z" or (spoken == "up") != (b > a))):
         raise PlaneIntentConflict("The requested movement and target coordinates disagree.")
@@ -60,26 +83,36 @@ def parse(instruction):
     if m := TRIM.fullmatch(first):
         side, x, a, up, y, b = m.groups()
         axis, sign = _side(side)
-        a, b = float(a), float(b)
+        a, b = _mm(a), _mm(b)
         if x.upper() != axis or y.upper() != axis or _direction(a,b,up,axis) != -sign:
             raise PlaneIntentConflict("Trim must move the named native face inward on its stated axis.")
-        if len(rest) != 1:
-            raise PlaneIntentConflict("Name one fixed opposite plane; do not combine this trim with other edits.")
-        fixed_clause, *preserve = re.split(r" and (?=(?:retain|preserve|keep)\b)", rest[0])
-        f = FIX.fullmatch(fixed_clause)
-        if (not f or _side(f[1]) != (axis,-sign) or f[2].upper()!=axis
-                or len(preserve)>1 or (preserve and not re.fullmatch(HOLE,preserve[0]))):
-            raise PlaneIntentConflict("Confirm the signed opposite native plane and the exact preservation request.")
-        return Intent("trimToAxialBounds",axis,sign,a,b,clauses,fixed=float(f[3]),keep_bore=bool(preserve))
+        # Treat preservation/fixed-datum statements as independent facts.
+        # Punctuation and fact order do not change the edit contract.
+        facts = [fact.strip() for clause in rest
+                 for fact in re.split(r" and (?=(?:retain|preserve|keep|leave)\b)", clause)]
+        fixed_facts = []
+        preserve = 0
+        for fact in facts:
+            if f := FIX.fullmatch(fact):
+                if _side(f[1]) != (axis,-sign) or f[2].upper()!=axis:
+                    raise PlaneIntentConflict("Confirm the signed opposite native plane.")
+                fixed_facts.append(_mm(f[3]))
+            elif re.fullmatch(HOLE,fact):
+                preserve += 1
+            else:
+                raise PlaneIntentConflict("Confirm the signed opposite native plane and the exact preservation request.")
+        if len(fixed_facts)!=1 or preserve>1:
+            raise PlaneIntentConflict("Name one fixed opposite plane and at most one through-hole preservation fact.")
+        return Intent("trimToAxialBounds",axis,sign,a,b,clauses,fixed=fixed_facts[0],keep_bore=bool(preserve))
     if m := CAP.fullmatch(first):
         verb, short, x, u, y, v, k, a, up, l, b = m.groups()
         axis = k.upper()
-        a,b = float(a),float(b)
+        a,b = _mm(a),_mm(b)
         sign = _direction(a,b,up,axis)
         if (k!=l or {x,y,k} != set("xyz") or (verb in ("raise","lift") and (axis!="Z" or sign!=1))
                 or len(rest)>1 or (rest and not KEEP_REST.fullmatch(rest[0]))):
             raise PlaneIntentConflict("Confirm both transverse coordinates and one outward movement; extra edits are not applied.")
-        coords = {x.upper():float(u),y.upper():float(v),axis:a}
+        coords = {x.upper():_mm(u),y.upper():_mm(v),axis:a}
         return Intent("extendPlanarFace",axis,sign,a,b,clauses,
                       center=tuple(coords[c] for c in AXES),
                       require_taller=bool(short) or bool(rest and "taller" in rest[0]))

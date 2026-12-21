@@ -265,6 +265,37 @@ def workspace(root, *, native_runner=None):
     if config.get("circularTransitions") is True and (not config.get("inspect") or config.get("host")):
         raise ValueError("Circular-transition inventory is only available in offline STEP inspection")
     folder = root / "input"
+    if "compoundReview" in config:
+        # Keep the independent reader on the existing offline inspector, never
+        # on the editor or structural checker. No shapes or receipts are cached.
+        if (config.get("inspect") is not True or not config.get("editing") or config.get("host")
+                or any(config.get(k) for k in ("text","vision","featureIds","stepPlan",
+                       "materialSelfCheck","circularTransitions","retainReviewCandidate"))):
+            raise ValueError("Compound review requires an exclusive offline inspection request")
+        # Only import from the trusted installation, never the caller's workspace.
+        scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+        if scripts not in sys.path:
+            sys.path.insert(0,scripts)
+        from step_compound_review import audit, ReviewRefusal
+        from step_intent import Refusal
+        packet = config["compoundReview"]
+        try:
+            result = audit(next(folder.iterdir()), packet["request"], packet["reader"], packet["proposal"])
+        except Refusal as exc:
+            result = dict(status="NO_AGREEMENT", typedPlanAgreement="NOT_ESTABLISHED",
+                          reasonClass=exc.reason_class if isinstance(exc, ReviewRefusal) else "EVIDENCE_INSUFFICIENT",
+                          reason=str(exc)[:800], geometryVerification="NOT_RUN", intentVerification="NOT_RUN",
+                          accepted=False, benchmarkEligible=False)
+        except ValueError as exc:
+            # Preserve the native failure envelope. Carry only typed binding facts;
+            # other exceptions remain operational errors, not semantic verdicts.
+            from typed_bore_selector import SelectorConflict
+            if isinstance(exc, SelectorConflict):
+                (root / "review-binding-error.json").write_text(json.dumps(
+                    {"reasonClass":"TARGET_BINDING_UNRESOLVED", "binderCode":exc.reason}))
+            raise
+        (root / "summary.json").write_text(json.dumps(result))
+        return
     if config.get("host"):
         return host_build(root, next(folder.iterdir()), config["host"])
     if config.get("inspect"):
@@ -372,7 +403,11 @@ def workspace(root, *, native_runner=None):
         }
         (root / "summary.json").write_text(json.dumps(report, indent=2))
         return
-    from run import DrawingPreflightError, sample
+    # Do not import benchmark routing or YAML in a production STEP transaction.
+    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from step_pipeline import DrawingPreflightError, editing_sample
 
     editing = config["editing"]
     model = config["model"]
@@ -398,7 +433,11 @@ def workspace(root, *, native_runner=None):
         native_runner=native_runner,
     )
     try:
-        summary = sample(args, folder)
+        if editing:
+            summary = editing_sample(args, folder, manifest["description"], kernel_dir=Path(__file__).resolve().parent)
+        else:
+            from run import sample
+            summary = sample(args, folder)
     except DrawingPreflightError as exc:
         (root / "drawing-preflight-error.json").write_text(json.dumps(exc.evidence))
         raise ValueError(str(exc)) from exc

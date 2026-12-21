@@ -16,7 +16,7 @@ adds no packaging machinery and no second pipeline.
 | CLI | `agentscad` | `bin/agentscad.js` launcher, `#!/usr/bin/env bun`, imports `dist/agentscad.js` |
 | MCP server | `agentscad-mcp` | `bin/agentscad-mcp.js` launcher, imports `dist/server.js` |
 | SDK | `agentscad/sdk` | `dist/index.js` (Bun bundle); types are the shipped TypeScript sources |
-| Agent skill | `agent-skills/agentscad/` | shipped inside the package; install by copying the directory |
+| Agent skill | `agent-skills/agentscad/` | shipped inside the package; project-only `agentscad skills install codex` or `agentscad skills install claude` |
 
 ## Build
 

@@ -1,3 +1,4 @@
+import { registerStepPlanDiscovery, thinStepInput } from "./step-plan-discovery";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -125,7 +126,7 @@ const importTools = {
 const importHints: Partial<Record<OperationName, string>> = {
   "drawing.interpret": "Pass spec or specPath to validate your own observations offline. Without either, the image goes to a vision provider. Use cad_drawing_build for geometry.",
   "drawing.build": "Pass your OpenSCAD as source or sourcePath, plus optional constraints, to build offline. Without source the image goes to a model. Choose a new outputDirectory and check summary.json and model.step.",
-  "step.inspect": "Read STEP geometry offline. Pass a source-bound typed plan to preflight without editing. A selectStraightThroughBore plan compiles measured predicate/rank selection to an exact native plan. composeStraightThroughBoreEdits and composeStepEdits preflight all original targets and disjoint regions before mutation. selectPlanarFace binds a single-wire axial planar cap by normal, measured coordinates, area or rank. selectThroughSlot binds paired native capsule openings by measured dimensions, axis, coordinates or rank; eligibility is advisory. Set circularTransitions:true to measure original circular supports and trim legs.",
+  "step.inspect": "Read STEP geometry offline. Pass a source-bound typed plan to preflight without editing. A selectStraightThroughBore plan compiles measured predicate/rank selection to an exact native plan. composeStraightThroughBoreEdits and composeStepEdits preflight all original targets and disjoint regions before mutation. selectPlanarFace binds a single-wire axial planar cap by normal, measured coordinates, area or rank. selectThroughSlot binds paired native capsule openings by measured dimensions, axis, coordinates or rank; eligibility is advisory. Set circularTransitions:true to measure original circular supports and trim legs. Optional compoundReview compares separate reader and planner records against the original request and shape; no model, edit or approval.",
   "step.edit": "Offline by default. Pass a typed plan (or a planPath) bound to the source SHA and measured geometry from cad_step_inspect. For a single complete straight through-bore, selectStraightThroughBore can filter by native axis, diameter or transverse coordinates and rank by min/max diameter or transverse coordinate, then fill or resize. For several distinct straight through-bores, composeStraightThroughBoreEdits accepts actions with exact expectedCount, using an all-or-nothing transaction. For independent planar-cap extensions, straight through-bore changes and certified through-slot resizing, composeStepEdits uses family-tagged actions (plane, bore, or slot) bound against the original. For isolated straight through-slots on flat plates, selectThroughSlot changes absolute overall length or width at fixed center; native material proof is required. English instructions remain available. Choose a new outputDirectory and verify model.step with cad_step_inspect.",
 };
 
@@ -244,7 +245,7 @@ export function profileOperations(profile: string): OperationName[] {
 }
 
 export function stdioOperations(profile: string): OperationName[] {
-  if (profile !== "cad-import") return profileOperations(profile);
+  if (profile !== "cad-import" && profile !== "cad-import-thin") return profileOperations(profile);
   return [...PROFILES.core, "drawing.inspect", "drawing.extrude", ...Object.keys(importTools) as OperationName[]];
 }
 
@@ -273,8 +274,9 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
     version: await readEngineVersion(),
   });
 
+  const thin = options.profile === "cad-import-thin";
   for (const operation of operations) {
-    const localImport = options.profile === "cad-import" && Object.hasOwn(importTools, operation);
+    const localImport = (options.profile === "cad-import" || thin) && Object.hasOwn(importTools, operation);
     const toolName = localImport ? importTools[operation as keyof typeof importTools] : TOOL_NAMES[operation];
     if (!toolName) continue;
     const definition = OPERATIONS[operation];
@@ -291,7 +293,8 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
             ? " Reads the engine knowledge corpus (relocate it with AGENTSCAD_KNOWLEDGE_ROOT); result paths are relative to that corpus, not to the workspace."
             : " Paths are resolved inside the workspace.") +
           " Returns the AgentSCAD response envelope as JSON text.",
-        inputSchema: definition.input,
+        inputSchema: thin && (operation === "step.edit" || operation === "step.inspect")
+          ? thinStepInput(definition.input) : definition.input,
         annotations: {
           readOnlyHint: readOnly,
           destructiveHint: !localImport && !readOnly && !writesOnRequest,
@@ -305,6 +308,8 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
       },
     );
   }
+
+  if (thin && operations.some(op => op === "step.inspect" || op === "step.edit")) registerStepPlanDiscovery(server);
 
   if (options.resources !== false) {
     server.registerResource(

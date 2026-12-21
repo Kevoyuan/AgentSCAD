@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 import path from "node:path";
+import { installSkill } from "./install-skill";
 import { USAGE, guide, commandFor } from "./guide";
 import { readFileSync } from "node:fs";
 import {
   AgentScadError,
+  createResponse,
   compactResponse,
   exitCodeForResponse,
   failureResponse,
@@ -803,7 +805,7 @@ async function main(): Promise<number> {
   const args = parseArgs(argv);
   const words = args.positionals;
   const explicit = words[0] === "help";
-  if (has(args, "help") || (explicit && !has(args, "json"))) {
+  if (has(args, "help") || (explicit && (!has(args, "json") || (words[1] === "skills" && words[2] === "install")))) {
     const topic = explicit && !has(args, "help") ? words.slice(1) : words;
     const page = guide(topic);
     if (page) {
@@ -813,6 +815,8 @@ async function main(): Promise<number> {
     if (has(args, "help")) throw new UsageError("Unknown command. Run agentscad --help.");
   }
   // The installed launcher starts Bun in its own runtime directory.
+  if (words[0] === "skills" && words[1] === "install" && flagList(args, "workspace").length > 1)
+    throw new UsageError("Specify a single project workspace.");
   const caller = process.env.AGENTSCAD_CALLER_DIRECTORY;
   if (caller) {
     args.flags.workspace = [path.resolve(caller, flag(args, "workspace") ?? ".")];
@@ -849,6 +853,23 @@ async function main(): Promise<number> {
 
   const command = args.positionals[0];
   if (command === undefined) throw new UsageError("Missing command.");
+
+  if (command === "skills" && words[1] === "install") {
+    if (words.length !== 3 || Object.keys(args.flags).some(k => !["workspace", "dry-run", "json", "quiet"].includes(k))) {
+      throw new UsageError("Use: agentscad skills install <codex|claude> [--workspace DIR] [--dry-run] [--json].");
+    }
+    const operation = "cli.skills.install";
+    try {
+      const result = installSkill(words[2], flag(args, "workspace") ?? process.cwd(), has(args, "dry-run"));
+      return emit(createResponse({ operation, result, execution: { dryRun: has(args, "dry-run") } }), json, quiet);
+    } catch (error) {
+      const reason = error instanceof AgentScadError ? error : new AgentScadError({
+        code: "IO_ERROR", stage: "runtime", recoverable: true,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return emit(failureResponse(operation, reason, reason.stage), json, quiet);
+    }
+  }
 
   if (command === "help") {
     const operation = commandFor(args.positionals.slice(1)) ?? args.positionals[1];

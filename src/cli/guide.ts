@@ -1,3 +1,4 @@
+import { skillInstallHelp } from "./install-skill";
 import { OPERATIONS, type OperationName } from "@/lib/core/contracts/operations";
 
 // Operation, arguments, example arguments, expected result and follow-up command.
@@ -127,6 +128,7 @@ export const USAGE = [
   "Choose a task:\n" + tasks.map(([key, title]) => "  " + title.padEnd(44) + "agentscad " + key).join("\n"),
   "Try agentscad step edit --help for examples. STEP edits stay offline unless you pass --vision.",
   ...Array.from(sections, ([key, keys]) => key.toUpperCase() + "\n" + list(keys)),
+  skillInstallHelp,
   globalOptions,
 ].join("\n\n");
 
@@ -144,6 +146,8 @@ const tips: Partial<Record<Command, string>> = {
 
 export function guide(words: string[]): string | undefined {
   if (!words.length) return USAGE;
+  if (words[0] === "skills" && words[1] === "install") return skillInstallHelp;
+  if (words[0] === "skills" && words.length === 1) return "Engine instructions: agentscad skills list | skills show <name>\nExternal project skill: " + skillInstallHelp;
   const [first, second] = words;
   const children = names.filter(key => key.startsWith(first + " "));
   const name = (second && find(first + " " + second)) || find(first);
