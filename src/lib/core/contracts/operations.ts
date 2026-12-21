@@ -304,6 +304,26 @@ export const stepEditPlan = z.object({
   }
 });
 
+// Keep the full native plan schema in one place. Discovery describes the existing
+// cad_step_edit packet by reference; validation still uses its strict schema.
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const bound = {sourceSha256: digest, requestSha256: digest};
+const undecided = z.object({...bound, unresolved: z.string().min(1).max(400)}).strict();
+const reviewClause = z.object({
+  text:z.string().min(1).max(8192), kind:z.enum(["extend","fill","resize","keepBore"]),
+  axis:stepAxis, direction:stepDirection.nullable(),
+  roles:z.array(z.enum(["X","Y","Z","distance","fromDiameter","toDiameter","count"])).max(8),
+}).strict();
+const reviewPlan = z.record(z.string(),z.unknown()).refine(
+  value => JSON.stringify(value).length <= 131072 && stepEditPlan.safeParse(value).success,
+  "Expected the unchanged, source-bound v1 cad_step_edit plan.",
+).describe("Use exactly the existing cad_step_edit plan object. Only supported compound operations can match.");
+const compoundReview = z.object({
+  request:z.string().min(1).max(8192).describe("Exact original text, including whitespace."),
+  reader:z.union([undecided,z.object({...bound,clauses:z.array(reviewClause).min(1).max(32)}).strict()]),
+  proposal:z.union([undecided,z.object({...bound,plan:reviewPlan}).strict()]),
+}).strict().refine(v => JSON.stringify(v.reader).length<=131072,"Oversized independent reader record.");
+
 const importFields = {
   path: filePath,
   outputDirectory: filePath.optional(),
@@ -559,13 +579,16 @@ const schemas = {
     constraints: hostConstraints.optional(), constraintsPath: filePath.optional(),
     hint: z.string().max(4000).optional(), repair:z.boolean().optional()}).strict(),
   "step.inspect": z.object({ path: filePath,
+    compoundReview:compoundReview.optional().describe("Optional independent compound-plan agreement; does not execute or approve an edit."),
+    timeoutMs:timeoutMs.optional().describe("Optional compound-review deadline."),
     instruction: z.string().trim().min(1).max(4000).optional(),
     plan: stepEditPlan.optional(), planPath: filePath.optional(),
     materialSelfCheck: z.literal(true).optional().describe("Read the same source twice and check the global no-edit material comparison."),
     circularTransitions: z.literal(true).optional().describe("Read-only native circular rim and support evidence for preparing a STEP plan."),
-  }).strict().refine(({instruction,plan,planPath,materialSelfCheck,circularTransitions}) =>
-    Number(!!instruction) + Number(!!plan) + Number(!!planPath) + Number(!!materialSelfCheck) + Number(!!circularTransitions) <= 1,
-    "Choose at most one instruction, plan, planPath, material self-check, or circular-transition inventory."),
+  }).strict().refine(({instruction,plan,planPath,materialSelfCheck,circularTransitions,compoundReview,timeoutMs}) =>
+    (timeoutMs === undefined || compoundReview !== undefined) &&
+    [instruction,plan,planPath,materialSelfCheck,circularTransitions,compoundReview].filter(Boolean).length <= 1,
+    "Choose one inspection mode. timeoutMs only applies to compoundReview."),
   "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000).optional(),
     plan: stepEditPlan.optional(), planPath: filePath.optional(),
     preview:z.boolean().optional().describe("Whether to also export a tessellated STL preview; STEP verification is unchanged."),

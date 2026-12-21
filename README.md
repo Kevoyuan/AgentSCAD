@@ -113,6 +113,8 @@ uv pip install --python "$cad_env/bin/python" 'build123d==0.10.0' 'cadquery-ocp<
 
 To use another interpreter, set `AGENTSCAD_CAD_PYTHON` to its absolute path before starting the workspace.
 
+For a locally packed CLI/MCP distribution, the offline STEP workers are included. Install the native Python environment separately and set the same variable before running `agentscad step inspect part.step --json`. No benchmark checkout, corpus or model credentials are needed. Drawing generation and provider-assisted selection still require the source installation.
+
 </details>
 
 Click the **paperclip** beside the Composer to select or drop a file up to 32 MB. Each successful import creates a job.
@@ -128,7 +130,7 @@ Use **STEP** and **Import report** to download the import snapshot. The local re
 
 | If you want to… | Start here |
 |---|---|
-| Give a coding agent reusable CAD instructions | Install the [Agent Skill](./docs/integrations/AGENT_SKILL.md#install) from `agent-skills/agentscad/` alongside the CLI. |
+| Give a coding agent reusable CAD instructions | In the project run `agentscad skills install codex` or `claude` in place of `codex`. [Skill and optional MCP setup](./docs/integrations/AGENT_SKILL.md#install). |
 | Automate a terminal workflow | [Install the CLI](#cli), then use `--help` for examples and `--json` for scripts. |
 | Let an MCP client call CAD tools | Configure a local [stdio server](./docs/integrations/MCP.md) and choose a profile below. |
 | Embed the engine in TypeScript | Import `createAgentSCAD` from `src/sdk/index.ts`. See the [SDK examples](./docs/integrations/SDK.md). |

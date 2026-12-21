@@ -84,12 +84,18 @@ export async function localImport(
   // do not preserve the source module's physical directory.
   const browserKey = ctx.env?.AGENTSCAD_BROWSER_IMPORT_CACHE_KEY;
   const browserImport = Boolean(browserKey && /^[a-f0-9]{64}$/.test(browserKey));
-  const project = browserImport || typeof import.meta.dir !== "string"
+  const packed = !browserImport && typeof import.meta.dir === "string" && path.basename(import.meta.dir) === "dist";
+  const project = packed ? path.dirname(import.meta.dir) : browserImport || typeof import.meta.dir !== "string"
     ? process.cwd() : path.resolve(import.meta.dir, "../../../..");
   const python =
     process.env.AGENTSCAD_CAD_PYTHON ||
     path.join(os.homedir(), ".local/share/agentscad/.agentscad/python/bin/python");
-  const script = path.join(project, "bench/cadgenbench/workspace.py");
+  if (packed && (drawing || opts.vision === true)) throw new AgentScadError({
+    code: "MISSING_DEPENDENCY", stage: "runtime", recoverable: true,
+    message: "The packaged runtime supports offline STEP. Use a source installation for drawing build or provider-assisted selection.",
+  });
+  const workerDirectory = path.join(project, packed ? "runtime/step" : "bench/cadgenbench");
+  const script = path.join(workerDirectory, "workspace.py");
   if (
     !(await fs.access(script).then(
       () => true,
@@ -99,7 +105,7 @@ export async function localImport(
     throw new AgentScadError({
       code: "MISSING_DEPENDENCY",
       stage: "runtime",
-      message: "Run this operation from an AgentSCAD source installation.",
+      message: "Offline STEP worker assets are missing. Reinstall the AgentSCAD distribution or restore its source checkout.",
       recoverable: true,
     });
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-cli-"));
@@ -138,6 +144,7 @@ export async function localImport(
         vision: opts.vision === true,
         featureIds: opts.featureIds,
         stepPlan,
+        compoundReview: opts.compoundReview,
         materialSelfCheck: inspect && opts.materialSelfCheck === true,
         circularTransitions: inspect && opts.circularTransitions === true,
         stepPreview: opts.preview !== false,
@@ -149,16 +156,27 @@ export async function localImport(
     throwIfAborted(ctx);
     const callCount = async () =>
       (await fs.readFile(calls, "utf8").catch(() => "")).length;
+    // Give the optional comparison a deadline even in cold/fallback mode.
+    const cadSignal = opts.compoundReview && !ctx.timeoutMs
+      ? AbortSignal.any([AbortSignal.timeout(60_000), ...(ctx.signal ? [ctx.signal] : [])])
+      : ctx.signal;
     try {
-      await runCadWorkspace({python, project, root, callLog: calls, signal: ctx.signal,
+      await runCadWorkspace({python, project, workerDirectory, root, callLog: calls, signal: cadSignal,
         isolationKey: ctx.env?.AGENTSCAD_BROWSER_IMPORT_OWNER ?? ctx.workspace,
-        offlineStep: name === "step.edit" && opts.vision !== true && opts.retainReviewCandidate !== true
+        offlineStep: (name === "step.edit" ||
+          (name === "step.inspect" && opts.materialSelfCheck !== true && opts.circularTransitions !== true))
+          && opts.vision !== true && opts.retainReviewCandidate !== true
           && ctx.env?.AGENTSCAD_DISABLE_WARM_STEP !== "1"});
     } catch (error) {
+      cadSignal?.throwIfAborted();
       throwIfAborted(ctx);
       const missing =
         (error as NodeJS.ErrnoException).code === "ENOENT" ||
         String(error).includes("ModuleNotFoundError");
+      const reviewFailure = opts.compoundReview
+        ? await fs.readFile(path.join(root, "review-binding-error.json"), "utf8")
+          .then(text => JSON.parse(text)).catch(() => null)
+        : null;
       const ambiguityRaw = await fs.readFile(path.join(root, "error.json"), "utf8")
         .then((text) => JSON.parse(text)).catch(() => null);
       const ambiguity = Array.isArray(ambiguityRaw?.conflicts)
@@ -288,7 +306,8 @@ export async function localImport(
         : sourceTrim
         ? "Source STEP has inconsistent trimming at a protected perpendicular bore; no edit was delivered."
         : missing
-        ? "Install the Python dependencies in README or set AGENTSCAD_CAD_PYTHON."
+        ? (packed ? "Install native STEP dependencies (build123d==0.10.0 and compatible cadquery-ocp<8) and set AGENTSCAD_CAD_PYTHON to that environment’s python."
+          : "Install the Python dependencies in README or set AGENTSCAD_CAD_PYTHON.")
         : clarification
           ? ambiguity?.conflicts.join(" · ") || editPreflight?.message ||
             "No unambiguous target selected."
@@ -316,12 +335,16 @@ export async function localImport(
               : clarification
                 ? ("CLARIFICATION_REQUIRED" as const)
                 : planFailed ? ("PLAN_FAILED" as const) : ("VERIFICATION_FAILED" as const),
-            stage: sourcePreflight || sourceTrim || (stepEdit && nativeStage === "import") ? ("input" as const)
+            stage: packed && missing ? ("runtime" as const)
+              : sourcePreflight || sourceTrim || (stepEdit && nativeStage === "import") ? ("input" as const)
               : !stepEdit ? ("drawing" as const)
                 : verification ? ("verify" as const)
                   : compoundFailure ? ("verify" as const)
                   : planFailed || clarification ? ("plan" as const) : ("runtime" as const),
             details: {
+              ...(opts.compoundReview ? (reviewFailure?.reasonClass === "TARGET_BINDING_UNRESOLVED"
+                ? {reasonClass: "TARGET_BINDING_UNRESOLVED", binderCode: reviewFailure.binderCode}
+                : {reasonClass: "REVIEW_EXECUTION_FAILED"}) : {}),
               ...(nativeStage ? { nativeStage } : {}),
               ...(editPreflight ? { stepEditPreflight: editPreflight } : {}),
               ...(compoundFailure ? { compoundFailure } : {}),
@@ -356,6 +379,24 @@ export async function localImport(
     const result = JSON.parse(
       await fs.readFile(path.join(root, "summary.json"), "utf8"),
     );
+    if (opts.compoundReview) {
+      // The inspector measured a private snapshot. Refuse a stale match if the
+      // workspace original was replaced while the worker was running.
+      cadSignal?.throwIfAborted();
+      if (result.typedPlanAgreement === "MATCH") {
+        const current = await resolveWorkspacePath(ctx,input.path,{mustExist:true});
+        if (current !== source || (await fs.stat(current)).size !== stat.size ||
+            sha256Of(await fs.readFile(current)) !== result.sourceSha256) {
+          throw new AgentScadError({code:"CONFLICT",stage:"verify",
+            message:"Original STEP changed during review; inspect again.",details:{reasonClass:"STALE_SOURCE"},recoverable:true});
+        }
+      } else {
+        return {result,llmCalls:0,status:"CLARIFICATION_REQUIRED" as const,
+          errors:[{code:"CLARIFICATION_REQUIRED" as const,stage:"verify" as const,
+            message:result.reason ?? "No semantic agreement.",recoverable:true}]};
+      }
+      return { result, llmCalls:0 };
+    }
     const llmCalls = await callCount();
     const previewUnavailable = !drawing
       && result.diagnostics?.stepReadbackGate?.previewMeshing?.status === "unavailable";

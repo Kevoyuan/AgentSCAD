@@ -26,17 +26,12 @@ Start with the user's input and goal. Read only the relevant command help. Use
 | Start a managed job from text | `agentscad create --help` |
 <!-- /task-guide -->
 
-### Drawing and STEP workflow
+### Drawing or STEP? Start with the original
 
-- **Opt-in, checkout only:** For an evidence-bound natural-language STEP draft with a host coding agent, read [the intent protocol](references/step-intent.md). Run the offline preparation step, reason over its source measurements, then provide data only. This experimental helper never accepts or scores drafts. Normal direct commands are unchanged.
-
-- Use your own vision and reasoning first. Read the trusted drawing, write self-contained OpenSCAD, then call `agentscad drawing build plate.png --source plate.scad --constraints checks.json --out build --json`. A minimal checks file is `{"size":[50,30,5]}` in mm. Omit unknown checks. Do not invent dimensions.
-- For observations alone, validate your reading with `drawing interpret plate.png --spec observations.json`. Inspect the spec schema with `agentscad help drawing.interpret --json`. Omitting the spec or building without source delegates to another provider. Use that mode only when requested.
-- For STEP, inspect locally first and bind a typed plan to the returned `sourceSha256`. For one complete straight through-bore fill or absolute resize, prefer `selectStraightThroughBore`: express the source axis, measured coordinates/diameter and optional min/max rank instead of guessing a feature ID. Inspect with `--plan` first; eligible preflight returns the exact compiled native plan, not a verification claim. Execute with `step edit --plan`. Confirm measured candidates when selection is ambiguous; never select a tie arbitrarily. Other operations can use measured exact plans. Only `--vision` enables external matching.
-- For two to eight distinct straight through-bores, use `composeStraightThroughBoreEdits` with an exact `expectedCount` per action. All targets are locked on the original source before mutation; rank is never re-evaluated after another edit. The engine executes validated fill/resize actions only in disjoint affected regions and publishes no intermediate artifact. Preflight first, confirm any count/region conflict, then execute the one source-bound compound plan.
-- For single-wire axis-aligned planar caps, `selectPlanarFace` binds a signed normal and optional measured center coordinates/area/min-max rank to the native outward extension operator. `composeStepEdits` accepts family-tagged plane and bore actions with exact counts (2–8 total). All original targets are locked once and swept regions must be disjoint; original bore geometry and shifted cap readbacks are checked at the end. Use inspect preflight first; do not treat eligibility as successful geometry verification.
-- For isolated straight capsule through-slots on ordinary flat plates, inspect `throughSlotCandidates` and use `selectThroughSlot` to change absolute overall length or width at fixed center. Filter by native axis, measured transverse coordinates, width/length or rank. Only execution proves the original unobstructed passage, surrounding material, and readback. For disjoint mixed edits, use a family=slot action (expectedCount=1); the engine certifies both original slot end walls and surrounding material before circular-bore ranking, then checks the final bore and slot inventories.
-- Choose a fresh output directory. Read `summary.json`, check `reviewRequired` and inspect the resulting STEP. Report uncertain dimensions and stop for clarification when targets are ambiguous.
+1. Inspect the original STEP offline. Bind your plan to its measured targets and `sourceSha256`; never guess between ties.
+2. Preflight, then execute the **same** plan into a fresh output directory. Read the independent geometry checks; preflight alone does not prove a correct edit.
+3. For drawings, multi-target edits or preserved features, open [direct CAD workflows](references/direct-cad.md) only as needed. For a required independent comparison, read [the compound review guide](references/step-intent.md#optional-independent-compound-review-local-cad-import-mcp-or-checkout). It is optional and read-only, not another mandatory agent.
+4. A plan that contradicts bound evidence needs replanning. An obligation the reviewer cannot represent is **unverified**, not a user mistake. Never automatically execute a plan after a failed required review.
 
 ## Start here
 
@@ -122,7 +117,7 @@ agentscad cases search <query> --limit 5 --json
 agentscad cases show <id> --json
 ```
 
-Skills and cases come from the engine installation root, not your workspace;
+The commands above inspect internal engine knowledge, not the external host skill you are reading. Skills and cases come from the engine installation root, not your workspace;
 `AGENTSCAD_KNOWLEDGE_ROOT` relocates the corpus. Results carry
 `knowledgeSource: "engine" | "env"` and paths relative to that root, case text is
 `untrusted: true`, and `cases search` ranks examples and patterns only. Use `cases apply` to prepare a brief or `cases to-skill` to write a workspace skill.
@@ -152,6 +147,6 @@ an explicit user decision. Use `agentscad capabilities --json` to check availabi
 
 ## References
 
-- `references/quickstart.md` - a complete first model, end to end.
-- `references/troubleshooting.md` - error codes, missing dependencies, limits.
+- [Quickstart](references/quickstart.md) - a complete first model, end to end.
+- [Troubleshooting](references/troubleshooting.md) - error codes, missing dependencies, limits.
 - `docs/integrations/CLI.md`, `SDK.md`, `MCP.md`, `SECURITY.md` in the repository.

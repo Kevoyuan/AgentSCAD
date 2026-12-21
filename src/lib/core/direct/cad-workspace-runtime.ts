@@ -13,6 +13,7 @@ const MAX_JOBS = 32;
 interface RuntimeRequest {
   python: string;
   project: string;
+  workerDirectory: string;
   root: string;
   callLog: string;
   signal?: AbortSignal;
@@ -89,7 +90,7 @@ function waitReply(worker: Worker, ms: number, signal?: AbortSignal, send?: () =
 }
 
 function createWorker(req: RuntimeRequest, key: string): Worker {
-  const child = spawn(req.python, [path.join(req.project, "bench/cadgenbench/warm_workspace.py")], {
+  const child = spawn(req.python, [path.join(req.workerDirectory, "warm_workspace.py")], {
     cwd: req.project, detached: true, stdio: ["pipe", "pipe", "pipe"],
     env: { ...process.env, AGENTSCAD_IMPORT_CALL_LOG: "" },
   });
@@ -130,7 +131,7 @@ export async function disposeCadWorkspaceRuntime(): Promise<void> {
 
 
 async function cold(req: RuntimeRequest) {
-  await execute(req.python, [path.join(req.project, "bench/cadgenbench/workspace.py"), req.root], {
+  await execute(req.python, [path.join(req.workerDirectory, "workspace.py"), req.root], {
     cwd: req.project, signal: req.signal,
     env: { ...process.env, AGENTSCAD_IMPORT_CALL_LOG: req.callLog },
   });
@@ -143,7 +144,7 @@ export async function runCadWorkspace(req: RuntimeRequest): Promise<void> {
   const enabled = req.offlineStep && process.env.AGENTSCAD_STEP_WARM === "1"
     && process.platform !== "win32" && !process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME;
   if (!enabled) return cold(req);
-  const key = JSON.stringify([req.python, req.project, req.isolationKey ?? "local"]);
+  const key = JSON.stringify([req.python, req.project, req.workerDirectory, req.isolationKey ?? "local"]);
   // One bounded warm worker per host; competing work keeps its original cold path.
   if (active?.busy) return cold(req);
   if (active && active.key !== key) return cold(req);

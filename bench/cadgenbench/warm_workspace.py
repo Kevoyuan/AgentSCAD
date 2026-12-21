@@ -1,7 +1,7 @@
-"""Optional local STEP executor: one serial editor and an independent checker.
+"""Optional local STEP executor with isolated inspection, editor and checker.
 
 The workspace runner still owns staging, verification, publication and errors.
-Only the two fixed offline subprocess commands may reuse an interpreter.
+Only fixed offline requests reuse imported interpreters, never shapes/results.
 """
 import json
 import multiprocessing as mp
@@ -16,8 +16,9 @@ STARTUP_SECONDS = 20
 
 def eligible(config):
     return (config.get("editing") is True and config.get("vision") is not True
-            and not config.get("inspect") and config.get("host") is None
-            and config.get("retainReviewCandidate") is not True)
+            and config.get("host") is None and config.get("retainReviewCandidate") is not True
+            and not (config.get("inspect") and
+                     (config.get("materialSelfCheck") or config.get("circularTransitions"))))
 
 
 def _worker(conn, role):
@@ -27,6 +28,10 @@ def _worker(conn, role):
     try:
         if role == "edit":
             from edit import edit_with_failure_record
+        elif role == "inspect":
+            from workspace import workspace
+            from build123d import import_step
+            from edit import inspect_features
         else:
             from workspace import check_step
             from build123d import import_step  # prewarm the checker's dependencies
@@ -40,6 +45,9 @@ def _worker(conn, role):
                 if role == "edit":
                     source, text, dest = job
                     edit_with_failure_record(Path(source), text, Path(dest))
+                    value = ""
+                elif role == "inspect":
+                    workspace(Path(job[0]))
                     value = ""
                 else:
                     value = json.dumps(check_step(Path(job[0]), expected_solid_count=1, preview=False))
@@ -57,12 +65,12 @@ def _worker(conn, role):
 
 
 class NativeRunner:
-    def __init__(self):
+    def __init__(self, start_roles=("edit","check")):
         self.workers = {}
         self.ctx = mp.get_context("spawn")
-        self.start("edit")
         try:
-            self.start("check")
+            for role in start_roles:
+                self.start(role)
         except BaseException:
             self.close()
             raise
@@ -110,6 +118,15 @@ class NativeRunner:
             role, args = "check", cmd[3:]
         else:
             raise ValueError("Warm runner accepts only fixed offline edit and structural check commands")
+        return self._dispatch(role,args,timeout,cmd)
+
+    def inspect(self,root,timeout=300):
+        config=json.loads((root / "settings.json").read_text())
+        if config.get("inspect") is not True or not eligible(config):
+            raise ValueError("Warm inspector accepts only regular offline STEP inspection")
+        return self._dispatch("inspect",[str(root)],timeout,["inspect",str(root)])
+
+    def _dispatch(self,role,args,timeout,cmd):
         if role not in self.workers:
             self.start(role)
         proc, conn = self.workers[role]
@@ -136,7 +153,9 @@ def _reply(obj):
 
 def main():
     from workspace import workspace
-    runner = NativeRunner()
+    # Start only the roles needed by the first request. Inspection-only hosts
+    # should never spend two full interpreter imports starting edit/check.
+    runner = NativeRunner(start_roles=())
     try:
         _reply({"ready": True, "version": 1})
         for i, line in enumerate(sys.stdin):
@@ -145,9 +164,13 @@ def main():
                 request = json.loads(line)
                 ident = request["id"]
                 root = Path(request["root"])
-                if not eligible(json.loads((root / "settings.json").read_text())):
-                    raise ValueError("Warm workspace supports only offline STEP edits")
-                workspace(root, native_runner=runner)
+                config=json.loads((root / "settings.json").read_text())
+                if not eligible(config):
+                    raise ValueError("Warm workspace supports only regular offline STEP requests")
+                if config.get("inspect") is True:
+                    runner.inspect(root)
+                else:
+                    workspace(root, native_runner=runner)
                 _reply({"id": ident, "ok": True})
             except Exception as exc:
                 _reply({"id": ident, "ok": False, "error": f"{type(exc).__name__}: {exc}"[-800:]})

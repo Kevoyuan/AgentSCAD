@@ -15,20 +15,50 @@ declared in `skills/manifest.json`.
 
 ## Install
 
-The repository is not published as a skill package, so install it from a checkout by
-pointing the agent at the directory:
+From your **project directory**, choose one host. With the local AgentSCAD tarball already
+installed and Bun on PATH, use the local executable without contacting a registry:
 
 ```bash
-# Claude Code / Codex style: copy or symlink the directory into the agent's skills root
-ln -s "$PWD/agent-skills/agentscad" ~/.claude/skills/agentscad
+./node_modules/.bin/agentscad skills install codex
+# Or, for Claude Code:
+./node_modules/.bin/agentscad skills install claude
 ```
 
-`npx skills add Kevoyuan/AgentSCAD` is a future target and has not been verified.
+With a fresh source-installed CLI on PATH use `agentscad skills install codex` (or
+`claude`). From a checkout, use `bun src/cli/agentscad.ts skills install codex --workspace /absolute/project`.
+The bundled external skill, including references, is copied to:
 
-The skill expects the engine to be reachable in the same checkout: `bun run agentscad`
-(CLI), `bun run agentscad:mcp` (MCP stdio) or `src/sdk/index.ts` (SDK). From the local
-distributable the installed bins are `agentscad` and `agentscad-mcp` (Bun-only, unpublished;
-see [PACKAGING.md](./PACKAGING.md)).
+| Host | Project directory |
+| --- | --- |
+| [Codex](https://developers.openai.com/codex/skills/) | `.agents/skills/agentscad/` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `.claude/skills/agentscad/` |
+
+Preview with `--dry-run`; add `--json` for `would-install`, `installed` or `unchanged`.
+The project must already exist and must not be your home, a filesystem root or a linked path.
+There is no global install or force mode. A different, incomplete or linked destination
+is refused; compare or back up your copy before moving it aside. Re-running on identical
+files does nothing. Installing a skill is not evidence that the model invoked it.
+
+### MCP: a separate, optional setup
+
+The installer **does not register or start a server**, edit host settings, or log in.
+The CLI alone works without MCP. To expose the STEP tools, configure one local stdio
+server named `agentscad` with these values (replace all three absolute paths):
+
+```text
+command   /absolute/path/to/bun
+args      ["/absolute/path/to/project/node_modules/agentscad/bin/agentscad-mcp.js",
+           "--workspace", "/absolute/path/to/project", "--profile", "cad-import"]
+env       AGENTSCAD_CAD_PYTHON=/absolute/path/to/cad-python
+```
+
+Use [Codex project configuration](https://developers.openai.com/codex/mcp/) in a trusted
+project (`.codex/config.toml`, table `mcp_servers.agentscad`) or
+[Claude Code project scope](https://code.claude.com/docs/en/mcp) (`.mcp.json`, key
+`mcpServers.agentscad`). Merge the entry into existing configuration; do not overwrite it.
+Open a new host session in the project and check that the skill and the MCP tools
+`cad_step_inspect` and `cad_step_edit` are listed separately. Start with a read-only
+inspection of a disposable part. See [runtime prerequisites](./PACKAGING.md).
 
 ## What the skill may claim
 
@@ -56,7 +86,9 @@ see [PACKAGING.md](./PACKAGING.md)).
 
 ## Verification status
 
-The skill text was checked against the operation registry, the CLI and the MCP tool names in
-this session; the headless regressions (`src/lib/core`, `src/sdk`, `src/cli`, `src/mcp`)
-pass. No agent client was driven end to end through the installed skill in this session, and
-the symlink command above is the documented mechanism, not an executed test.
+In clean non-repository projects, Codex CLI 0.172.0-alpha.2 reported the installed
+skill as enabled at project scope after a refresh, and listed the configured MCP
+tools. The official MCP SDK independently edited and inspected a household drawer
+part. These checks do **not** show that a model automatically chooses the skill.
+Claude's project files and references were checked against its documented layout;
+live Claude Code discovery has not been tested.

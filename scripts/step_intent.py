@@ -105,25 +105,40 @@ def inspect(work, name):
 def bridge():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="command", required=True)
-    for command in ("prepare","draft"):
+    for command in ("prepare","draft","compare","audit-compound"):
         p = sub.add_parser(command)
         p.add_argument("source",type=Path)
         p.add_argument("--request",required=True,type=Path, help="original UTF-8 file; no normalization")
-        if command == "draft":
+        if command in ("draft","compare","audit-compound"):
             p.add_argument("--proposal",required=True,type=Path)
+        if command in ("draft","compare"):
             p.add_argument("--out",required=True,type=Path,help="new directory only")
+        if command in ("compare","audit-compound"): p.add_argument("--intent",required=True,type=Path,help="independently elicited intent record")
     opt = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="step-intent-") as tmp:
         work = Path(tmp)
         raw = opt.request.read_bytes().decode("utf-8")
         (work / "source.step").write_bytes(opt.source.read_bytes())
+        if opt.command == "audit-compound":
+            from step_compound_review import audit
+            need(0<len(raw)<=8192 and opt.intent.stat().st_size<=131072 and opt.proposal.stat().st_size<=131072,"oversized review input")
+            receipt=audit(work/"source.step",raw,parse(opt.intent.read_bytes()),parse(opt.proposal.read_bytes()))
+            print(encode(receipt).decode())
+            return 10  # advisory match only; this command never creates a STEP
         context = packet(inspect(work,"source.step"),raw)
         if opt.command == "prepare":
             print(encode(context).decode())
             return 0
         data = opt.proposal.read_bytes()
         need(len(data) <= 131072, "oversize proposal")
-        return draft(work, context, parse(data), opt.out)
+        proposal=parse(data)
+        if opt.command=="compare":
+            raw_intent=opt.intent.read_bytes()
+            need(len(raw_intent)<=131072,"oversize intent record")
+            intent=parse(raw_intent)
+            plan=agreement(context,intent,proposal)
+            return draft(work,context,intent,opt.out,agreement_plan=plan,independent_proposal=proposal)
+        return draft(work, context, proposal, opt.out)
 
 
 def close(a,b):
@@ -423,26 +438,115 @@ def proof(result,plan):
     return d
 
 
-def draft(work,ctx,p,out):
+def agreement(ctx, intent, proposal):
+    """Compare separately supplied interpretations; never certify prose from agreement alone.
+
+    This deliberately narrow domain is a single axial trim on a measured, single-solid
+    source. There are no text patterns here: roles are data, numbers come from prepare.
+    """
+    for name,r in (("reader",intent),("planner",proposal)):
+        need(type(r) is dict and r.get("contextSha256")==ctx["contextSha256"],name+": stale request/source")
+        if set(r)=={"contextSha256","unresolved"}:
+            need(isinstance(r["unresolved"],str) and r["unresolved"].strip(),name+": missing clarification")
+            raise Refusal(name+" requests clarification: "+r["unresolved"][:400])
+    need(set(intent)=={"contextSha256","kind","axis","fixedEnd","through","roles","clauses"}
+         and intent["kind"]=="axialTrimIntent", "unsupported intent record")
+    need(set(proposal)=={"contextSha256","plan"},"unexpected proposal fields")
+    a,k=intent["axis"],intent["fixedEnd"]
+    need(a in tuple(AXES) and k in ("min","max"),"missing native axis or unique anchor")
+    lo,hi=bounds(ctx,a)
+    extremes=[f for f in ctx["extremeFaces"] if f["axis"]==a]
+    need(len(extremes)==2 and all(f["planarFaceCount"]==1 for f in extremes),"not one planar end at each extremum")
+    fixed,old,sign=(lo,hi,1) if k=="min" else (hi,lo,-1)
+    clauses=intent["clauses"]; roles=intent["roles"]
+    need(type(clauses) is list and 0<len(clauses)<=96 and all(type(c) is dict
+        and set(c)=={"text","role"} and type(c["text"]) is str and c["text"].strip()
+        and c["role"] in ("operation","anchor","preserve","context") for c in clauses),"invalid clause evidence")
+    labels={c["role"] for c in clauses}
+    need({"operation","anchor"}<=labels and "".join(c["text"] for c in clauses)==ctx["request"],"unbound clauses or missing explicit anchor")
+    need(intent["through"] in ("all","none") and (intent["through"]=="all")==("preserve" in labels),"unbound preservation obligation")
+    need(type(roles) is list and len(roles)==len(ctx["numbers"]),"every number needs a role")
+    choices=[];ends=[];pos=0
+    for c in clauses:
+        ends.append((pos,pos+len(c["text"]),c["role"]));pos+=len(c["text"])
+    for n,r in zip(ctx["numbers"],roles):
+        m=NUMBER.fullmatch(n["text"])
+        need(m and m["unit"] is not None,"explicit units required")
+        v=n["mm"]; coord=n["coordinate"]
+        span=next((group for l,u,group in ends if l<=n["start"] and n["end"]<=u),None)
+        need(r in ("sourceMin","sourceMax","fixedCoordinate","targetCoordinate","targetThickness","removeThickness")
+             and span in ("operation","anchor","context"),"unsupported numeric role or span")
+        if r in ("targetThickness","removeThickness"):
+            need(coord is None and v>0 and span=="operation","coordinate is not a thickness")
+            choices.append(fixed+sign*v if r=="targetThickness" else old-sign*v)
+        elif r=="targetCoordinate":
+            need(coord==a and span=="operation","destination must be an explicit native coordinate")
+            choices.append(v)
+        else:
+            need(coord==a and abs(v-{"sourceMin":lo,"sourceMax":hi,"fixedCoordinate":fixed}[r])<=1e-8,
+                 "source coordinate or fixed datum mismatch")
+            if r=="fixedCoordinate":need(span=="anchor","fixed coordinate belongs to anchor evidence")
+    need(choices and all(abs(x-choices[0])<=1e-8 for x in choices),"missing or contradictory targets")
+    new=choices[0];need(lo<new<hi,"not an inward single-end trim")
+    # Account for the complete simple-through-bore inventory; never use unstable
+    # output IDs to prove preservation. Unsupported transverse geometry must abstain.
+    fs=ctx["features"]
+    need(intent["through"]!="all" or fs,"stated through-hole not found")
+    need(all(f["axis"]==a and close(f["start"],lo) and close(f["end"],hi) for f in fs),"unsupported bore inventory")
+    low,high=(lo,new) if k=="min" else (new,hi)
+    expected=dict(kind=TRIM,axis=a,expectedMinMm=lo,expectedMaxMm=hi,targetMinMm=low,targetMaxMm=high)
+    p=proposal["plan"]
+    need(type(p) is dict and set(p)=={"version","sourceSha256","operation"}
+         and type(p["version"]) is int and p["version"]==1 and p["sourceSha256"]==ctx["sourceSha256"],"invalid source-bound plan")
+    op=p["operation"]
+    need(type(op) is dict and op.keys()==expected.keys() and op["kind"]==TRIM and op["axis"]==a,
+         "plan operator/axis does not match intent")
+    for field in ("expectedMinMm","expectedMaxMm","targetMinMm","targetMaxMm"):
+        v=op[field]
+        need(type(v) in (float,int) and math.isfinite(v) and abs(v-expected[field])<=1e-8,"plan disagrees on "+field)
+    return p
+
+def agreement_readback(ctx,plan,after):
+    op=plan["operation"]; axis=op["axis"]
+    for a in AXES:
+        required=(op["targetMinMm"],op["targetMaxMm"]) if a==axis else bounds(ctx,a)
+        need(all(close(x,y) for x,y in zip(required,bounds(after,a))),"readback has wrong bounds")
+    remaining=list(after["features"]); checked=[]
+    for src in ctx["features"]:
+        expected={**src,"start":op["targetMinMm"],"end":op["targetMaxMm"]}
+        matched=[f for f in remaining if same_feature(f,expected)]
+        need(len(matched)==1,"through-hole openness, axis, center or diameter changed")
+        remaining.remove(matched[0]); checked.append(src["id"])
+    need(not remaining,"unexpected through-hole")
+    return {"axialBounds":"matched","unrelatedBounds":"matched","openThroughBoreSourceIds":checked}
+
+
+def draft(work,ctx,p,out,*,agreement_plan=None,independent_proposal=None):
     need(not out.exists() and not out.is_symlink(), "output exists")
-    plan = bind(ctx,p)
+    plan = agreement_plan if agreement_plan is not None else bind(ctx,p)
     (work / "plan.json").write_bytes(encode(plan))
     result = cli(work,"edit","source.step","--plan","plan.json","--out","candidate",
                  "--no-preview","--no-vision")
     diagnostics = proof(result,plan)
+    if agreement_plan is not None:
+        need(diagnostics.get("verification")=="full","full native material proof required")
     name = "candidate/model.step"
     after = packet(inspect(work,name),ctx["request"])
-    checks = readback(ctx,p,after)
+    checks = agreement_readback(ctx,plan,after) if agreement_plan is not None else readback(ctx,p,after)
     step = (work / name).read_bytes()
     need(digest(step) == after["sourceSha256"] and
          digest((work/"source.step").read_bytes()) == ctx["sourceSha256"], "changed STEP")
     state = dict(status="PARTIAL",accepted=False,benchmarkEligible=False,reviewRequired=True,
-                 intentVerification="NOT_RUN",hasAssumptions=bool(p["assumptions"]),
+                 intentVerification="NOT_RUN",hasAssumptions=bool(p.get("assumptions")),
                  draftSha256=digest(step))
+    if agreement_plan is not None:
+        state["typedPlanAgreement"]="MATCH"; state["readerIndependence"]="external-caller-responsibility"
     ledger = dict(**state,context=ctx,proposal=p,structuredPlan=plan,
                   numericBindings=[{**n,"role":r} for n,r in zip(ctx["numbers"],p["roles"])],
                   proseClaims=[{**c,"semanticCheck":"NOT_RUN"} for c in p["clauses"]],
                   readback=checks,nativeProof=diagnostics)
+    if agreement_plan is not None:
+        ledger["intentReader"]=ledger.pop("proposal"); ledger["proposal"]=independent_proposal
     # Reserve a *new* directory first; not even an empty directory may be reused.
     # Publish only a review artifact and never a model.step outside the temporary workspace.
     out.mkdir(mode=0o700)
@@ -459,6 +563,8 @@ if __name__ == "__main__":
         sys.exit(bridge())
     except (OSError,ValueError,TypeError,KeyError,IndexError,RecursionError,
             StopIteration,OverflowError,subprocess.TimeoutExpired) as exc:
-        print(json.dumps({"status":"NO_DRAFT","accepted":False,"benchmarkEligible":False,
-                          "reason":str(exc)[:1600]}))
+        failure = {"status":"NO_DRAFT","accepted":False,"benchmarkEligible":False,"reason":str(exc)[:1600]}
+        if sys.argv[1:2] == ["audit-compound"] and hasattr(exc,"reason_class"):
+            failure["reasonClass"] = exc.reason_class
+        print(json.dumps(failure))
         sys.exit(2)

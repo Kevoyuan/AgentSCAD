@@ -273,18 +273,20 @@ AGENTSCAD_STEP_WARM=1 bun src/mcp/server.ts --profile cad-import --workspace "$P
 
 The browser's local import route uses the same Core operation and can use this
 setting when its server is started with the opt-in environment variable.
-Disable vision for STEP edits; drawings, inspection, model-assisted edits,
-retained review candidates, Windows and ephemeral hosts use the cold path.
+Disable vision for STEP edits; regular STEP inspection also reuses an isolated
+interpreter. Drawings, special material/circular-transition inspections,
+model-assisted edits, retained review candidates, Windows and ephemeral hosts
+use the cold path.
 An independent checker still imports and verifies each completed STEP. The
 warm worker only reuses imported dependencies, not source shapes or accepted
 geometry. Requests have distinct temporary directories. The coordinator
-retains a single serial pair, retires after 32 requests or 60 seconds idle,
+starts the separate inspector, editor and checker lazily, retires after 32 requests or 60 seconds idle,
 and kills its process group on cancellation; a busy host or different workspace/browser owner uses the original
 cold path. Startup fallback is allowed only before a request is dispatched.
 There is no automatic replay of a failed or cancelled edit. Optional preview
 still uses the existing bounded subprocess and can dominate browser latency.
-A one-shot CLI always stays cold. Persistent MCP/SDK amortizes startup;
-SDK hosts can call `disposeWarmStepRuntime()` when shutting down. Default behavior is cold, with no change to gate or
+A one-shot CLI does not amortize interpreter startup; leave the opt-in off
+for one-shot calls. Persistent MCP/SDK amortizes startup; SDK hosts can call `disposeWarmStepRuntime()` when shutting down. Default behavior is cold, with no change to gate or
 tolerance semantics.
 
 The browser API also accepts a JSON `plan` form field in lieu of text, model

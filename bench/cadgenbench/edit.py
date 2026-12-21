@@ -2762,7 +2762,7 @@ def edit(source, description, folder, model=None, cache=None):
 
     from paired_wall_frame import classify_paired_wall, qualify_native_pair
 
-    from plane_edit_intent import PlaneIntentConflict, parse as parse_plane_intent, bind as bind_plane_intent
+    from plane_edit_intent import VERSION as plane_intent_version, PlaneIntentConflict, parse as parse_plane_intent, bind as bind_plane_intent
 
     plane_intent = plane_error = plane_binding = None
     if structured is None:
@@ -2915,7 +2915,7 @@ def edit(source, description, folder, model=None, cache=None):
             if sha256_file(source) != plane_digest:
                 raise PlaneIntentConflict("The measured plane intent no longer matches the original STEP bytes.")
             structured = {"version":1,"sourceSha256":plane_digest,"operation":operation}
-            plane_binding = {"version":"step-plane-edit-intent/1","clauses":list(plane_intent.clauses)}
+            plane_binding = {"version":plane_intent_version,"clauses":list(plane_intent.clauses)}
         except PlaneIntentConflict as exc:
             (folder / "ambiguous.json").write_text(json.dumps({"conflicts":[str(exc)],"candidates":[]}))
             raise

@@ -39,6 +39,7 @@ def install():
         for directory in (
             "src",
             "skills",
+            "agent-skills/agentscad",
             "cad_knowledge",
             "config",
             "bench/cadgenbench",
@@ -55,6 +56,9 @@ def install():
             "bun.lock",
             "tsconfig.json",
             "prisma/schema.prisma",
+            "scripts/step_pipeline.py",
+            "scripts/step_intent.py",
+            "scripts/step_compound_review.py",
             "scripts/validate_stl.py",
             "scripts/openscad-wasm-worker.cjs",
             "scripts/openscad-wasm-sandbox.cjs",
