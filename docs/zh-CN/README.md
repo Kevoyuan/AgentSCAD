@@ -21,7 +21,7 @@
 
 [在线体验](https://agentscad.vercel.app) · [快速开始](#快速开始) · [工程图与 STEP](#导入工程图或编辑-step) · [编码智能体](#在编码智能体中调用-agentscad) · [评测](#几何验证与评测) · [文档](../README.md)
 
-**CADGenBench 外部评测：** [官方总分 0.4313](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html)，49 道工程图题交付 **48 份结构有效的 STEP**。[评测方法和局限](#cadgenbench)。
+**CADGenBench 外部评测：** **总分 0.5456**，49/49 道工程图题交付结构有效的 STEP，总有效率 61/81（2026-12-22，自动出分，尚未人工核验）。[评测方法和局限](#cadgenbench)。
 
 ![浅色英文工作台，中央为滑块曲柄，右侧为尺寸和检查面板，底部为 Composer](../images/agentscad-workspace-light-en.png)
 
@@ -227,25 +227,21 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 
 ### CADGenBench
 
-[官方逐题报告](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html) · [参评提交](https://github.com/Kevoyuan/AgentSCAD/commit/ee4314044fb76c001a0bb75878be2fb8a1d9957e) · [运行与验形说明](../../bench/cadgenbench/README.md)
+[排行榜](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) · [公开分数记录](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions) · [参评提交](https://github.com/Kevoyuan/AgentSCAD/commit/cc8abd4f92745df713df5be9a51054c35b7e4e74) · [运行与验形说明](../../bench/cadgenbench/README.md)
 
-**官方 CAD Score：0.4313。** 2026-12-16 提交，评测版本 v0.1.0，数据版本 `f76f96558581`。榜单已自动出分，评测方法尚未经过人工核验。
+**CAD Score：0.5456（较上次投稿相对提升 26.5%）。** AgentSCAD 0.6.2.0 CLI，提交 `cc8abd4`，2026-12-22 独立投稿。评测版本 v0.1.0，数据版本 `f76f96558581`。外部服务器已完成评分，**尚未人工核验（Unvalidated）**。
 
-| 任务 | 全题 CAD Score | 有效 STEP | 有效产物平均分 |
+| 任务 | 12 月 16 日分数 | 12 月 22 日分数 | 本轮有效 STEP |
 | --- | ---: | ---: | ---: |
-| 工程图 → STEP | 0.5472 | 48 / 49 | 0.5586 |
-| 自然语言编辑 STEP | 0.2538 | 10 / 32 | 0.8122 |
-| 总体 | **0.4313** | **58 / 81（71.6%）** | — |
+| 工程图 → STEP | 0.5472 | **0.7077** | **49/49（100%）** |
+| 自然语言编辑 STEP | 0.2538 | 0.2975 | 12/32（37.5%） |
+| 总体 | 0.4313 | **0.5456** | **61/81（75.3%）** |
 
-![CADGenBench 分数对照：总分接近，AgentSCAD 的图纸生成更高，Mecado 的 STEP 编辑更高。](../images/cadgenbench-score-profile.svg)
+**榜单水平（2026-12-22 快照）。** 同评测版本和数据版本的 1,295 条已完成投稿中排名第 256（前 19.8%，按投稿数而非不同系统数计算），未人工验证组中第 250/1,275。总分与 GPT-6.2 Sol Medium（0.5451，未人工核验）接近，也高于 GPT-5.6 Sol xhigh + build123d-mcp（0.5319，已人工核验）；距离领先的已核验系统仍有较大差距（WebMesh v4.3：0.8756）。
 
-**结果说明了什么。** 图纸重建在 49 道题中交付了 48 份结构有效的 STEP；10 份有效编辑结果的平均分为 **0.8122**，只代表这 10 道，不代表整个编辑赛道。对于受支持的编辑，AgentSCAD 从源件几何定位特征，执行后重新读取 STEP 并检查需要保留的部分。本次投稿未纳入无法可靠定位或验证的编辑。结构有效不等于尺寸与细节完全正确。
+**结果说明了什么。** 工程图重建表现更突出。49 道生成题的 STEP 结构均有效，但不代表几何准确率达到 100%。编辑仍是主要瓶颈：20 道编辑题没有提交候选，均计 0 分。受支持的编辑使用绑定源件的可测量操作；不支持、存在歧义或失败的编辑不宣称为正确结果。
 
-**如何评测。** GPT-6.3 Astra（Ultra）辅助解读了 19 道原始图纸，也参与了部分未解决 STEP 编辑题的方案分析。另外 29 道图纸题沿用已有建模方案。48 份图纸 STEP 均由 AgentSCAD 重新导出，没有复用旧 STEP。提交的 10 份 STEP 编辑结果使用原始指令和源件，均由 AgentSCAD 原生 CLI 生成，没有调用模型。待复核草稿未纳入提交。候选先通过独立结构检查，再由 CADGenBench 统一计分。这是混合工作流，不是全量从零自主生成或单一模型的成绩。
-
-**为什么 23 道没有交件。** 22 道编辑题中，11 道被默认流程判为需澄清（试验规划器进一步处理时，5 道没有给出可靠方案，6 道在读取几何时超时）；另有 6 道缺少可执行的编辑方法、4 道源件存在几何问题、1 道导出的 STEP 因网格非流形未通过独立检查。图纸 #109 不在本次执行范围，未运行。按[官方评分规则](https://github.com/huggingface/cadgenbench/blob/main/docs/benchmark/submission.md)，所有未交件题目计为 0 分。
-
-**同一基准下的对照。** [公开结果](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions)中，已人工核验的 Mecado · Claude Opus 5 Max + Build123d 基线总分 **0.4323**，与这次接近。AgentSCAD 图纸生成更高（**0.5472** 对 **0.3614**），STEP 编辑更低（**0.2538** 对 **0.5407**）。这是两套参评系统在同一基准上的对照，不是底层模型能力的比较。
+**评测范围。** 本轮投稿说明称使用 CLI 从零独立执行、通过官方本地有效性检查器，未使用真值、历史结果或按题号硬编码；这些流程声明尚未经过独立审计。公开投稿未填写模型详情。12 月 16 日的评测包含 Astra 辅助和既有建模方案，因此分数变化是两次投稿之间的对比，并非 AgentSCAD 或模型的独立消融实验。结构有效性、几何分数和可制造性是不同的指标。
 
 ## 开发与贡献
 
