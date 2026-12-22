@@ -21,7 +21,7 @@ Describe a part or import a dimensioned drawing locally to generate editable Ope
 
 [Live workspace](https://agentscad.vercel.app) · [Quick start](#quick-start) · [Drawing and STEP](#import-a-drawing-or-edit-a-step-file) · [Coding agents](#use-agentscad-from-coding-agents) · [Benchmarks](#geometry-checks-and-benchmarks) · [Docs](./docs/README.md)
 
-**External CADGenBench evaluation:** [0.4313 CAD Score](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html), with **48/49** valid drawing-to-STEP outputs. [Methodology and limitations](#cadgenbench).
+**External CADGenBench evaluation:** **0.5456 CAD Score**, 49/49 structurally valid drawing-to-STEP outputs and 61/81 valid outputs overall (2026-12-22, automatically scored; unvalidated). [Methodology and limitations](#cadgenbench).
 
 ![Light workspace with a guided slider-crank, editable dimensions, checks and the Composer](./docs/images/agentscad-workspace-light-en.png)
 
@@ -229,25 +229,21 @@ On five new ordinary mounting-part edits plus one ambiguous request, both GPT-6.
 
 ### CADGenBench
 
-[CADGenBench public report](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html) · [Submitted commit](https://github.com/Kevoyuan/AgentSCAD/commit/ee4314044fb76c001a0bb75878be2fb8a1d9957e) · [Runner and checker](./bench/cadgenbench/README.md)
+[Leaderboard](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) · [Public score records](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions) · [Submitted commit](https://github.com/Kevoyuan/AgentSCAD/commit/cc8abd4f92745df713df5be9a51054c35b7e4e74) · [Runner and checker](./bench/cadgenbench/README.md)
 
-**CAD Score: 0.4313.** CADGenBench v0.1.0, data revision `f76f96558581`, submitted on 2026-12-16. The leaderboard has scored this run automatically; the methodology is not yet manually validated.
+**CAD Score: 0.5456 (+26.5% relative to the preceding submission).** AgentSCAD 0.6.2.0 CLI, commit `cc8abd4`, independently submitted on 2026-12-22. CADGenBench v0.1.0, data revision `f76f96558581`. The external evaluator has completed scoring; the submission is **unvalidated** (not manually reviewed).
 
-| Track | CAD Score (all cases) | Valid STEP | Mean score of valid outputs |
+| Track | Dec 16 score | Dec 22 score | Dec 22 valid STEP |
 | --- | ---: | ---: | ---: |
-| Drawing → STEP | 0.5472 | 48 / 49 | 0.5586 |
-| Natural-language STEP editing | 0.2538 | 10 / 32 | 0.8122 |
-| Overall | **0.4313** | **58 / 81 (71.6%)** | — |
+| Drawing → STEP | 0.5472 | **0.7077** | **49/49 (100%)** |
+| Natural-language STEP editing | 0.2538 | 0.2975 | 12/32 (37.5%) |
+| Overall | 0.4313 | **0.5456** | **61/81 (75.3%)** |
 
-![CADGenBench score comparison: nearly equal overall; AgentSCAD leads on drawing generation, while Mecado leads on STEP editing.](./docs/images/cadgenbench-score-profile.svg)
+**Where it stands (snapshot: 2026-12-22).** Ranked 256th of 1,295 completed submissions (top 19.8%) on the same benchmark version and data revision, counting submissions rather than distinct systems; 250th of 1,275 unvalidated submissions. Comparable aggregate scores include GPT-6.2 Sol Medium (0.5451, unvalidated) and GPT-5.6 Sol xhigh + build123d-mcp (0.5319, validated). Leading validated systems still score substantially higher (WebMesh v4.3: 0.8756).
 
-**What the result demonstrates.** Drawing reconstruction produced a structurally valid STEP on 48 of 49 tasks. The 10 valid STEP edits averaged **0.8122**; that figure applies only to the successful subset, not the whole edit track. AgentSCAD executes supported edits against source geometry, reads the result back, and checks that protected features did not change. This submission excludes unbound or unverified edits. Structural validity does not establish dimensional fidelity.
+**What the result demonstrates.** Drawing reconstruction is the strongest track. All 49 drawing outputs were structurally valid, but this is not 100% geometric accuracy. Editing remains the principal limitation: 20 editing tasks have no submitted candidate and count as zero. Supported edits use measurable source-bound operations; unsupported, ambiguous, or failed cases are not claimed as correct results.
 
-**How we ran it.** GPT-6.3 Astra (Ultra) assisted the interpretation of 19 original drawings and the analysis of some unresolved STEP edits. The other 29 drawing cases reused existing authoring plans. AgentSCAD re-exported all 48 drawing STEP files without reusing any prior STEP output. The 10 submitted STEP edits used the original instructions and inputs and were produced by AgentSCAD's native CLI with zero model calls. No review-only drafts were submitted. An independent checker validated STEP structure before submission, and CADGenBench computed the scores from the submitted files. This is a mixed workflow, not an all-fresh autonomous or single-model run.
-
-**Why 23 samples have no candidate.** The 22 edit omissions break down into 11 requests that required clarification on the default route (the experimental planner abstained on 5 and timed out during geometry inspection on 6), 6 unsupported edit plans, 4 source-geometry issues, and 1 exported STEP rejected for a non-manifold mesh. One drawing (#109) was outside the execution scope and was not attempted. Under the [official scoring rules](https://github.com/huggingface/cadgenbench/blob/main/docs/benchmark/submission.md), all missing candidates counted as zero.
-
-**Same benchmark, different strengths.** The [public results](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions) show a comparable aggregate for the manually validated Mecado · Claude Opus 5 Max + Build123d baseline (**0.4323**). AgentSCAD scored higher on drawing generation (**0.5472** vs **0.3614**) and lower on STEP editing (**0.2538** vs **0.5407**). This compares two submitted systems, not the underlying language models.
+**Evaluation scope.** The Dec 22 submission notes describe a fresh independent run using the CLI and the local official validity checker, without ground-truth access, history reuse or sample-ID hardcoding; these workflow claims have not been independently audited. Model details were not specified in the public submission. The Dec 16 run used a mixed workflow with Astra assistance and previously authored drawing plans, so the improvement is between submissions, not an isolated AgentSCAD or model ablation. Structural validity, geometric score and manufacturing readiness are different measures.
 
 ## Development and contributions
 
