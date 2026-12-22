@@ -80,12 +80,21 @@ class InternalGrooveBindingTest(unittest.TestCase):
             path = Path(temp)
             source, out = path / "input.step", path / "candidate.step"
             export_step(source_fixture(), source)
-            shape = import_step(source)
-            for edge in shape.edges().filter_by(GeomType.BSPLINE):
-                BRep_Builder().UpdateEdge(TopoDS.Edge_s(edge.wrapped), 0.002)
-            prep = prepare_source(source, shape)
+            # Moderate OCCT intersection B-spline edge tolerance (<= 0.05 mm) passes preflight.
+            shape_ok = import_step(source)
+            for edge in shape_ok.edges().filter_by(GeomType.BSPLINE):
+                BRep_Builder().UpdateEdge(TopoDS.Edge_s(edge.wrapped), 0.01)
+            prep_ok = prepare_source(source, shape_ok)
+            write_source_graft(prep_ok, out)
+            self.assertTrue(out.exists())
+            out.unlink()
+            # Corrupted edge tolerance (> 0.05 mm) is still explicitly rejected.
+            shape_bad = import_step(source)
+            for edge in shape_bad.edges().filter_by(GeomType.BSPLINE):
+                BRep_Builder().UpdateEdge(TopoDS.Edge_s(edge.wrapped), 0.5)
+            prep_bad = prepare_source(source, shape_bad)
             with self.assertRaises(SourceTrimInconsistent) as caught:
-                write_source_graft(prep, out)
+                write_source_graft(prep_bad, out)
             self.assertEqual(caught.exception.code, "SOURCE_TRIM_INCONSISTENT")
             self.assertTrue(caught.exception.findings)
             self.assertFalse(out.exists())
@@ -123,6 +132,54 @@ class InternalGrooveBindingTest(unittest.TestCase):
             export_step(source_fixture(cross_direction=0), path)
             bound = prepare_source(path, import_step(path))
             self.assertFalse(bound.branches)
+
+    def test_prove_internal_groove_accepts_gprop_drift_and_rejects_partial_fill(self):
+        from unittest.mock import patch
+        from edit import MaterialMismatch, ProofInconclusive, material_mass, prove_internal_groove
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            src = root / "input.step"
+            cand = root / "candidate.step"
+            export_step(source_fixture(), src)
+            source_shape = import_step(src)
+            prep = prepare_source(src, source_shape)
+            write_source_graft(prep, cand)
+            after_shape = import_step(cand)
+            # Clean graft passes normally.
+            ok_proof = prove_internal_groove(source_shape, after_shape, prep, lambda _: None)
+            self.assertLessEqual(ok_proof["outsideChangeMm3"], 0.001)
+            self.assertLessEqual(ok_proof["missingIntendedMm3"], 0.001)
+
+            # Simulate small BRepGProp drift strictly on preparation.fill (0.05 mm^3)
+            # while all bidirectional Boolean sets remain exact.
+            real_mass = material_mass
+
+            def drifted_mass(shape):
+                val = real_mass(shape)
+                if shape is prep.fill:
+                    return val - 0.05
+                return val
+
+            with patch("edit.material_mass", side_effect=drifted_mass):
+                drift_proof = prove_internal_groove(source_shape, after_shape, prep, lambda _: None)
+            self.assertIn("localAccounting", drift_proof)
+            self.assertGreater(drift_proof["localAccounting"]["fillGPropDriftMm3"], 0.01)
+
+            # Large mismatch (> 5e-4 * intended) must still fail closed.
+            def big_drifted_mass(shape):
+                val = real_mass(shape)
+                if shape is prep.fill:
+                    return val - 2.0
+                return val
+
+            with patch("edit.material_mass", side_effect=big_drifted_mass):
+                with self.assertRaises(ProofInconclusive):
+                    prove_internal_groove(source_shape, after_shape, prep, lambda _: None)
+
+            # Unedited source (missing groove fill) must fail closed.
+            with self.assertRaises((MaterialMismatch, ProofInconclusive)):
+                prove_internal_groove(source_shape, source_shape, prep, lambda _: None)
 
 
 if __name__ == "__main__":

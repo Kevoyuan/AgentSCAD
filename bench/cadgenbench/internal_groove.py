@@ -38,6 +38,10 @@ class SourceTrimInconsistent(UnsupportedGroove):
 _AXES = "XYZ"
 _EPS = 1e-6
 _MATCH = 1e-4
+# OCCT 3D intersection B-splines on valid native STEPs can carry edge tolerances
+# up to ~0.05 mm; endpoint matching stays at _MATCH (1e-4) and the output groove
+# fill proof budget remains 0.001 mm^3.
+_SOURCE_EDGE_TOL_MAX = 0.05
 _REQUEST = re.compile(
     r"there is a groove cut out of the inside of the largest-diameter bore\s*[-–—]\s*"
     r"remove the groove,? so that the diameter of the bore is uniform except where "
@@ -365,13 +369,18 @@ def _source_trim_health(shape, table, items, owners, protected_faces, branches):
                 if min(max(math.dist(a,p), math.dist(b,q)),
                        max(math.dist(a,q), math.dist(b,p))) < _MATCH:
                     matches.append(tol)
-            consistent = len(matches) == 1 and math.isfinite(matches[0]) and 0 <= matches[0] <= _MATCH
+            consistent = (
+                len(matches) == 1
+                and math.isfinite(matches[0])
+                and 0 <= matches[0] <= _SOURCE_EDGE_TOL_MAX
+            )
             records.append({
                 "sourceEdgeId": edge_id, "sourceCurveId": curve_id,
                 "sourceBranchSurfaceId": branch.frame.surface_id,
                 "nativeEdgeMatches": len(matches),
                 "reportedToleranceMm": matches[0] if len(matches) == 1 else None,
-                "allowedToleranceMm": _MATCH,
+                "allowedToleranceMm": _SOURCE_EDGE_TOL_MAX,
+                "allowedSourceEdgeToleranceMm": _SOURCE_EDGE_TOL_MAX,
                 "status": "passes_preflight" if consistent else "unresolved_or_beyond_tolerance",
             })
     return tuple(sorted(records, key=lambda x: x["sourceEdgeId"]))

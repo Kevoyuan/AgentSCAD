@@ -161,9 +161,71 @@ export const stepEditPlan = z.object({
       requestedAxis: stepAxis, requestedDirection: stepDirection,
       boltCount: z.number().int().min(3).max(64), radiusMm: stepLength.gt(0.0001) }).strict(),
     z.object({ kind: z.literal("resizeOuterCylinders"),
-      referenceFeatureId: z.number().int().nonnegative(),
+      referenceFeatureId: z.number().int().nonnegative().optional(),
       featureIds: z.array(z.number().int().nonnegative()).min(1).max(8),
-      expectedDiameterMm: stepLength, targetDiameterMm: stepLength }).strict(),
+      expectedDiameterMm: stepLength, targetDiameterMm: stepLength,
+      baseExtendDirection: stepDirection.optional(),
+      baseExtendMm: stepLength.optional() }).strict(),
+    z.object({ kind: z.literal("shortenRoundedBosses"),
+      axis: stepAxis, direction: stepDirection,
+      distanceMm: stepLength.gt(0.0001),
+      interiorCeilingMode: z.enum(["fixed", "preserveRoofThickness"]),
+      targets: z.array(z.object({
+        centerMm: z.tuple([z.number(), z.number(), z.number()]),
+        capRadiusMm: stepLength.gt(0.0001),
+        outerRadiusMm: stepLength.gt(0.0001),
+        sourcePositionMm: z.number(),
+      }).strict()).min(1).max(16),
+    }).strict(),
+    z.object({ kind: z.literal("sliceAndTranslateSection"),
+      axis: stepAxis,
+      cutPlaneMm: z.number().finite(),
+      deltaMm: z.number().finite().refine((v) => Math.abs(v) > 0.0001 && Math.abs(v) <= 100000, {
+        message: "deltaMm magnitude must be in (0.0001, 100000]",
+      }),
+      anchor: z.enum(["lower", "upper", "symmetric"]).optional(),
+      regionBoxMm: z.tuple([
+        z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      ]).optional(),
+      cutBoxesMm: z.array(z.tuple([
+        z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      ])).min(1).max(16).optional(),
+    }).strict(),
+    z.object({
+      kind: z.literal("offsetPlanarWalls"),
+      walls: z.array(z.object({
+        expectedCenterMm: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        expectedNormal: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        expectedAreaMm2: length.max(1e10),
+        offsetMm: z.number().finite().refine((v) => Math.abs(v) > 0.0001 && Math.abs(v) <= 1000, {
+          message: "offsetMm magnitude must be in (0.0001, 1000]",
+        }),
+        curvedNeighborBackingMm: stepLength.max(50).optional(),
+        backingDirection: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+      }).strict()).min(1).max(16),
+    }).strict(),
+    z.object({
+      kind: z.literal("resizeCornerBlend"),
+      axis: stepAxis,
+      blendType: z.enum(["concave", "convex"]),
+      expectedCenterMm: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      expectedRadiusMm: stepLength.gt(0.0001),
+      targetRadiusMm: stepLength.gt(0.0001),
+      wall1CenterMm: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      wall1Normal: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      wall2CenterMm: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      wall2Normal: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      spanMm: z.tuple([z.number().finite(), z.number().finite()]),
+    }).strict(),
+    z.object({
+      kind: z.literal("changePolarPatternCount"),
+      axis: stepAxis,
+      axisCenterMm: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      sourceCount: z.number().int().min(2).max(64),
+      targetCount: z.number().int().min(1).max(64),
+    }).strict(),
     z.object({ kind: z.literal("removeInternalBoreGroove"), axis: stepAxis,
       axisCenterMm: z.tuple([z.number(), z.number(), z.number()]),
       expectedBoreDiameterMm: stepLength, expectedGrooveDiameterMm: stepLength,
@@ -290,6 +352,68 @@ export const stepEditPlan = z.object({
       ctx.addIssue({ code: "custom", path: ["operation", "members"],
         message: "Select distinct bores with ordered spans and a shared transverse coordinate." });
     }
+  }
+  if (op.kind === "resizeOuterCylinders") {
+    if ((op.baseExtendDirection !== undefined) !== (op.baseExtendMm !== undefined)) {
+      ctx.addIssue({ code: "custom", path: ["operation", "baseExtendMm"],
+        message: "Provide baseExtendDirection and baseExtendMm together." });
+    }
+  }
+  if (op.kind === "shortenRoundedBosses") {
+    if (op.targets.some((t) => t.outerRadiusMm <= t.capRadiusMm + 0.0001)) {
+      ctx.addIssue({ code: "custom", path: ["operation", "targets"],
+        message: "outerRadiusMm must exceed capRadiusMm for a rounded boss terminal." });
+    }
+  }
+  if (op.kind === "sliceAndTranslateSection") {
+    if (op.regionBoxMm && op.cutBoxesMm) {
+      ctx.addIssue({ code: "custom", path: ["operation", "cutBoxesMm"],
+        message: "Specify at most one of regionBoxMm or cutBoxesMm." });
+    }
+    if (op.regionBoxMm) {
+      const [lo, hi] = op.regionBoxMm;
+      if ([0, 1, 2].some((i) => hi[i] - lo[i] <= 0.0001)) {
+        ctx.addIssue({ code: "custom", path: ["operation", "regionBoxMm"],
+          message: "regionBoxMm max coordinates must strictly exceed min coordinates on all axes." });
+      }
+    }
+    if (op.cutBoxesMm) {
+      for (const [idx, [lo, hi]] of op.cutBoxesMm.entries()) {
+        if ([0, 1, 2].some((i) => hi[i] - lo[i] <= 0.0001)) {
+          ctx.addIssue({ code: "custom", path: ["operation", "cutBoxesMm", idx],
+            message: "Each cutBoxesMm box must have max strictly greater than min on all axes." });
+        }
+      }
+    }
+  }
+  if (op.kind === "offsetPlanarWalls") {
+    for (const [idx, wall] of op.walls.entries()) {
+      if (Math.hypot(...wall.expectedNormal) <= 0.5) {
+        ctx.addIssue({ code: "custom", path: ["operation", "walls", idx, "expectedNormal"],
+          message: "expectedNormal must have length greater than 0.5." });
+      }
+      if ((wall.curvedNeighborBackingMm !== undefined) !== (wall.backingDirection !== undefined)) {
+        ctx.addIssue({ code: "custom", path: ["operation", "walls", idx, "backingDirection"],
+          message: "Provide curvedNeighborBackingMm and backingDirection together." });
+      } else if (wall.backingDirection && Math.hypot(...wall.backingDirection) <= 0.5) {
+        ctx.addIssue({ code: "custom", path: ["operation", "walls", idx, "backingDirection"],
+          message: "backingDirection must have length greater than 0.5." });
+      }
+    }
+  }
+  if (op.kind === "resizeCornerBlend") {
+    if (Math.abs(op.targetRadiusMm - op.expectedRadiusMm) <= 0.0001) {
+      ctx.addIssue({ code: "custom", path: ["operation", "targetRadiusMm"],
+        message: "targetRadiusMm must differ from expectedRadiusMm." });
+    }
+    if (op.spanMm[1] - op.spanMm[0] <= 0.0001) {
+      ctx.addIssue({ code: "custom", path: ["operation", "spanMm"],
+        message: "spanMm max must strictly exceed min." });
+    }
+  }
+  if (op.kind === "changePolarPatternCount" && op.sourceCount === op.targetCount) {
+    ctx.addIssue({ code: "custom", path: ["operation", "targetCount"],
+      message: "targetCount must differ from sourceCount." });
   }
   if (op.kind !== "extendRoundedRectTerminal") return;
   const axis = "XYZ".indexOf(op.axis);
