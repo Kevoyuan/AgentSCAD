@@ -126,6 +126,31 @@ Click the **paperclip** beside the Composer to select or drop a file up to 32 MB
 
 Use **STEP** and **Import report** to download the import snapshot. The local readback checks solid validity. Work with trusted inputs and keep the response cache in `.agentscad/import-cache` private.
 
+### Geometry verification: HLR drawing diff & Boolean edit proof
+
+AgentSCAD validates both drawing-to-STEP reconstructions and STEP edits against independent geometric evidence instead of trusting structural validity alone:
+
+```mermaid
+flowchart LR
+  A["Drawing / STEP input"] --> B["Local CLI / MCP operator"]
+  B --> C["Readback & bidirectional material proof"]
+  B --> D["HLR projection & section diff (drawing.diff)"]
+  C --> E["Verified STEP or clarification request"]
+  D --> E
+```
+
+**Orthographic HLR diff (`drawing.diff`).** Compares the original dimensioned drawing (left), hidden-line projection from the reconstructed STEP (center), and aligned overlay (right). Green edges match, blue dashed lines mark hidden geometry, and orange highlights unmatched dark pixels — here, primarily dimension callouts (`250`, `165`, `Ø60 depth 8`, `21X Ø8.4`). Result: **IoU 0.929 · EdgeF1 0.962 · Chamfer 0.42% · MATCH**.
+
+![Orthographic HLR drawing diff comparing a dimensioned bottom view against the reconstructed STEP projection](./docs/images/drawing-diff-ortho-example.png)
+
+**Section-cut HLR diff (`SECTION B-B`).** Supports true 3D section planes to inspect internal walls, ribs, and slot arrays rather than relying on outer silhouettes alone. Magenta marks the cut plane. Result: **IoU 0.987 · EdgeF1 0.991 · Chamfer 0.27% · MATCH**.
+
+![Section B-B HLR drawing diff showing magenta cut plane alignment against the engineering drawing](./docs/images/drawing-diff-section-example.png)
+
+**Bidirectional Boolean proof for STEP edits.** Cross-sections (`XY` at `Z = 0` and `YZ` at `X = -25.790 mm`) of a horizontal bore shrink (`Ø25 mm → Ø10 mm`) intersecting a vertical `Ø46 mm` bore. The orange region is the exact `model − input` solid (one valid closed sleeve, `16,916.41 mm³` vs `16,916.50 mm³` analytic integral, 5 ppm); `input − model` is empty (`0.0 mm³`), confirming no unintended material removal or damage to neighboring features.
+
+![Bidirectional Boolean cross-section proof showing an exact added annular sleeve and zero removed material](./docs/images/step-edit-section-proof.png)
+
 ## Use AgentSCAD from coding agents
 
 | If you want to… | Start here |
@@ -240,6 +265,8 @@ On five new ordinary mounting-part edits plus one ambiguous request, both GPT-6.
 | Overall | 0.4313 | 0.5456 | 0.7717 | **0.7914** | **81 / 81 (100.0%)** |
 
 An intermediate commit (`cc27aba`, 2026-12-22) scored **0.7068** overall (drawing **0.8206**, 49/49; editing **0.5325**, 22/32; 71/81 valid).
+
+![CADGenBench score progression across five AgentSCAD submissions from 0.4313 (58/81 valid) to 0.7914 (81/81 valid), with WebMesh v4.3 validated reference line at 0.8756](./docs/images/cadgenbench-progression.svg)
 
 **Where it stands (snapshot: 2026-12-22).** Compared against the 2026-12-22 snapshot of 1,295 completed submissions on the same benchmark version and data revision (counting submissions rather than distinct systems), **0.7914** would place 129th (top 10.0%; 124th among 1,275 unvalidated submissions). Top validated systems on that snapshot still score higher (WebMesh v4.3: **0.8756**).
 
