@@ -86,6 +86,10 @@ describe("agentscad CLI", () => {
 
   test("a verified STEP with an advisory whole-volume residual still exits successfully", async () => {
     const runner = path.join(workspace, "native-step-report");
+    const semanticWarnings = [
+      { code: "SOURCE_DIMENSION_MISMATCH_UNIQUE_MATCH", message: "Using measured bore diameter." },
+      { code: "BORE_PAIR_SOURCE_MISMATCH_UNIQUE_MATCH", message: "Using measured pair spacing." },
+    ];
     await fs.writeFile(path.join(workspace, "test-input.step"), "test fixture");
     // Simulate the already-tested Python worker envelope, not CAD validity.
     await fs.writeFile(runner, [
@@ -93,7 +97,7 @@ describe("agentscad CLI", () => {
       `printf '%s' test > "$2/model.step"`,
       "printf '%s' '" + JSON.stringify({
         task: "editing", validity: "Local STEP readback", reviewRequired: false,
-        diagnostics: { warnings: [{ code: "WHOLE_VOLUME_DRIFT" }] },
+        diagnostics: { warnings: [{ code: "WHOLE_VOLUME_DRIFT" }, ...semanticWarnings] },
       }) + `' > "$2/summary.json"`,
       "",
     ].join("\n"), { mode: 0o700 });
@@ -103,6 +107,12 @@ describe("agentscad CLI", () => {
     expect(output.code).toBe(0);
     const payload = jsonOf(output);
     expect(payload.success).toBe(true);
+    expect(payload.result).toHaveProperty("diagnostics.warnings", [
+      { code: "WHOLE_VOLUME_DRIFT" }, ...semanticWarnings,
+    ]);
+    for (const warning of semanticWarnings) {
+      expect(payload.warnings).toContain(warning.message);
+    }
     expect(payload.warnings).toContain(
       "STEP geometry verified; whole-volume residual is within the no-edit allowance. See summary.json.",
     );

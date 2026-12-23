@@ -6,7 +6,7 @@ export { previewHandler } from "./preview";
 export { extractParametersHandler, updateParametersHandler } from "./parameters";
 export { exportHandler } from "./export";
 export { drawingInterpretHandler, type DrawingInterpretResult } from "./interpret";
-export { drawingExtrudeHandler, drawingInspectHandler, detectDrawingKind } from "./drawing";
+export { drawingDiffHandler, drawingExtrudeHandler, drawingInspectHandler, detectDrawingKind } from "./drawing";
 
 // Result types, for callers that name what an operation returns.
 export type { CompileResult, RebuildResult, RenderResult } from "./render";
@@ -15,4 +15,4 @@ export type { ValidateResult } from "./validate";
 export type { PreviewResult } from "./preview";
 export type { ExtractParametersResult, UpdateParametersResult } from "./parameters";
 export type { ExportFormatResult, ExportResult } from "./export";
-export type { DrawingExtrudeResult, DrawingInspectResult } from "./drawing";
+export type { DrawingDiffResult, DrawingExtrudeResult, DrawingInspectResult } from "./drawing";

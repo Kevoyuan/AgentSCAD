@@ -93,10 +93,22 @@ def classify_intent(instruction):
     return classify_paired_wall(text) or classify_spacing(text)
 
 
-def _measured_intervals(shape):
+def axial_bounds(shape):
+    wrapped = getattr(shape, "wrapped", None)
+    if wrapped is not None:
+        from OCP.TopoDS import TopoDS_Shape
+
+        if isinstance(wrapped, TopoDS_Shape) and not wrapped.IsNull():
+            from axial_trim_blends import optimal_bounds
+
+            return optimal_bounds(shape)
     bb = shape.bounding_box()
+    return tuple(bb.min), tuple(bb.max)
+
+
+def _measured_intervals(shape):
     out = []
-    for axis, low, high in zip(_AXES, bb.min, bb.max):
+    for axis, low, high in zip(_AXES, *axial_bounds(shape)):
         if not (math.isfinite(low) and math.isfinite(high) and low < high
                 and math.isfinite(high-low)):
             raise ValueError("Nonfinite or empty source bounds")
@@ -305,7 +317,10 @@ def preflight(source, shape, *, instruction=None, operation=None, source_sha256=
         from edit import EPS
 
         keys = _TRIM_KEYS-{"kind","axis"}
-        if (set(operation)!=_TRIM_KEYS or operation["axis"] not in tuple(_AXES)
+        if (not _TRIM_KEYS.issubset(operation)
+                or not set(operation) <= _TRIM_KEYS | {"preserveEndEdgeBlends"}
+                or not isinstance(operation.get("preserveEndEdgeBlends", False), bool)
+                or operation["axis"] not in tuple(_AXES)
                 or not all(_number(operation[k]) for k in keys)):
             return result("needsClarification","INVALID_TYPED_AXIAL_TRIM",
                           "Specify X, Y, or Z and finite original and target intervals.",
@@ -382,16 +397,36 @@ def preflight(source, shape, *, instruction=None, operation=None, source_sha256=
         return wall_pair_result(digest, classified, witness, bound)
     if family == "planarBorePairSpacing":
         if include_hints:
-            from bore_relations import bore_relations
-            from bore_spacing_evidence import spacing_evidence
-            from edit import EPS, inspect_features
-            from planar_wall_evidence import planar_wall_evidence
+            from bore_spacing_evidence import planar_witnesses, unique_spacing_warning
+            from edit import EPS, _far_plate_datum, inspect_features
+            from bore_spacing_evidence import SpacingConflict
 
-            graph = bore_relations(shape, inspect_features(shape))
-            evidence = spacing_evidence(planar_wall_evidence(shape, graph), graph, obs, EPS)
+            features = inspect_features(shape)
+            evidence = planar_witnesses(shape, features, obs, EPS)
             obs["spacingWitnesses"] = evidence
             pairs = evidence["pairs"]
-            if pairs and not evidence["catalogTruncated"] and not any(p["matchesRequestedDistance"] for p in pairs):
+            far_conflict = False
+            if (obs.get("requestedFarAxis") and len(pairs) == 1
+                    and pairs[0]["matchesRequestedAxes"] and pairs[0]["matchesRequestedDistance"]):
+                try:
+                    _far_plate_datum(shape, features, obs, pairs, False)
+                except SpacingConflict:
+                    far_conflict = True
+            warning = unique_spacing_warning(evidence, obs, EPS, far_conflict=far_conflict)
+            if warning:
+                advisory = result("notEvaluated", warning["code"], warning["message"] +
+                                  " Target feasibility still requires verification.", observations=obs)
+                advisory["warnings"] = [warning]
+                return advisory
+            matches = [p for p in pairs if p["matchesRequestedAxes"] and p["matchesRequestedDistance"]]
+            if (evidence["catalogTruncated"] or not pairs
+                    or (len(pairs) > 1 and len(matches) != 1 and any(p["matchesRequestedDistance"] for p in pairs))):
+                return result("needsClarification", "BORE_PAIR_SOURCE_SPACING_CONFLICT",
+                              "Cannot identify one qualified pair from the measured spacing and axes. "
+                              "Confirm the source and pair before editing.",
+                              required=("originalSpacing", "sourceCoordinateFrame", "measuredFeatureIds"),
+                              observations=obs)
+            if not any(p["matchesRequestedDistance"] for p in pairs):
                 distances = ", ".join(format(d, ".8g") for d in sorted({p["centerSpacingMm"] for p in pairs})[:8])
                 return result("needsClarification", "BORE_PAIR_SOURCE_SPACING_CONFLICT",
                               f"No qualified planar through-bore pair matches the stated {obs['originalSpacingMm']:g} mm "

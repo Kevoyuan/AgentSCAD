@@ -1,3 +1,7 @@
+import { execFile } from "node:child_process";
+import os from "node:os";
+import { promisify } from "node:util";
+import { z } from "zod";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -226,4 +230,115 @@ export async function drawingExtrudeHandler(
     warnings,
     backend: currentBackend(),
   };
+}
+
+const drawingDiffReport = z.looseObject({
+  reportPath: z.string(),
+  contactSheetPath: z.string().nullable(),
+  advisoryOnly: z.literal(true),
+  includeHidden: z.boolean(),
+  views: z.array(z.looseObject({
+    name: z.string(),
+    verdict: z.enum(["MATCH", "WARN", "MISMATCH"]),
+    artifactPath: z.string(),
+  })).min(1),
+  summary: z.looseObject({
+    viewCount: z.number(),
+    matchCount: z.number(),
+    warnCount: z.number(),
+    mismatchCount: z.number(),
+    meanSilhouetteIou: z.number(),
+    meanEdgeF1_2Pct: z.number(),
+  }),
+});
+
+export type DrawingDiffResult = z.infer<typeof drawingDiffReport>;
+
+export async function drawingDiffHandler(
+  input: OperationInput<"drawing.diff">,
+  ctx: OperationContext,
+): Promise<OperationOutcome<DrawingDiffResult>> {
+  const drawing = await resolveWorkspacePath(ctx, input.drawingPath, { mustExist: true });
+  const model = await resolveWorkspacePath(ctx, input.modelPath, { mustExist: true });
+  const views = input.viewsPath && await resolveWorkspacePath(ctx, input.viewsPath, { mustExist: true });
+  const out = await resolveWorkspacePath(ctx, input.outputDirectory ??
+    path.join(path.dirname(model), path.parse(model).name + "-hlr-diff"));
+  if (!/\.(png|jpe?g|webp)$/i.test(drawing) || !/\.(step|stp|stl)$/i.test(model)) {
+    throw new AgentScadError({
+      code: "INVALID_INPUT", stage: "drawing", recoverable: true,
+      message: "Expected a PNG, JPEG or WebP drawing and a STEP, STP or STL model.",
+    });
+  }
+
+  const packed = typeof import.meta.dir === "string" && path.basename(import.meta.dir) === "dist";
+  const project = packed ? path.dirname(import.meta.dir) : typeof import.meta.dir === "string"
+    ? path.resolve(import.meta.dir, "../../../..") : process.cwd();
+  const python = process.env.AGENTSCAD_CAD_PYTHON ||
+    path.join(os.homedir(), ".local/share/agentscad/.agentscad/python/bin/python");
+  const script = path.join(project, packed ? "runtime/step" : "bench/cadgenbench", "hlr_drawing_diff.py");
+  const args = [script, "--drawing", drawing, "--model", model, "--out", out];
+  if (input.viewBox) args.push("--view-box", input.viewBox.join(","));
+  if (input.regionBoxMm) args.push("--region-box", input.regionBoxMm.flat().join(","));
+  if (views) args.push("--views", views);
+  if (input.section) {
+    const { axis, positionMm, keepSide } = input.section;
+    const side = keepSide === undefined ? "" : keepSide === 1 ? ":+1" : ":-1";
+    args.push("--section", axis + "=" + positionMm + side);
+  }
+  if (input.orientation) {
+    const { viewDir, upDir } = input.orientation;
+    args.push("--orientation", viewDir.join(",") + ":" + upDir.join(","));
+  }
+  if (input.includeHidden === false) args.push("--no-hidden");
+  args.push("--json");
+
+  throwIfAborted(ctx);
+  try {
+    // Python writes directly into out. Reject links before it opens any output.
+    const entries = await fs.readdir(out, { withFileTypes: true }).catch(error => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    if (entries.some(entry => entry.isSymbolicLink() && /^(hlr_diff_report\.json|contact_sheet\.png|.*_diff\.png)$/i.test(entry.name))) {
+      throw new AgentScadError({
+        code: "CONFLICT", stage: "drawing", recoverable: true,
+        message: "Choose an output directory without symlinked drawing diff artifacts.",
+      });
+    }
+    const { stdout } = await promisify(execFile)(python, args, {
+      signal: ctx.signal, maxBuffer: 16 * 1024 * 1024, timeout: 180_000, encoding: "utf8",
+    });
+    const result = drawingDiffReport.parse(JSON.parse(stdout));
+    const images = result.views.map(view => view.artifactPath);
+    if (result.contactSheetPath) images.unshift(result.contactSheetPath);
+    const artifacts = [await artifactRefFor(ctx, "json", path.join(out, "hlr_diff_report.json"), "application/json")];
+    for (const image of images) {
+      const file = await resolveWorkspacePath(ctx, image, { mustExist: true });
+      if (path.dirname(file) !== out || !file.endsWith(".png")) throw new Error("Unexpected diff image path.");
+      artifacts.push(await artifactRefFor(ctx, "png", file, "image/png"));
+    }
+    const { matchCount, warnCount, mismatchCount } = result.summary;
+    return {
+      result, artifacts, backend: "none",
+      evidence: [{
+        id: "drawing:diff",
+        status: warnCount || mismatchCount ? "WARN" : "PASS",
+        reason: `${matchCount} matching views, ${warnCount} warnings, ${mismatchCount} mismatches.`,
+        scope: "Advisory projected pixel comparison only. Dimensions, fit and physical function remain unverified.",
+      }],
+    };
+  } catch (error) {
+    throwIfAborted(ctx);
+    if (error instanceof AgentScadError) throw error;
+    const failure = error as Error & { code?: string | number; stderr?: string; killed?: boolean };
+    const missing = failure.code === "ENOENT" && "syscall" in failure && String(failure.syscall).startsWith("spawn");
+    throw new AgentScadError({
+      code: missing ? "MISSING_DEPENDENCY" : failure.killed ? "TIMEOUT" :
+        failure.code === 2 ? "INVALID_INPUT" : "CHECKER_FAILED",
+      stage: "drawing", recoverable: true, cause: error,
+      message: missing ? "CAD Python unavailable. Set AGENTSCAD_CAD_PYTHON." :
+        failure.killed ? "Drawing comparison timed out." :
+        "Drawing comparison failed: " + (failure.stderr?.trim() || failure.message).slice(-2000),
+    });
+  }
 }

@@ -8,6 +8,7 @@ import {
   type AgentScadResponse,
   type OperationName,
 } from "@/lib/core/contracts";
+import { OPERATION_SCOPES } from "@/lib/core/auth/scopes";
 import { runOperation } from "@/lib/core/run-operation";
 import { resolveWorkspacePath } from "@/lib/core/workspace/paths";
 import { readEngineVersion } from "@/lib/core/runtime/operations";
@@ -38,6 +39,7 @@ export const TOOL_NAMES: Partial<Record<OperationName, string>> = {
   "rebuild": "cad_rebuild",
   "export": "cad_export",
   "drawing.inspect": "cad_drawing_inspect",
+  "drawing.diff": "cad_drawing_diff",
   "drawing.extrude": "cad_drawing_extrude",
   "assembly.inspect": "cad_inspect_assembly",
   "assembly.verify": "cad_verify_assembly",
@@ -146,6 +148,7 @@ export const PROFILES: Record<string, OperationName[]> = {
     "rebuild",
     "export",
     "drawing.inspect",
+    "drawing.diff",
     "drawing.extrude",
   ],
   verification: [
@@ -158,6 +161,7 @@ export const PROFILES: Record<string, OperationName[]> = {
     "validate",
     "export",
     "drawing.inspect",
+    "drawing.diff",
     "drawing.extrude",
     "assembly.inspect",
     "assembly.verify",
@@ -246,7 +250,7 @@ export function profileOperations(profile: string): OperationName[] {
 
 export function stdioOperations(profile: string): OperationName[] {
   if (profile !== "cad-import" && profile !== "cad-import-thin") return profileOperations(profile);
-  return [...PROFILES.core, "drawing.inspect", "drawing.extrude", ...Object.keys(importTools) as OperationName[]];
+  return [...PROFILES.core, "drawing.inspect", "drawing.diff", "drawing.extrude", ...Object.keys(importTools) as OperationName[]];
 }
 
 export function toolResult(response: AgentScadResponse<unknown>) {
@@ -276,6 +280,9 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
 
   const thin = options.profile === "cad-import-thin";
   for (const operation of operations) {
+    // Remote callers supply a token-filtered list. An absent scope entry must
+    // never grant the same access as an explicitly public operation.
+    if (options.operations && !Object.hasOwn(OPERATION_SCOPES, operation)) continue;
     const localImport = (options.profile === "cad-import" || thin) && Object.hasOwn(importTools, operation);
     const toolName = localImport ? importTools[operation as keyof typeof importTools] : TOOL_NAMES[operation];
     if (!toolName) continue;

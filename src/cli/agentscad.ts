@@ -35,6 +35,7 @@ const BOOLEAN_FLAGS = new Set([
   "vision",
   "no-repair",
   "no-preview",
+  "no-hidden",
   "material-self-check",
   "circular-transitions",
   "keep-review",
@@ -100,6 +101,34 @@ function flagList(args: Args, name: string): string[] {
 
 function has(args: Args, name: string): boolean {
   return args.flags[name] !== undefined;
+}
+
+function drawingNumbers(raw: string, count: number, option: string): number[] {
+  const values = raw.split(",").map(value => value.trim());
+  if (values.length !== count || values.some(value =>
+    !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(Number(value)))) {
+    throw new UsageError(option + " expects " + count + " finite numeric components.");
+  }
+  return values.map(Number);
+}
+
+function drawingSection(raw: string) {
+  const match = /^([xyz])=([^:]+)(?::([+-]1))?$/i.exec(raw);
+  if (!match) throw new UsageError("--section expects axis=pos[:+1|-1].");
+  return {
+    axis: match[1].toUpperCase(),
+    positionMm: drawingNumbers(match[2], 1, "--section")[0],
+    ...(match[3] ? { keepSide: Number(match[3]) } : {}),
+  };
+}
+
+function drawingOrientation(raw: string) {
+  const vectors = raw.split(":");
+  if (vectors.length !== 2) throw new UsageError("--orientation expects vx,vy,vz:ux,uy,uz.");
+  return {
+    viewDir: drawingNumbers(vectors[0], 3, "--orientation"),
+    upDir: drawingNumbers(vectors[1], 3, "--orientation"),
+  };
 }
 
 function numberFlag(args: Args, name: string): number | undefined {
@@ -404,7 +433,28 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           repair:!has(args,"no-repair"),
         }};
       }
-      const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude)");
+      const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude | diff)");
+      if (sub === "diff") {
+        const box = flag(args, "view-box");
+        const region = flag(args, "region-box");
+        const bounds = region === undefined ? undefined : drawingNumbers(region, 6, "--region-box");
+        const section = flag(args, "section");
+        const orientation = flag(args, "orientation");
+        return {
+          operation: "drawing.diff",
+          input: {
+            drawingPath: requirePositional(args, 2, "a drawing image"),
+            modelPath: requirePositional(args, 3, "a STEP or STL model"),
+            outputDirectory: flag(args, "out"),
+            viewsPath: flag(args, "views"),
+            regionBoxMm: bounds && [bounds.slice(0, 3), bounds.slice(3)],
+            viewBox: box === undefined ? undefined : drawingNumbers(box, 4, "--view-box"),
+            section: section === undefined ? undefined : drawingSection(section),
+            orientation: orientation === undefined ? undefined : drawingOrientation(orientation),
+            includeHidden: !has(args, "no-hidden"),
+          },
+        };
+      }
       if (sub === "inspect") {
         return {
           operation: "drawing.inspect",
@@ -441,7 +491,7 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           },
         };
       }
-      throw new UsageError("Unknown subcommand: drawing " + sub + ".");
+      throw new UsageError("Unknown subcommand: drawing " + sub + ". Choose inspect, interpret, build, extrude or diff.");
     }
     case "export": {
       const formats = flagList(args, "format").flatMap((entry) => entry.split(",")).map((item) => item.trim()).filter(Boolean);

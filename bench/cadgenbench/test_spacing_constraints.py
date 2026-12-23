@@ -102,11 +102,15 @@ class SpacingConstraintTest(unittest.TestCase):
             self.rejected(text=text + " Keep the left hole fixed.")
             self.assertTrue((self.root / "ambiguous.json").exists())
 
-    def test_far_end_needs_a_unique_positive_plate_end_and_no_other_rows(self):
+    def test_far_end_requires_unique_pair_when_datum_conflicts(self):
         far = REQUEST.replace("X axis.", "X axis at the far end of the part in the Y direction.")
         nearer = plate(y=8) - Pos(-12, 30, 0)*Cylinder(2.5, 10) - Pos(12, 30, 0)*Cylinder(2.5, 10)
         two_rows = plate() - Pos(-10, -5, 0)*Cylinder(2.5, 10) - Pos(10, -5, 0)*Cylinder(2.5, 10)
-        for geometry in (plate(y=-30), nearer, two_rows):
+        self.source(plate(y=-30))
+        report = self.apply(text=far)
+        self.assertEqual(report["warnings"][0]["code"], "BORE_PAIR_SOURCE_MISMATCH_UNIQUE_MATCH")
+        self.assert_shape(plate((-15, 15), y=-30))
+        for geometry in (nearer, two_rows):
             self.source(geometry)
             with patch("edit_vision.select") as select, self.assertRaises(ValueError):
                 edit(self.path, far, self.root, "fixture", self.root / "cache")

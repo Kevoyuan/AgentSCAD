@@ -64,10 +64,11 @@ class VisionTest(unittest.TestCase):
         self.assertFalse((self.root / "wrong/output.step").exists())
 
     @patch("edit_vision.subprocess.run")
-    def test_spacing_mismatch(self, call):
+    def test_multiple_pair_spacing_mismatch(self, call):
         export_step(
             Box(60, 40, 10)
             - Pos(-12, 0, 0) * Cylinder(3, 20)
+            - Cylinder(3, 20)
             - Pos(12, 0, 0) * Cylinder(3, 20),
             self.source,
         )

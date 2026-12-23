@@ -16,7 +16,7 @@ def unmapped_preview_faces(part):
             or not mesh.NbTriangles()]
 
 
-def mesh_preview_once(path, preview):
+def remesh_preview(path, preview):
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.BRepTools import BRepTools
     from OCP.IMeshTools import IMeshTools_Parameters
@@ -25,19 +25,22 @@ def mesh_preview_once(path, preview):
     from build123d import import_step
 
     part = import_step(path)
-    # OCCT triangulation is a derived preview cache; discard it without
-    # changing any B-rep surfaces, tolerances, faces or the original STEP.
-    BRepTools.Clean_s(part.wrapped)
+    # All attempts share the parent's single killable worker deadline.
     params = IMeshTools_Parameters()
     params.Relative = False
-    params.Deflection = 0.01
     params.Angle = 0.3
     params.MinSize = 0.0001
     params.InParallel = False
-    mesh = BRepMesh_IncrementalMesh(part.wrapped, params)
-    status = mesh.GetStatusFlags()
-    missing = unmapped_preview_faces(part)
-    if missing:
+    for deflection in (0.010, 0.009, 0.011):
+        # Discard only derived triangulation, including any partial result.
+        BRepTools.Clean_s(part.wrapped)
+        params.Deflection = deflection
+        mesh = BRepMesh_IncrementalMesh(part.wrapped, params)
+        status = mesh.GetStatusFlags()
+        missing = unmapped_preview_faces(part)
+        if not missing:
+            break
+    else:
         raise ValueError(f"STEP_UNMESHED_FACE: face #{missing[0]} has no preview triangles after remesh")
     if not mesh.IsDone() or status:
         raise ValueError(f"STEP_PREVIEW_FAILED: native remesh reported status {status}")
@@ -235,7 +238,7 @@ def host_build(root, image, host):
     (root / "summary.json").write_text(json.dumps(summary, indent=2))
 
 
-def inspect_source_status(source, valid, solid_count):
+def inspect_source_status(source, valid, solid_count, *, repaired=False, repair_summary=None):
     """Report source facts only; an acceptable source is not a verified edit.
 
     The high-level importer can return a kernel-valid empty compound even
@@ -246,6 +249,12 @@ def inspect_source_status(source, valid, solid_count):
     from OCP.STEPControl import STEPControl_Reader
 
     read = STEPControl_Reader().ReadFile(str(source))
+    if repaired:
+        return {
+            "status": "repairedSingleSolid", "readStatus": read.name, "kernelValid": True,
+            "solidCount": solid_count, "eligibleForSingleSolidEdit": True,
+            "sourceRepaired": True, "repairSummary": repair_summary,
+        }
     if read != IFSelect_RetDone:
         status = "parseFailed"
     elif solid_count == 0:
@@ -310,6 +319,17 @@ def workspace(root, *, native_runner=None):
         valid = shape.is_valid
         solid_count = len(shape.solids())
         source_status = inspect_source_status(source, valid, solid_count)
+        if source_status["status"] == "invalidSolid":
+            from source_repair import repair_single_solid_source
+
+            repaired_shape, report = repair_single_solid_source(shape)
+            if repaired_shape is not None:
+                shape = repaired_shape
+                valid = True
+                solid_count = len(shape.solids())
+                source_status = inspect_source_status(
+                    source, True, solid_count, repaired=True, repair_summary=report,
+                )
         digest = initial_digest or sha256_file(source)
         if config.get("circularTransitions") is True:
             if (config.get("stepPlan") is not None or config.get("text") or config.get("materialSelfCheck")
@@ -485,6 +505,8 @@ def workspace(root, *, native_runner=None):
     shutil.copyfile(step, root / "model.step")
     summary["validity"] = "Local STEP readback"
     if editing:
+        if "sourceRepair" in summary["diagnostics"]:
+            summary["sourceRepair"] = summary["diagnostics"]["sourceRepair"]
         preview_state = summary["diagnostics"].get("stepReadbackGate", {}).get("previewMeshing", {})
         if args.step_preview and preview_state.get("status") == "ready":
             shutil.copyfile(root / "work/input/output.preview.stl", root / "model.stl")
@@ -507,7 +529,7 @@ def workspace(root, *, native_runner=None):
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--remesh-preview":
-        print(json.dumps(mesh_preview_once(Path(sys.argv[2]), Path(sys.argv[3]))))
+        print(json.dumps(remesh_preview(Path(sys.argv[2]), Path(sys.argv[3]))))
     elif len(sys.argv) == 3 and sys.argv[1] == "--step-preview-only":
         print(json.dumps(step_preview_mesh(Path(sys.argv[2]))))
     elif len(sys.argv) == 3 and sys.argv[1] == "--step-without-preview":

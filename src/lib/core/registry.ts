@@ -2,6 +2,7 @@ import type { OperationName } from "./contracts";
 import type { OperationHandler } from "./handler";
 import {
   compileHandler,
+  drawingDiffHandler,
   drawingExtrudeHandler,
   drawingInspectHandler,
   drawingInterpretHandler,
@@ -44,6 +45,7 @@ const DIRECT_HANDLERS: Partial<Record<OperationName, OperationHandler>> = {
   "step.edit": localImport("step.edit"),
   "drawing.build": localImport("drawing.build"),
   "drawing.inspect": drawingInspectHandler,
+  "drawing.diff": drawingDiffHandler,
   "drawing.extrude": drawingExtrudeHandler,
 };
 

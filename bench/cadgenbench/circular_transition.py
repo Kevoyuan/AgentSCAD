@@ -7,8 +7,10 @@ the requested serialized trim, and both directed material changes.
 from collections import defaultdict
 from dataclasses import dataclass
 import math
+import os
+import tempfile
 
-from build123d import Axis, Compound, Edge, Face, GeomType, Solid, Vector, Wire
+from build123d import Axis, Compound, Edge, Face, GeomType, Plane, Solid, Vector, Wire, export_step, import_step
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
@@ -416,7 +418,88 @@ def verify_dimensions(candidate,op,corners):
                          "The sharp rim does not meet the two locked original supports.",CircularTransitionMismatch)
 
 
-def verify_material(original,after,regions,mark,*,cut,mass):
+def _edit_bounds(regions):
+    boxes = [r.rect.bounding_box() for r in regions]
+    width = max(max(c.radial_width, c.axial_width, *map(abs, _profile_size(c.target)))
+                for c in (r.corner for r in regions))
+    pad = max(2., 2. * width)
+    lo = [min(values) - pad for values in zip(*(b.min for b in boxes))]
+    hi = [max(values) + pad for values in zip(*(b.max for b in boxes))]
+    return lo, hi
+
+
+def _exterior_faces(shape, lo, hi):
+    _require(len(shape.solids()) == 1 and len(shape.shells()) == 1,
+             "Exterior proof requires one solid with one shell.", CircularTransitionMismatch)
+    faces = []
+    for face in shape.faces():
+        bounds = face.bounding_box()
+        low, high = tuple(bounds.min), tuple(bounds.max)
+        if any(b < l or a > h for a, b, l, h in zip(low, high, lo, hi)):
+            faces.append((str(face.geom_type), face.area, (*face.center(), *low, *high)))
+    return faces
+
+
+def _face_matches(left, right):
+    kind, area, coords = left
+    other_kind, other_area, other_coords = right
+    return (kind == other_kind
+            and abs(area - other_area) <= max(.001, 1e-5 * max(abs(area), abs(other_area)))
+            and all(abs(x - y) <= .001 for x, y in zip(coords, other_coords)))
+
+
+def _verify_exterior(source, result, lo, hi):
+    before = _exterior_faces(source, lo, hi)
+    after = _exterior_faces(result, lo, hi)
+    _require(before and len(before) == len(after),
+             "Exterior faces are absent or their count changed.", CircularTransitionMismatch)
+
+    # Overlapping tolerances can require reassigning an earlier match.
+    matches = [[j for j, other in enumerate(after) if _face_matches(face, other)]
+               for face in before]
+    owner = {}
+
+    def assign(i, seen):
+        for j in matches[i]:
+            if j in seen:
+                continue
+            seen.add(j)
+            if j not in owner or assign(owner[j], seen):
+                owner[j] = i
+                return True
+        return False
+
+    _require(all(assign(i, set()) for i in range(len(before))),
+             "Exterior face geometry changed.", CircularTransitionMismatch)
+    return len(before)
+
+
+def _verify_material_local_box(original, after, regions, candidate, common, cut, mass, compare):
+    lo, hi = _edit_bounds(regions)
+    box = Solid.make_box(*(h - l for l, h in zip(lo, hi)), plane=Plane(origin=tuple(lo)))
+    local_original = common(original, box)
+    local_after = common(after, box)
+    report = compare(cut(local_after, local_original), cut(local_original, local_after))
+    exterior_count = _verify_exterior(original, candidate, lo, hi)
+
+    with tempfile.NamedTemporaryFile(suffix=".step", delete=False) as tmp:
+        path = tmp.name
+    try:
+        export_step(original, path)
+        orig_rt = import_step(path)
+    finally:
+        os.unlink(path)
+    roundtrip_count = _verify_exterior(orig_rt, after, lo, hi)
+    local_net = report["addedMm3"] - report["removedMm3"]
+    error = abs((mass(after) - mass(orig_rt)) - local_net)
+    _require(error <= max(.1, 1e-4 * max(abs(local_net), 1.)),
+             "STEP roundtrip mass balance failed.", CircularTransitionMismatch)
+    return {**report, "verification": "local-edit-box-and-noop-roundtrip-exterior",
+            "unchangedExteriorFaces": exterior_count, "roundtripExteriorFaces": roundtrip_count,
+            "roundtripMassBalanceErrorMm3": error, "localEditBoxMm": [lo, hi]}
+
+
+def verify_material(original,after,regions,mark,*,cut,mass,common=None,candidate=None,inconclusive_exc=()):
     expected_add,expected_remove=[],[]
     for region in regions:
         old,new=region.original,region.target
@@ -425,10 +508,45 @@ def verify_material(original,after,regions,mark,*,cut,mass):
         add,remove=(former_only,latter_only) if region.corner.quadrant<0 else (latter_only,former_only)
         expected_add.extend(add.solids() if add is not None else [])
         expected_remove.extend(remove.solids() if remove is not None else [])
+
+    def compare(actual_add, actual_remove):
+        return _compare_material(actual_add, actual_remove, expected_add, expected_remove,
+                                 regions, mark, cut, mass)
+
+    fallback_errors = ()
+    if common is not None and candidate is not None and inconclusive_exc:
+        fallback_errors = inconclusive_exc
     mark("circular_transition_directed_addition")
-    actual_add=cut(after,original)
-    mark("circular_transition_directed_removal")
-    actual_remove=cut(original,after)
+    try:
+        actual_add=cut(after,original)
+        mark("circular_transition_directed_removal")
+        actual_remove=cut(original,after)
+    except fallback_errors:
+        return _verify_material_local_box(original, after, regions, candidate, common, cut, mass, compare)
+    return compare(actual_add, actual_remove)
+
+
+def _fuzzy_cut(left, right, fuzzy=1e-5):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+
+    args, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
+    args.Append(left.wrapped)
+    tools.Append(right.wrapped)
+    op = BRepAlgoAPI_Cut()
+    op.SetArguments(args)
+    op.SetTools(tools)
+    op.SetNonDestructive(True)
+    op.SetFuzzyValue(fuzzy)
+    op.Build()
+    _require(op.IsDone() and not op.Shape().IsNull(),
+             "Fuzzy verification cut did not yield a shape.", CircularTransitionMismatch)
+    result = Compound.cast(op.Shape())
+    _require(result.is_valid,
+             "Fuzzy verification cut yielded invalid geometry.", CircularTransitionMismatch)
+    return result
+
+
+def _compare_material(actual_add, actual_remove, expected_add, expected_remove, regions, mark, cut, mass):
     mark("circular_transition_relative_material")
     source_error=sum(r.canonical_error for r in regions)
     total=source_error
@@ -439,9 +557,18 @@ def verify_material(original,after,regions,mark,*,cut,mass):
             reference=Compound(expected)
             extra,missing=mass(cut(actual,reference)),mass(cut(reference,actual))
             nominal=mass(reference)
+            closure=abs(mass(actual)-(nominal+extra-missing))
+            if closure>_LIMIT:
+                # Retry solely when exact OCCT cut dropped a coincident solid
+                # and contradicted the closed volume balance.
+                f_extra=mass(_fuzzy_cut(actual,reference))
+                f_missing=mass(_fuzzy_cut(reference,actual))
+                f_closure=abs(mass(actual)-(nominal+f_extra-f_missing))
+                if f_closure<closure:
+                    extra,missing,closure=f_extra,f_missing,f_closure
         else:
             extra,missing,nominal=mass(actual),0.,0.
-        closure=abs(mass(actual)-(nominal+extra-missing))
+            closure=abs(mass(actual)-(nominal+extra-missing))
         report[name]={"actualMm3":mass(actual),"expectedMm3":nominal,"extraMm3":extra,
                       "missingMm3":missing,"closureErrorMm3":closure}
         total+=extra+missing+closure
