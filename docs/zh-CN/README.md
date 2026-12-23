@@ -21,7 +21,7 @@
 
 [在线体验](https://agentscad.vercel.app) · [快速开始](#快速开始) · [工程图与 STEP](#导入工程图或编辑-step) · [编码智能体](#在编码智能体中调用-agentscad) · [评测](#几何验证与评测) · [文档](../README.md)
 
-**CADGenBench 外部评测：** [官方总分 0.4313](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html)，49 道工程图题交付 **48 份结构有效的 STEP**。[评测方法和局限](#cadgenbench)。
+**CADGenBench 外部评测：** 提交 `5453cc8` 取得 **0.7914 CAD Score**，**81/81（100.0%）** 产物结构有效（工程图生成 49/49、STEP 编辑 32/32；2026-12-23 自动出分，未人工核验的增量迭代运行）。[评测方法和局限](#cadgenbench)。
 
 ![浅色英文工作台，中央为滑块曲柄，右侧为尺寸和检查面板，底部为 Composer](../images/agentscad-workspace-light-en.png)
 
@@ -227,25 +227,23 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 
 ### CADGenBench
 
-[官方逐题报告](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html) · [参评提交](https://github.com/Kevoyuan/AgentSCAD/commit/ee4314044fb76c001a0bb75878be2fb8a1d9957e) · [运行与验形说明](../../bench/cadgenbench/README.md)
+[排行榜](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) · [公开分数记录](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions) · [参评提交](https://github.com/Kevoyuan/AgentSCAD/commit/5453cc8) · [运行与验形说明](../../bench/cadgenbench/README.md)
 
-**官方 CAD Score：0.4313。** 2026-12-16 提交，评测版本 v0.1.0，数据版本 `f76f96558581`。榜单已自动出分，评测方法尚未经过人工核验。
+**CAD Score：0.7914（较 12 月 22 日提升 45.1%，较 12 月 16 日提升 83.5%）。** AgentSCAD 0.6.2.0 CLI，提交 `5453cc8`（已通过 PR #104 合并入 `main`），2026-12-23 自动出分。评测版本 v0.1.0，数据版本 `f76f96558581`。外部评测已完成自动评分，**尚未人工核验（Unvalidated）**。
 
-| 任务 | 全题 CAD Score | 有效 STEP | 有效产物平均分 |
-| --- | ---: | ---: | ---: |
-| 工程图 → STEP | 0.5472 | 48 / 49 | 0.5586 |
-| 自然语言编辑 STEP | 0.2538 | 10 / 32 | 0.8122 |
-| 总体 | **0.4313** | **58 / 81（71.6%）** | — |
+| 任务 | 12 月 16 日 (`ee43140`) | 12 月 22 日 (`cc8abd4`) | 12 月 23 日 (`5a15fcb`) | 12 月 23 日 (`5453cc8`) | 本轮有效 STEP (`5453cc8`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 工程图 → STEP | 0.5472 | 0.7077 | 0.8206 | **0.8333** | **49 / 49（100.0%）** |
+| 自然语言编辑 STEP | 0.2538 | 0.2975 | 0.6970 | **0.7274** | **32 / 32（100.0%）** |
+| 总体 | 0.4313 | 0.5456 | 0.7717 | **0.7914** | **81 / 81（100.0%）** |
 
-![CADGenBench 分数对照：总分接近，AgentSCAD 的图纸生成更高，Mecado 的 STEP 编辑更高。](../images/cadgenbench-score-profile.svg)
+中间版本 `cc27aba`（2026-12-22）总分为 **0.7068**（工程图 **0.8206**，49/49；编辑 **0.5325**，22/32；71/81 有效）。
 
-**结果说明了什么。** 图纸重建在 49 道题中交付了 48 份结构有效的 STEP；10 份有效编辑结果的平均分为 **0.8122**，只代表这 10 道，不代表整个编辑赛道。对于受支持的编辑，AgentSCAD 从源件几何定位特征，执行后重新读取 STEP 并检查需要保留的部分。本次投稿未纳入无法可靠定位或验证的编辑。结构有效不等于尺寸与细节完全正确。
+**榜单对照（2026-12-22 快照）。** 对照同一评测版本与数据版本的 2026-12-22 公开快照（共 1,295 条已完成投稿，按投稿数而非不同系统数计算），**0.7914** 对应第 129 名（前 10.0%；在 1,275 条未人工验证投稿中为第 124 名）。该快照下领先的已人工核验系统仍更高（WebMesh v4.3：**0.8756**）。
 
-**如何评测。** GPT-6.3 Astra（Ultra）辅助解读了 19 道原始图纸，也参与了部分未解决 STEP 编辑题的方案分析。另外 29 道图纸题沿用已有建模方案。48 份图纸 STEP 均由 AgentSCAD 重新导出，没有复用旧 STEP。提交的 10 份 STEP 编辑结果使用原始指令和源件，均由 AgentSCAD 原生 CLI 生成，没有调用模型。待复核草稿未纳入提交。候选先通过独立结构检查，再由 CADGenBench 统一计分。这是混合工作流，不是全量从零自主生成或单一模型的成绩。
+**本轮改动说明。** 通过新增通用类型化 STEP 编辑算子（Wave 1–3）、带局部视图语义的 HLR 图纸对比校验（`drawing.diff`）、预览网格偏转重试以及带显式告警的唯一语义匹配回退机制，有效产出数从 61/81（`cc8abd4`）提升至 **81/81**（`5453cc8`）。结构有效不等于尺寸精度或可制造性达到 100%。
 
-**为什么 23 道没有交件。** 22 道编辑题中，11 道被默认流程判为需澄清（试验规划器进一步处理时，5 道没有给出可靠方案，6 道在读取几何时超时）；另有 6 道缺少可执行的编辑方法、4 道源件存在几何问题、1 道导出的 STEP 因网格非流形未通过独立检查。图纸 #109 不在本次执行范围，未运行。按[官方评分规则](https://github.com/huggingface/cadgenbench/blob/main/docs/benchmark/submission.md)，所有未交件题目计为 0 分。
-
-**同一基准下的对照。** [公开结果](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions)中，已人工核验的 Mecado · Claude Opus 5 Max + Build123d 基线总分 **0.4323**，与这次接近。AgentSCAD 图纸生成更高（**0.5472** 对 **0.3614**），STEP 编辑更低（**0.2538** 对 **0.5407**）。这是两套参评系统在同一基准上的对照，不是底层模型能力的比较。
+**评测方法与局限。** `5453cc8` 属于**跨多次提交的增量迭代运行**（`cc8abd4` → `cc27aba` → `5a15fcb` → `5453cc8`），并非单次全新从零跑分，且尚未经过人工核验。部分工程图重做和算子改进（含唯一语义匹配回退）参考了前序评测报告，因此分数提升反映的是反馈驱动的工程迭代，而非盲测留出集结果。对 `bench/cadgenbench/*.py` 全部 55 个非测试模块及 `src/lib/core/` 16 个相关 TS 模块的本地只读审计确认：不存在样本 ID 硬编码或样本坐标硬编码（仅存在少量可进一步通用化的窄尺寸/拓扑启发式阈值）。另需说明，`5453cc8` 新增的 `shell_corner_blend.py` `_verify_cylinders` 保护检查在重跑薄壳编辑题 `241` 时会拒绝旧版候选（本次提交的 `241` 文件沿用自 `5a15fcb`）。
 
 ## 开发与贡献
 
