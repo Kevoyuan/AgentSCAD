@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="468" viewBox="0 0 900 468" role="img" aria-labelledby="prog-title prog-desc" lang="en" xml:lang="en">
-  <title id="prog-title">CADGenBench progression across five AgentSCAD submissions</title>
-  <desc id="prog-desc">All-case CAD Score on a zero-to-one scale (v0.1.0, data revision f76f96558581). ee43140 (Dec 16): overall 0.4313, drawing 0.5472, editing 0.2538, 58/81 valid. cc8abd4 (Dec 22): overall 0.5456, drawing 0.7077, editing 0.2975, 61/81 valid. cc27aba (Dec 22): overall 0.7068, drawing 0.8206, editing 0.5325, 71/81 valid. 5a15fcb (Dec 23): overall 0.7717, drawing 0.8206, editing 0.6970, 79/81 valid. 5453cc8 (Dec 23): overall 0.7914, drawing 0.8333, editing 0.7274, 81/81 valid. Reference line: WebMesh v4.3 validated 0.8756 (Dec 22 snapshot).</desc>
-  <rect x="0.5" y="0.5" width="899" height="467" rx="14" fill="#ffffff" stroke="#d7dfe8"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="480" viewBox="0 0 900 480" role="img" aria-labelledby="prog-title prog-desc" lang="en" xml:lang="en">
+  <title id="prog-title">CADGenBench score progression by AgentSCAD capability milestone</title>
+  <desc id="prog-desc">All-case CAD Score on a zero-to-one scale (v0.1.0, data revision f76f96558581). Baseline mixed workflow (Dec 16): overall 0.4313, drawing 0.5472, editing 0.2538, 58/81 valid. Offline CLI STEP runtime (Dec 22): overall 0.5456, drawing 0.7077, editing 0.2975, 61/81 valid. Typed operators and proof fallbacks (Dec 22): overall 0.7068, drawing 0.8206, editing 0.5325, 71/81 valid. Waves 1-3 and HLR diff (Dec 23): overall 0.7717, drawing 0.8206, editing 0.6970, 79/81 valid. ROI view semantics, HLR rebuilds and unique-match fallback (Dec 23): overall 0.7914, drawing 0.8333, editing 0.7274, 81/81 valid. Reference line: WebMesh v4.3 validated 0.8756 (Dec 22 snapshot).</desc>
+  <rect x="0.5" y="0.5" width="899" height="479" rx="14" fill="#ffffff" stroke="#d7dfe8"/>
   <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
     <text x="32" y="44" font-size="25" font-weight="700" fill="#152538">CADGenBench score progression</text>
     <text x="32" y="67" font-size="14" fill="#51657a">All-case CAD Score (0–1) · v0.1.0 · data revision f76f96558581 · automatically scored, unvalidated</text>
@@ -18,79 +18,79 @@
     </g>
 
     <g aria-hidden="true">
-      <line x1="62" y1="368.0" x2="868" y2="368.0" stroke="#9fb0c2" stroke-width="1"/>
-      <text x="52" y="372.5" text-anchor="end" font-size="12.5" fill="#51657a">0</text>
-      <line x1="62" y1="308.0" x2="868" y2="308.0" stroke="#e0e7ef" stroke-width="1"/>
-      <text x="52" y="312.5" text-anchor="end" font-size="12.5" fill="#51657a">0.25</text>
-      <line x1="62" y1="248.0" x2="868" y2="248.0" stroke="#e0e7ef" stroke-width="1"/>
-      <text x="52" y="252.5" text-anchor="end" font-size="12.5" fill="#51657a">0.50</text>
-      <line x1="62" y1="188.0" x2="868" y2="188.0" stroke="#e0e7ef" stroke-width="1"/>
-      <text x="52" y="192.5" text-anchor="end" font-size="12.5" fill="#51657a">0.75</text>
+      <line x1="62" y1="366.0" x2="868" y2="366.0" stroke="#9fb0c2" stroke-width="1"/>
+      <text x="52" y="370.5" text-anchor="end" font-size="12.5" fill="#51657a">0</text>
+      <line x1="62" y1="306.5" x2="868" y2="306.5" stroke="#e0e7ef" stroke-width="1"/>
+      <text x="52" y="311.0" text-anchor="end" font-size="12.5" fill="#51657a">0.25</text>
+      <line x1="62" y1="247.0" x2="868" y2="247.0" stroke="#e0e7ef" stroke-width="1"/>
+      <text x="52" y="251.5" text-anchor="end" font-size="12.5" fill="#51657a">0.50</text>
+      <line x1="62" y1="187.5" x2="868" y2="187.5" stroke="#e0e7ef" stroke-width="1"/>
+      <text x="52" y="192.0" text-anchor="end" font-size="12.5" fill="#51657a">0.75</text>
       <line x1="62" y1="128.0" x2="868" y2="128.0" stroke="#e0e7ef" stroke-width="1"/>
       <text x="52" y="132.5" text-anchor="end" font-size="12.5" fill="#51657a">1.0</text>
     </g>
 
-    <line x1="62" y1="157.9" x2="868" y2="157.9" stroke="#4a466c" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.88"/>
-    <rect x="70" y="134.9" width="318" height="19" rx="4" fill="#f3f2f8"/>
-    <text x="78" y="148.4" font-size="11.5" font-weight="600" fill="#4a466c">WebMesh v4.3 · validated (0.8756, Dec 22 snapshot)</text>
+    <line x1="62" y1="157.6" x2="868" y2="157.6" stroke="#4a466c" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.88"/>
+    <rect x="70" y="134.6" width="318" height="19" rx="4" fill="#f3f2f8"/>
+    <text x="78" y="148.1" font-size="11.5" font-weight="600" fill="#4a466c">WebMesh v4.3 · validated (0.8756, Dec 22 snapshot)</text>
 
     <g>
-      <rect x="86.6" y="264.5" width="34" height="103.5" rx="4" fill="#075a66" data-value="0.4313"/>
-      <text x="103.6" y="280.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.43</text>
-      <rect x="125.6" y="236.7" width="34" height="131.3" rx="4" fill="#3d8597" data-value="0.5472"/>
-      <text x="142.6" y="252.7" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.55</text>
-      <rect x="164.6" y="307.1" width="34" height="60.9" rx="4" fill="#d46b27" data-value="0.2538"/>
-      <text x="181.6" y="323.1" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.25</text>
-      <rect x="247.8" y="237.1" width="34" height="130.9" rx="4" fill="#075a66" data-value="0.5456"/>
-      <text x="264.8" y="253.1" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.55</text>
-      <rect x="286.8" y="198.2" width="34" height="169.8" rx="4" fill="#3d8597" data-value="0.7077"/>
-      <text x="303.8" y="214.2" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.71</text>
-      <rect x="325.8" y="296.6" width="34" height="71.4" rx="4" fill="#d46b27" data-value="0.2975"/>
-      <text x="342.8" y="312.6" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.30</text>
-      <rect x="409.0" y="198.4" width="34" height="169.6" rx="4" fill="#075a66" data-value="0.7068"/>
-      <text x="426.0" y="214.4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.71</text>
-      <rect x="448.0" y="171.1" width="34" height="196.9" rx="4" fill="#3d8597" data-value="0.8206"/>
-      <text x="465.0" y="187.1" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.82</text>
-      <rect x="487.0" y="240.2" width="34" height="127.8" rx="4" fill="#d46b27" data-value="0.5325"/>
-      <text x="504.0" y="256.2" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.53</text>
-      <rect x="570.2" y="182.8" width="34" height="185.2" rx="4" fill="#075a66" data-value="0.7717"/>
-      <text x="587.2" y="198.8" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.77</text>
-      <rect x="609.2" y="171.1" width="34" height="196.9" rx="4" fill="#3d8597" data-value="0.8206"/>
-      <text x="626.2" y="187.1" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.82</text>
-      <rect x="648.2" y="200.7" width="34" height="167.3" rx="4" fill="#d46b27" data-value="0.6970"/>
-      <text x="665.2" y="216.7" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.70</text>
-      <rect x="731.4" y="178.1" width="34" height="189.9" rx="4" fill="#075a66" data-value="0.7914"/>
-      <text x="748.4" y="194.1" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.79</text>
-      <rect x="770.4" y="168.0" width="34" height="200.0" rx="4" fill="#3d8597" data-value="0.8333"/>
-      <text x="787.4" y="184.0" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.83</text>
-      <rect x="809.4" y="193.4" width="34" height="174.6" rx="4" fill="#d46b27" data-value="0.7274"/>
-      <text x="826.4" y="209.4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.73</text>
+      <rect x="86.6" y="263.4" width="34" height="102.6" rx="4" fill="#075a66" data-value="0.4313"/>
+      <text x="103.6" y="279.4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.43</text>
+      <rect x="125.6" y="235.8" width="34" height="130.2" rx="4" fill="#3d8597" data-value="0.5472"/>
+      <text x="142.6" y="251.8" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.55</text>
+      <rect x="164.6" y="305.6" width="34" height="60.4" rx="4" fill="#d46b27" data-value="0.2538"/>
+      <text x="181.6" y="321.6" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.25</text>
+      <rect x="247.8" y="236.1" width="34" height="129.9" rx="4" fill="#075a66" data-value="0.5456"/>
+      <text x="264.8" y="252.1" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.55</text>
+      <rect x="286.8" y="197.6" width="34" height="168.4" rx="4" fill="#3d8597" data-value="0.7077"/>
+      <text x="303.8" y="213.6" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.71</text>
+      <rect x="325.8" y="295.2" width="34" height="70.8" rx="4" fill="#d46b27" data-value="0.2975"/>
+      <text x="342.8" y="311.2" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.30</text>
+      <rect x="409.0" y="197.8" width="34" height="168.2" rx="4" fill="#075a66" data-value="0.7068"/>
+      <text x="426.0" y="213.8" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.71</text>
+      <rect x="448.0" y="170.7" width="34" height="195.3" rx="4" fill="#3d8597" data-value="0.8206"/>
+      <text x="465.0" y="186.7" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.82</text>
+      <rect x="487.0" y="239.3" width="34" height="126.7" rx="4" fill="#d46b27" data-value="0.5325"/>
+      <text x="504.0" y="255.3" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.53</text>
+      <rect x="570.2" y="182.3" width="34" height="183.7" rx="4" fill="#075a66" data-value="0.7717"/>
+      <text x="587.2" y="198.3" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.77</text>
+      <rect x="609.2" y="170.7" width="34" height="195.3" rx="4" fill="#3d8597" data-value="0.8206"/>
+      <text x="626.2" y="186.7" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.82</text>
+      <rect x="648.2" y="200.1" width="34" height="165.9" rx="4" fill="#d46b27" data-value="0.6970"/>
+      <text x="665.2" y="216.1" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.70</text>
+      <rect x="731.4" y="177.6" width="34" height="188.4" rx="4" fill="#075a66" data-value="0.7914"/>
+      <text x="748.4" y="193.6" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.79</text>
+      <rect x="770.4" y="167.7" width="34" height="198.3" rx="4" fill="#3d8597" data-value="0.8333"/>
+      <text x="787.4" y="183.7" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.83</text>
+      <rect x="809.4" y="192.9" width="34" height="173.1" rx="4" fill="#d46b27" data-value="0.7274"/>
+      <text x="826.4" y="208.9" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff" font-variant-numeric="tabular-nums">0.73</text>
     </g>
 
     <g>
-      <text x="142.6" y="389.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">ee43140</text>
-      <text x="142.6" y="405.0" text-anchor="middle" font-size="11.5" fill="#5b6f84">Dec 16</text>
-      <rect x="109.6" y="412.0" width="66" height="19" rx="9.5" fill="#eef3f7"/>
-      <text x="142.6" y="425.5" text-anchor="middle" font-size="11" font-weight="700" fill="#465a70">58/81</text>
-      <text x="303.8" y="389.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">cc8abd4</text>
-      <text x="303.8" y="405.0" text-anchor="middle" font-size="11.5" fill="#5b6f84">Dec 22</text>
-      <rect x="270.8" y="412.0" width="66" height="19" rx="9.5" fill="#eef3f7"/>
-      <text x="303.8" y="425.5" text-anchor="middle" font-size="11" font-weight="700" fill="#465a70">61/81</text>
-      <text x="465.0" y="389.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">cc27aba</text>
-      <text x="465.0" y="405.0" text-anchor="middle" font-size="11.5" fill="#5b6f84">Dec 22</text>
-      <rect x="432.0" y="412.0" width="66" height="19" rx="9.5" fill="#eef3f7"/>
-      <text x="465.0" y="425.5" text-anchor="middle" font-size="11" font-weight="700" fill="#465a70">71/81</text>
-      <text x="626.2" y="389.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">5a15fcb</text>
-      <text x="626.2" y="405.0" text-anchor="middle" font-size="11.5" fill="#5b6f84">Dec 23</text>
-      <rect x="593.2" y="412.0" width="66" height="19" rx="9.5" fill="#eef3f7"/>
-      <text x="626.2" y="425.5" text-anchor="middle" font-size="11" font-weight="700" fill="#465a70">79/81</text>
-      <text x="787.4" y="389.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">5453cc8</text>
-      <text x="787.4" y="405.0" text-anchor="middle" font-size="11.5" fill="#5b6f84">Dec 23</text>
-      <rect x="754.4" y="412.0" width="66" height="19" rx="9.5" fill="#dff2ef"/>
-      <text x="787.4" y="425.5" text-anchor="middle" font-size="11" font-weight="700" fill="#075a66">81/81</text>
+      <text x="142.6" y="387.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">Baseline</text>
+      <text x="142.6" y="403.0" text-anchor="middle" font-size="12" fill="#465a70">Mixed workflow</text>
+      <rect x="90.6" y="411.0" width="104" height="20" rx="10" fill="#eef3f7"/>
+      <text x="142.6" y="425.0" text-anchor="middle" font-size="11" font-weight="700" fill="#465a70">Dec 16 · 58/81</text>
+      <text x="303.8" y="387.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">Offline CLI</text>
+      <text x="303.8" y="403.0" text-anchor="middle" font-size="12" fill="#465a70">STEP runtime</text>
+      <rect x="251.8" y="411.0" width="104" height="20" rx="10" fill="#eef3f7"/>
+      <text x="303.8" y="425.0" text-anchor="middle" font-size="11" font-weight="700" fill="#465a70">Dec 22 · 61/81</text>
+      <text x="465.0" y="387.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">Typed ops</text>
+      <text x="465.0" y="403.0" text-anchor="middle" font-size="12" fill="#465a70">Proof fallbacks</text>
+      <rect x="413.0" y="411.0" width="104" height="20" rx="10" fill="#eef3f7"/>
+      <text x="465.0" y="425.0" text-anchor="middle" font-size="11" font-weight="700" fill="#465a70">Dec 22 · 71/81</text>
+      <text x="626.2" y="387.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">Waves 1–3</text>
+      <text x="626.2" y="403.0" text-anchor="middle" font-size="12" fill="#465a70">+ HLR diff</text>
+      <rect x="574.2" y="411.0" width="104" height="20" rx="10" fill="#eef3f7"/>
+      <text x="626.2" y="425.0" text-anchor="middle" font-size="11" font-weight="700" fill="#465a70">Dec 23 · 79/81</text>
+      <text x="787.4" y="387.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#152538">ROI + HLR</text>
+      <text x="787.4" y="403.0" text-anchor="middle" font-size="12" fill="#465a70">Unique match</text>
+      <rect x="735.4" y="411.0" width="104" height="20" rx="10" fill="#dff2ef"/>
+      <text x="787.4" y="425.0" text-anchor="middle" font-size="11" font-weight="700" fill="#075a66">Dec 23 · 81/81</text>
     </g>
 
-    <line x1="32" y1="438" x2="868" y2="438" stroke="#e5ebf1" stroke-width="1"/>
-    <text x="32" y="456" font-size="11.5" fill="#5b6f84">Pills show structurally valid outputs / 81 (missing = 0). Bar labels rounded to 2 dp; exact 4 dp scores in README table.</text>
+    <line x1="32" y1="448" x2="868" y2="448" stroke="#e5ebf1" stroke-width="1"/>
+    <text x="32" y="466" font-size="11.5" fill="#5b6f84">Pills show date and structurally valid outputs / 81 (missing = 0). Bar labels rounded to 2 dp; commit links and 4 dp scores in README table.</text>
   </g>
 </svg>

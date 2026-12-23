@@ -258,13 +258,13 @@ On five new ordinary mounting-part edits plus one ambiguous request, both GPT-6.
 
 **CAD Score: 0.7914 (+45.1% vs Dec 22; +83.5% vs Dec 16).** AgentSCAD 0.6.2.0 CLI, commit `5453cc8` (merged via PR #104), scored on 2026-12-23. CADGenBench v0.1.0, data revision `f76f96558581`. The external evaluator has completed automatic scoring; the submission is **unvalidated** (not manually reviewed).
 
-| Track | Dec 16 (`ee43140`) | Dec 22 (`cc8abd4`) | Dec 23 (`5a15fcb`) | Dec 23 (`5453cc8`) | Valid STEP (`5453cc8`) |
+| Track | Baseline (Dec 16) | Offline CLI (Dec 22) | Waves 1–3 + HLR (Dec 23) | ROI + unique match (Dec 23) | Valid STEP |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Drawing → STEP | 0.5472 | 0.7077 | 0.8206 | **0.8333** | **49 / 49 (100.0%)** |
 | Natural-language STEP editing | 0.2538 | 0.2975 | 0.6970 | **0.7274** | **32 / 32 (100.0%)** |
 | Overall | 0.4313 | 0.5456 | 0.7717 | **0.7914** | **81 / 81 (100.0%)** |
 
-An intermediate commit (`cc27aba`, 2026-12-22) scored **0.7068** overall (drawing **0.8206**, 49/49; editing **0.5325**, 22/32; 71/81 valid).
+An intermediate milestone (`Typed ops + proof fallbacks`, commit `cc27aba`, 2026-12-22) scored **0.7068** overall (drawing **0.8206**, 49/49; editing **0.5325**, 22/32; 71/81 valid). Full column mapping: `ee43140` → `cc8abd4` → `cc27aba` → `5a15fcb` → `5453cc8`.
 
 ![CADGenBench score progression across five AgentSCAD submissions from 0.4313 (58/81 valid) to 0.7914 (81/81 valid), with WebMesh v4.3 validated reference line at 0.8756](./docs/images/cadgenbench-progression.svg)
 
