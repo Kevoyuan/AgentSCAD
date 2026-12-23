@@ -21,7 +21,7 @@ Describe a part or import a dimensioned drawing locally to generate editable Ope
 
 [Live workspace](https://agentscad.vercel.app) · [Quick start](#quick-start) · [Drawing and STEP](#import-a-drawing-or-edit-a-step-file) · [Coding agents](#use-agentscad-from-coding-agents) · [Benchmarks](#geometry-checks-and-benchmarks) · [Docs](./docs/README.md)
 
-**External CADGenBench evaluation:** [0.4313 CAD Score](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html), with **48/49** valid drawing-to-STEP outputs. [Methodology and limitations](#cadgenbench).
+**External CADGenBench evaluation:** **0.7914 CAD Score** with **81/81 (100.0%)** structurally valid outputs across drawing-to-STEP (49/49) and STEP editing (32/32) on commit `5453cc8` (2026-12-23, automatically scored; unvalidated incremental run). [Methodology and limitations](#cadgenbench).
 
 ![Light workspace with a guided slider-crank, editable dimensions, checks and the Composer](./docs/images/agentscad-workspace-light-en.png)
 
@@ -229,25 +229,23 @@ On five new ordinary mounting-part edits plus one ambiguous request, both GPT-6.
 
 ### CADGenBench
 
-[CADGenBench public report](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions/resolve/main/reports/agentscad_agentscad-ee43140-astra-assisted_20261216-173217.html) · [Submitted commit](https://github.com/Kevoyuan/AgentSCAD/commit/ee4314044fb76c001a0bb75878be2fb8a1d9957e) · [Runner and checker](./bench/cadgenbench/README.md)
+[Leaderboard](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) · [Public score records](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions) · [Evaluated commit](https://github.com/Kevoyuan/AgentSCAD/commit/5453cc8) · [Runner and checker](./bench/cadgenbench/README.md)
 
-**CAD Score: 0.4313.** CADGenBench v0.1.0, data revision `f76f96558581`, submitted on 2026-12-16. The leaderboard has scored this run automatically; the methodology is not yet manually validated.
+**CAD Score: 0.7914 (+45.1% vs Dec 22; +83.5% vs Dec 16).** AgentSCAD 0.6.2.0 CLI, commit `5453cc8` (merged via PR #104), scored on 2026-12-23. CADGenBench v0.1.0, data revision `f76f96558581`. The external evaluator has completed automatic scoring; the submission is **unvalidated** (not manually reviewed).
 
-| Track | CAD Score (all cases) | Valid STEP | Mean score of valid outputs |
-| --- | ---: | ---: | ---: |
-| Drawing → STEP | 0.5472 | 48 / 49 | 0.5586 |
-| Natural-language STEP editing | 0.2538 | 10 / 32 | 0.8122 |
-| Overall | **0.4313** | **58 / 81 (71.6%)** | — |
+| Track | Dec 16 (`ee43140`) | Dec 22 (`cc8abd4`) | Dec 23 (`5a15fcb`) | Dec 23 (`5453cc8`) | Valid STEP (`5453cc8`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Drawing → STEP | 0.5472 | 0.7077 | 0.8206 | **0.8333** | **49 / 49 (100.0%)** |
+| Natural-language STEP editing | 0.2538 | 0.2975 | 0.6970 | **0.7274** | **32 / 32 (100.0%)** |
+| Overall | 0.4313 | 0.5456 | 0.7717 | **0.7914** | **81 / 81 (100.0%)** |
 
-![CADGenBench score comparison: nearly equal overall; AgentSCAD leads on drawing generation, while Mecado leads on STEP editing.](./docs/images/cadgenbench-score-profile.svg)
+An intermediate commit (`cc27aba`, 2026-12-22) scored **0.7068** overall (drawing **0.8206**, 49/49; editing **0.5325**, 22/32; 71/81 valid).
 
-**What the result demonstrates.** Drawing reconstruction produced a structurally valid STEP on 48 of 49 tasks. The 10 valid STEP edits averaged **0.8122**; that figure applies only to the successful subset, not the whole edit track. AgentSCAD executes supported edits against source geometry, reads the result back, and checks that protected features did not change. This submission excludes unbound or unverified edits. Structural validity does not establish dimensional fidelity.
+**Where it stands (snapshot: 2026-12-22).** Compared against the 2026-12-22 snapshot of 1,295 completed submissions on the same benchmark version and data revision (counting submissions rather than distinct systems), **0.7914** would place 129th (top 10.0%; 124th among 1,275 unvalidated submissions). Top validated systems on that snapshot still score higher (WebMesh v4.3: **0.8756**).
 
-**How we ran it.** GPT-6.3 Astra (Ultra) assisted the interpretation of 19 original drawings and the analysis of some unresolved STEP edits. The other 29 drawing cases reused existing authoring plans. AgentSCAD re-exported all 48 drawing STEP files without reusing any prior STEP output. The 10 submitted STEP edits used the original instructions and inputs and were produced by AgentSCAD's native CLI with zero model calls. No review-only drafts were submitted. An independent checker validated STEP structure before submission, and CADGenBench computed the scores from the submitted files. This is a mixed workflow, not an all-fresh autonomous or single-model run.
+**What changed across the December runs.** Adding general typed STEP-edit operators (Waves 1–3), HLR drawing-diff verification (`drawing.diff`) with ROI view semantics, preview remesh deflection retries, and unique-semantic-match fallbacks with explicit warnings raised valid outputs from 61/81 (`cc8abd4`) to **81/81** (`5453cc8`), while keeping source-bound checks and zero-hardcoded-ID gates. Structural validity does not establish dimensional fidelity or manufacturability.
 
-**Why 23 samples have no candidate.** The 22 edit omissions break down into 11 requests that required clarification on the default route (the experimental planner abstained on 5 and timed out during geometry inspection on 6), 6 unsupported edit plans, 4 source-geometry issues, and 1 exported STEP rejected for a non-manifold mesh. One drawing (#109) was outside the execution scope and was not attempted. Under the [official scoring rules](https://github.com/huggingface/cadgenbench/blob/main/docs/benchmark/submission.md), all missing candidates counted as zero.
-
-**Same benchmark, different strengths.** The [public results](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions) show a comparable aggregate for the manually validated Mecado · Claude Opus 5 Max + Build123d baseline (**0.4323**). AgentSCAD scored higher on drawing generation (**0.5472** vs **0.3614**) and lower on STEP editing (**0.2538** vs **0.5407**). This compares two submitted systems, not the underlying language models.
+**Methodology and limitations.** The `5453cc8` submission is an **incremental multi-commit run** (`cc8abd4` → `cc27aba` → `5a15fcb` → `5453cc8`), not a single clean-room run from scratch, and its submission metadata is unvalidated. Several drawing rebuilds and operator refinements (including the unique-match fallback) were informed by prior evaluation reports, so the score trajectory reflects feedback-guided iterative engineering rather than a blind holdout evaluation. A local read-only audit of all 55 non-test `bench/cadgenbench/*.py` modules and 16 `src/lib/core/` STEP/CAD/edit/drawing modules found zero hardcoded sample IDs or sample-specific coordinates (a few narrow dimensional/topology heuristics remain and are documented as future generalization work). In addition, the `_verify_cylinders` guard added in `5453cc8` catches a non-target cylinder scar on one thin-shell edit case (`241`) that was still carried over from the `5a15fcb` staging file.
 
 ## Development and contributions
 
