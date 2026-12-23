@@ -12,6 +12,7 @@ import { runOperation, type RunOperationOptions } from "@/lib/core/run-operation
 // checkers, the knowledge corpus or the renderer into its import graph.
 import type {
   CompileResult,
+  DrawingDiffResult,
   DrawingExtrudeResult,
   DrawingInspectResult,
   DrawingInterpretResult,
@@ -172,6 +173,10 @@ export interface AgentSCAD {
   inspectStep(input: OperationInput<"step.inspect">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
   editStep(input: OperationInput<"step.edit">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
   // Drawing input
+  diffDrawing(
+    input: OperationInput<"drawing.diff">,
+    options?: CallOptions,
+  ): Promise<AgentScadResponse<DrawingDiffResult>>;
   inspectDrawing(
     input: OperationInput<"drawing.inspect">,
     options?: CallOptions,
@@ -297,6 +302,7 @@ export function createAgentSCAD(options: AgentSCADOptions = {}): AgentSCAD {
     buildDrawing: (input, callOptions) => call<Record<string, unknown>>("drawing.build", input, callOptions),
     inspectStep: (input, callOptions) => call<Record<string, unknown>>("step.inspect", input, callOptions),
     editStep: (input, callOptions) => call<Record<string, unknown>>("step.edit", input, callOptions),
+    diffDrawing: (input, callOptions) => call<DrawingDiffResult>("drawing.diff", input, callOptions),
     inspectDrawing: (input, callOptions) => call<DrawingInspectResult>("drawing.inspect", input, callOptions),
     interpretDrawing: (input, callOptions) => call<DrawingInterpretResult>("drawing.interpret", input, callOptions),
     extrudeDrawing: (input, callOptions) => call<DrawingExtrudeResult>("drawing.extrude", input, callOptions),
@@ -354,6 +360,7 @@ export type {
   CaseSearchResult,
   CaseToSkillResult,
   CompileResult,
+  DrawingDiffResult,
   DrawingExtrudeResult,
   DrawingInspectResult,
   DrawingInterpretResult,

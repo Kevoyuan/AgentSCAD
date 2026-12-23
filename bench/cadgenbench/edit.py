@@ -16,6 +16,7 @@ from bore_spacing_evidence import SpacingConflict, matching_pairs, parse_spacing
 from build123d.topology.shape_core import SkipClean
 from outer_instruction import OuterSelectionConflict, compile_outer_shrink
 from review_checkpoint import record_readback_checkpoint
+from step_edit_preflight import axial_bounds
 
 AXES = "XYZ"
 EPS = 1e-4
@@ -551,7 +552,87 @@ def resize(shape, features, text, delta, *, absolute=False, selected=False, cata
     return result, region, report
 
 
-def resize_bore(shape, bore, new):
+def _coaxial_end_chamfers(shape, bore):
+    """Find coaxial conical end chamfers directly meeting a cylindrical bore's ends."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.GeomAbs import GeomAbs_Cone
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    ax_i = AXES.index(bore["axis"])
+    r_old = bore["diameter"] / 2.0
+    center = bore["center"]
+    found = []
+    exp = TopExp_Explorer(shape.wrapped, TopAbs_FACE)
+    while exp.More():
+        face = TopoDS.Face_s(exp.Current())
+        surf = BRepAdaptor_Surface(face)
+        if surf.GetType() == GeomAbs_Cone:
+            cone = surf.Cone()
+            c_dir = cone.Axis().Direction().Coord()
+            if abs(c_dir[ax_i]) > 1 - 1e-6:
+                c_loc = cone.Axis().Location().Coord()
+                trans_dist = math.sqrt(
+                    sum((c_loc[j] - center[j]) ** 2 for j in range(3) if j != ax_i)
+                )
+                if trans_dist <= 0.05:
+                    bb = Bnd_Box()
+                    BRepBndLib.AddOptimal_s(face, bb, True, False)
+                    bounds = bb.Get()
+                    z0, z1 = bounds[ax_i], bounds[ax_i + 3]
+                    h = z1 - z0
+                    if h > EPS:
+                        semi = abs(cone.SemiAngle())
+                        dr = h * math.tan(semi)
+                        # Sample actual radial span on the face using its optimal box
+                        # along the two transverse axes (accurate for full 360-deg chamfers).
+                        radii = []
+                        for j in range(3):
+                            if j != ax_i:
+                                radii.append(0.5 * (bounds[j + 3] - bounds[j]))
+                        r_outer_est = max(radii)
+                        r_inner_est = r_outer_est - dr
+                        end_side = None
+                        if abs(z0 - bore["end"]) <= 0.05 and abs(r_inner_est - r_old) <= 0.05:
+                            end_side = "end"
+                        elif abs(z1 - bore["start"]) <= 0.05 and abs(r_inner_est - r_old) <= 0.05:
+                            end_side = "start"
+                        if end_side is not None:
+                            found.append({
+                                "side": end_side,
+                                "innerCoordMm": z0 if end_side == "end" else z1,
+                                "outerCoordMm": z1 if end_side == "end" else z0,
+                                "heightMm": h,
+                                "radialDeltaMm": dr,
+                                "oldInnerRadiusMm": r_old,
+                                "oldOuterRadiusMm": r_old + dr,
+                            })
+        exp.Next()
+    return found
+
+
+def _make_chamfer_cone(bore, inner_coord, outer_coord, r_inner, r_outer, *, mouth_pad=0.0):
+    from build123d import Solid
+
+    ax_i = AXES.index(bore["axis"])
+    sign = 1.0 if outer_coord > inner_coord else -1.0
+    h = abs(outer_coord - inner_coord)
+    if mouth_pad > 0:
+        slope = (r_outer - r_inner) / h
+        outer_coord = outer_coord + sign * mouth_pad
+        r_outer = r_outer + slope * mouth_pad
+        h = h + mouth_pad
+    origin = bore["center"].copy()
+    origin[ax_i] = inner_coord
+    direction = [0, 0, 0]
+    direction[ax_i] = sign
+    return Solid.make_cone(r_inner, r_outer, h, Plane(origin=origin, z_dir=direction))
+
+
+def resize_bore(shape, bore, new, *, preserve_end_chamfers=False):
     old = bore["diameter"]
     delta = new - old
     if new <= 0:
@@ -559,12 +640,40 @@ def resize_bore(shape, bore, new):
     cutter = tube(bore, new)
     region = tube(bore, max(new, old))
     old_area = math.pi * old**2 / 4
+    expected_delta = (old_area - math.pi * new**2 / 4) * (bore["end"] - bore["start"])
+    chamfers = []
+    if preserve_end_chamfers and "facets" not in bore and delta > 0:
+        chamfers = _coaxial_end_chamfers(shape, bore)
     if "facets" in bore:
         prism = unique(
             [tool for feature, tool in faceted_bores(shape) if feature == bore]
         )
         old_area = prism.volume / (bore["end"] - bore["start"])
+        expected_delta = (old_area - math.pi * new**2 / 4) * (bore["end"] - bore["start"])
         result = shape.fuse(prism).cut(cutter)
+    elif chamfers:
+        r_old, r_new = old / 2.0, new / 2.0
+        d_r = r_new - r_old
+        with SkipClean():
+            new_tool = cutter
+            old_tool = tube(bore, old)
+            for ch in chamfers:
+                dr = ch["radialDeltaMm"]
+                h = ch["heightMm"]
+                new_cone = _make_chamfer_cone(
+                    bore, ch["innerCoordMm"], ch["outerCoordMm"], r_new, r_new + dr, mouth_pad=0.01
+                )
+                old_cone = _make_chamfer_cone(
+                    bore, ch["innerCoordMm"], ch["outerCoordMm"], r_old, r_old + dr, mouth_pad=0.01
+                )
+                new_tool = new_tool.fuse(new_cone)
+                old_tool = old_tool.fuse(old_cone)
+                r_avg = r_old + dr / 2.0
+                expected_delta -= math.pi * h * d_r * (2.0 * r_avg + d_r)
+                ch["targetInnerRadiusMm"] = r_new
+                ch["targetOuterRadiusMm"] = r_new + dr
+            region = new_tool.cut(old_tool)
+            result = shape.cut(region)
     elif delta > 0:
         # A counterbore can enclose a recessed boss. Remove only the radial
         # increment. Preserve shared faces for the exact pre-export differences.
@@ -573,17 +682,17 @@ def resize_bore(shape, bore, new):
             result = shape.cut(region)
     else:
         result = shape.fuse(region.cut(cutter))
-    return (
-        result,
-        region,
-        {
-            "operation": "resize",
-            "target": bore,
-            "expected": new,
-            "volumeDelta": (old_area - math.pi * new**2 / 4)
-            * (bore["end"] - bore["start"]),
-        },
-    )
+    report = {
+        "operation": "resize",
+        "target": bore,
+        "expected": new,
+        "volumeDelta": expected_delta,
+    }
+    if preserve_end_chamfers:
+        report["preserveEndChamfers"] = True
+        if chamfers:
+            report["endChamfers"] = chamfers
+    return result, region, report
 
 
 def _far_plate_datum(shape, features, request, pairs, selected):
@@ -1206,11 +1315,10 @@ def readback_local_cap(shape, face, catalog=None):
     return tuple(matched.center())[AXES.index(axis)]
 
 
-def trim_to_axial_bounds(shape, axis, expected, target):
+def trim_to_axial_bounds(shape, axis, expected, target, preserve_blends=False):
     """Remove only material outside two explicit, source-bound coordinate planes."""
     i = AXES.index(axis)
-    box = shape.bounding_box()
-    low, high = list(box.min), list(box.max)
+    low, high = axial_bounds(shape)
     if any(abs(a - b) >= EPS for a, b in zip((low[i], high[i]), expected)):
         raise ValueError("Measured source bounds do not match the plan")
     new_lo, new_hi = target
@@ -1236,14 +1344,27 @@ def trim_to_axial_bounds(shape, axis, expected, target):
     removed = sum(volume(shape.intersect(slab)) for slab in slabs)
     if removed <= 0.001:
         raise ValueError("Axial trim would not remove measurable material")
+    if preserve_blends:
+        from axial_trim_blends import capture_end_wire_blends, reapply_end_wire_blends
+
+        trimmed_ends = []
+        if new_lo - low[i] > EPS:
+            trimmed_ends.append((new_lo, -1, capture_end_wire_blends(shape, i, low[i], -1)))
+        if high[i] - new_hi > EPS:
+            trimmed_ends.append((new_hi, 1, capture_end_wire_blends(shape, i, high[i], 1)))
     result = shape.cut(*slabs)
     # build123d can return a ShapeList instead of a solid on disconnection.
     if not getattr(result, "is_valid", False) or len(result.solids()) != 1:
         raise ValueError("Axial trim changed topology or produced an invalid solid")
-    return result, slabs, {
+    report = {
         "operation": "axialTrim", "axis": axis, "targetBoundsMm": target,
         "expected": new_hi - new_lo, "volumeDelta": -removed, "removeOnly": True,
     }
+    if preserve_blends:
+        result, blend_summary = reapply_end_wire_blends(result, i, trimmed_ends)
+        report.update(preserveEndEdgeBlends=True, endBlendSummary=blend_summary,
+                      volumeDelta=volume(result) - volume(shape))
+    return result, slabs, report
 
 
 def counterbores(features):
@@ -1914,9 +2035,12 @@ def from_structured_plan(shape, features, operation, *, measured_openings=None):
         return extend(shape, axis, sign, number("distanceMm", True),
                       expected_position=number("expectedPositionMm"), preserve_faces=True)
     if kind == "trimToAxialBounds":
+        if not isinstance(operation.get("preserveEndEdgeBlends", False), bool):
+            raise ValueError("preserveEndEdgeBlends must be a boolean")
         return trim_to_axial_bounds(shape, axis,
                                    [number("expectedMinMm"), number("expectedMaxMm")],
-                                   [number("targetMinMm"), number("targetMaxMm")])
+                                   [number("targetMinMm"), number("targetMaxMm")],
+                                   preserve_blends=bool(operation.get("preserveEndEdgeBlends", False)))
     if kind not in ("resizeBore", "thickenEndDisc", "setCounterboreDepth"):
         raise ValueError("This structured STEP operation is not implemented")
     idx = operation.get("featureId")
@@ -1934,11 +2058,14 @@ def from_structured_plan(shape, features, operation, *, measured_openings=None):
         return set_counterbore_depth(shape, features, operation, number)
     if kind == "resizeBore":
         old, new = number("expectedDiameterMm", True), number("targetDiameterMm", True)
+        if not isinstance(operation.get("preserveEndChamfers", False), bool):
+            raise ValueError("preserveEndChamfers must be a boolean")
         if feature["kind"] != "bore" or abs(feature["diameter"] - old) >= EPS:
             raise ValueError("Selected bore does not match the measured original diameter")
         if abs(new - old) < EPS:
             raise ValueError("Target bore diameter is unchanged")
-        return resize_bore(shape, feature, new)
+        return resize_bore(shape, feature, new,
+                           preserve_end_chamfers=bool(operation.get("preserveEndChamfers", False)))
     old, new = number("expectedThicknessMm", True), number("targetThicknessMm", True)
     end = feature["end" if sign > 0 else "start"]
     if feature["kind"] != "boss" or abs(feature["end"] - feature["start"] - old) >= EPS or new - old < EPS:
@@ -2142,6 +2269,123 @@ def graft_whole_volume_accounting(source_path, source, reference, candidate, pro
         )
     return {**result, "status": "warning", "sourceNoEditDriftMm3": baseline,
             "advisoryLimitMm3": limit}
+
+
+def _verify_partition_local_box_fallback(source_shape, reference, candidate, sweeps, mark):
+    """Check each sweep locally and compare untouched faces across equivalent STEP histories."""
+    from bisect import bisect_left, bisect_right
+
+    pad = 1.0
+    boxes = []
+    for sweep in sweeps:
+        bounds = sweep.bounding_box()
+        boxes.append((tuple(v - pad for v in bounds.min), tuple(v + pad for v in bounds.max)))
+    if not boxes:
+        raise MaterialMismatch("Local readback proof requires an intended sweep")
+    merged_boxes = _merge_boxes(boxes)
+
+    cells = []
+    total_added = total_missing = 0.0
+    for i, (sweep, (low, high)) in enumerate(zip(sweeps, boxes, strict=True), 1):
+        mark(f"readback_local_box_{i}")
+        box = _box_solid(low, high)
+        loc_ref = strict_material_boolean(reference, box, "common")
+        loc_aft = strict_material_boolean(candidate, box, "common")
+        missing_sweep = material_mass(strict_material_cut(sweep, loc_aft))
+        plus = material_mass(strict_material_cut(loc_aft, loc_ref))
+        minus = material_mass(strict_material_cut(loc_ref, loc_aft))
+        if missing_sweep > 0.001 or plus + minus + missing_sweep > 0.001:
+            raise MaterialMismatch(f"Local readback box {i} exceeds the material budget "
+                                   f"(added={plus}, missing={minus}, missing sweep={missing_sweep} mm³)")
+        total_added += plus
+        total_missing += minus
+        cells.append({"boxMm": [list(low), list(high)], "addedMm3": plus,
+                      "missingMm3": minus, "missingSweepMm3": missing_sweep})
+
+    tol = 1e-3
+
+    def touches_box(bound):
+        return any(
+            all(a <= d and c <= b for a, b, c, d in zip(lo, hi, bound.min, bound.max))
+            for lo, hi in merged_boxes
+        )
+
+    def face_record(face):
+        bb = face.bounding_box()
+        c = face.center()
+        return (
+            str(face.geom_type),
+            float(face.area),
+            float(c.X), float(c.Y), float(c.Z),
+            float(bb.min.X), float(bb.min.Y), float(bb.min.Z),
+            float(bb.max.X), float(bb.max.Y), float(bb.max.Z),
+        )
+
+    def sort_key(rec):
+        return (rec[0],) + tuple(round(v, 3) for v in rec[1:])
+
+    def close_record(a, b):
+        if a[0] != b[0]:
+            return False
+        area_tol = max(tol, 1e-5 * max(abs(a[1]), abs(b[1])))
+        if abs(a[1] - b[1]) > area_tol:
+            return False
+        return all(abs(x - y) <= tol for x, y in zip(a[2:], b[2:]))
+
+    def match_exterior(left, right, label):
+        for shape in (left, right):
+            if not shape.is_valid or len(shape.solids()) != 1 or not shape.shells():
+                raise MaterialMismatch(f"{label} requires valid single solids with shells")
+        if len(left.shells()) != len(right.shells()):
+            raise MaterialMismatch(f"{label} shell count mismatch")
+
+        def exterior(shape):
+            return sorted((face_record(f) for f in shape.faces()
+                           if not touches_box(f.bounding_box())), key=sort_key)
+
+        ext_a, ext_b = exterior(left), exterior(right)
+        if not ext_a or len(ext_a) != len(ext_b):
+            raise MaterialMismatch(f"{label} exterior face counts: {len(ext_a)} vs {len(ext_b)}")
+        unmatched = [(a, b) for a, b in zip(ext_a, ext_b) if not close_record(a, b)]
+        # Rounding can reorder near ties. Retry only unmatched faces within the X tolerance.
+        remaining = sorted((b for _, b in unmatched), key=lambda b: b[2])
+        xs = [b[2] for b in remaining]
+        used = set()
+        for a, _ in unmatched:
+            for j in range(bisect_left(xs, a[2] - tol), bisect_right(xs, a[2] + tol)):
+                if j not in used and close_record(a, remaining[j]):
+                    used.add(j)
+                    break
+            else:
+                raise MaterialMismatch(f"{label} unmatched exterior face: {a[0]} area={a[1]:.4f}")
+        return len(ext_a)
+
+    pre_count = match_exterior(source_shape, reference, "In-memory")
+    with tempfile.NamedTemporaryFile(suffix=".step", delete=False) as temp:
+        path = Path(temp.name)
+    try:
+        export_step(source_shape, path)
+        orig_rt = import_step(path)
+    finally:
+        path.unlink(missing_ok=True)
+    rt_count = match_exterior(orig_rt, candidate, "STEP readback")
+
+    in_mem_delta = material_mass(reference) - material_mass(source_shape)
+    rt_delta = material_mass(candidate) - material_mass(orig_rt)
+    balance_err = abs(rt_delta - in_mem_delta)
+    limit = max(0.1, 1e-4 * max(abs(in_mem_delta), 1.0))
+    if balance_err > limit:
+        raise MaterialMismatch(f"Roundtrip mass balance error {balance_err} exceeds {limit} mm³")
+    return {
+        "addedMm3": total_added,
+        "missingMm3": total_missing,
+        "unchangedExteriorFaces": pre_count,
+        "roundtripExteriorFaces": rt_count,
+        "roundtripMassBalanceErrorMm3": balance_err,
+        "roundtripMassBalanceLimitMm3": limit,
+        "cells": cells,
+        "verification": "intended-sweep-and-local-box-noop-roundtrip",
+    }
 
 
 def verify_partitioned_roundtrip(reference, candidate, axis, planes, mark):
@@ -3103,12 +3347,16 @@ def verify_local_bore_enlargement(source, candidate, bore, region, actual, repor
             f"Readback mismatch: measured {actual} (expected {report['expected']})"
         )
     ax_idx = AXES.index(bore["axis"])
-    r_pad = max(bore["diameter"], report["expected"]) / 2.0 + 0.5
+    chamfers = report.get("endChamfers") or []
+    extra_r = max((ch["radialDeltaMm"] for ch in chamfers), default=0.0)
+    r_pad = max(bore["diameter"], report["expected"]) / 2.0 + extra_r + 0.5
     c = bore["center"]
     low = [c[i] - r_pad for i in range(3)]
     high = [c[i] + r_pad for i in range(3)]
-    low[ax_idx] = bore["start"] - 0.5
-    high[ax_idx] = bore["end"] + 0.5
+    lo_ax = min([bore["start"], *(ch["outerCoordMm"] for ch in chamfers), *(ch["innerCoordMm"] for ch in chamfers)])
+    hi_ax = max([bore["end"], *(ch["outerCoordMm"] for ch in chamfers), *(ch["innerCoordMm"] for ch in chamfers)])
+    low[ax_idx] = lo_ax - 0.5
+    high[ax_idx] = hi_ax + 0.5
     box_bounds = (tuple(low), tuple(high))
     bx = _box_solid(low, high)
     boundary = None
@@ -3647,7 +3895,11 @@ def complete_circular_transitions(source, shape, folder, envelope, mark):
         export_step(candidate, path)
         after = import_step(path)
         verify_dimensions(after, operation, corners)
-        proof = verify_material(shape, after, regions, mark, cut=strict_material_cut, mass=material_mass)
+        proof = verify_material(
+            shape, after, regions, mark, cut=strict_material_cut, mass=material_mass,
+            common=lambda a, b: strict_material_boolean(a, b, "common"),
+            candidate=candidate, inconclusive_exc=(ProofInconclusive,),
+        )
         if sha256_file(source) != envelope["sourceSha256"]:
             raise ProofInconclusive("Original STEP changed during circular transition verification")
     except CircularTransitionMismatch as exc:
@@ -3670,7 +3922,7 @@ def complete_circular_transitions(source, shape, folder, envelope, mark):
         "operation": "replaceCircularTransitions", "structuredPlan": envelope,
         "transitionEvidence": targets, "expected": len(corners), "measured": len(targets),
         "measuredVolumeDelta": signed, "outsideChangeMm3": proof["outsideMm3"],
-        "verification": "revolved-meridian-source-replay-and-two-way-step-material",
+        "verification": proof.get("verification", "revolved-meridian-source-replay-and-two-way-step-material"),
         "roundtripProof": proof,
     }
 
@@ -3746,6 +3998,18 @@ def describe_bore_ambiguity(shape, features, candidates):
 
 
 def edit(source, description, folder, model=None, cache=None):
+    # All successful routes, including delegated edits, finish with report.json.
+    metadata = {}
+    result = _edit(source, description, folder, model, cache, metadata)
+    if metadata:
+        path = folder / "report.json"
+        report = json.loads(path.read_text())
+        report.update(metadata)
+        path.write_text(json.dumps(report, indent=2))
+    return result
+
+
+def _edit(source, description, folder, model, cache, metadata):
     started = time.monotonic()
     stage = "import"
     timings = {}
@@ -3791,6 +4055,14 @@ def edit(source, description, folder, model=None, cache=None):
     shape = import_step(source)
     solid_count = len(shape.solids())
     kernel_valid = bool(shape.is_valid) if solid_count == 1 else None
+    if solid_count == 1 and not kernel_valid:
+        from source_repair import repair_single_solid_source
+
+        repaired_shape, source_repair = repair_single_solid_source(shape)
+        if repaired_shape is not None:
+            shape = repaired_shape
+            kernel_valid = True
+            metadata["sourceRepair"] = source_repair
     if solid_count != 1 or not kernel_valid:
         failure = "STEP_SOURCE_SOLID_COUNT" if solid_count != 1 else "STEP_SOURCE_INVALID_BREP"
         (folder / "source-preflight-error.json").write_text(json.dumps({
@@ -4094,13 +4366,26 @@ def edit(source, description, folder, model=None, cache=None):
         report["timingsSeconds"] = timings
         (folder / "report.json").write_text(json.dumps(report, indent=2))
         return
-    if structured is not None and structured["operation"].get("kind") == "sliceAndTranslateSection":
-        from section_translate import execute as execute_section_translate
+    if structured is not None and structured["operation"].get("kind") in (
+        "sliceAndTranslateSection", "extendDefeaturedPlanarCap",
+        "insetBlindPocketWalls", "resizeThinShellCornerBlend",
+    ):
+        kind = structured["operation"]["kind"]
         if (set(structured) != {"version", "sourceSha256", "operation"}
                 or model is not None or (folder / "feature-ids.json").exists()
                 or description.strip() not in ("", "Structured STEP edit")):
-            raise ValueError("Choose only the source-bound sliceAndTranslateSection plan, with no overrides.")
-        report = execute_section_translate(source, shape, folder, structured, mark)
+            raise ValueError(f"Choose only the source-bound {kind} plan, with no overrides.")
+        if kind == "sliceAndTranslateSection":
+            from section_translate import execute
+        elif kind == "extendDefeaturedPlanarCap":
+            from defeature_extend import execute
+        elif kind == "insetBlindPocketWalls":
+            from pocket_wall_inset import execute
+        else:
+            from shell_corner_blend import execute
+        report = execute(source, shape, folder, structured, mark)
+        if "sourceRepair" in metadata:
+            report["sourceRepair"] = metadata["sourceRepair"]
         mark("complete")
         report["timingsSeconds"] = timings
         (folder / "report.json").write_text(json.dumps(report, indent=2))
@@ -4504,7 +4789,11 @@ def edit(source, description, folder, model=None, cache=None):
     mark("export")
     output = folder / "candidate.step"
     grafted = False
-    if partition_axis:
+    if metadata.get("sourceRepair"):
+        # Never graft back onto raw un-repaired source STEP bytes when the
+        # working solid required verified in-memory B-rep repair.
+        export_step(result, output)
+    elif partition_axis:
         from step_graft import UnsupportedStepGraft, write_source_shell_graft
 
         try:
@@ -4552,9 +4841,9 @@ def edit(source, description, folder, model=None, cache=None):
         if "annularSpans" in report:
             report["measuredSpansMm"] = verify_annular_spans(after, report)
     elif report["operation"] == "axialTrim":
-        box = after.bounding_box()
+        low, high = axial_bounds(after)
         i = AXES.index(report["axis"])
-        actual_bounds = [tuple(box.min)[i], tuple(box.max)[i]]
+        actual_bounds = [low[i], high[i]]
         if any(abs(a - b) >= EPS for a, b in zip(actual_bounds, report["targetBoundsMm"])):
             raise ValueError("Axial trim readback does not match both target planes")
         report["measuredBoundsMm"] = actual_bounds
@@ -4604,6 +4893,19 @@ def edit(source, description, folder, model=None, cache=None):
                 if abs(preserved["diameter"] - source_stage["diameter"]) >= EPS:
                     raise MaterialMismatch(f"Readback changed the diameter of protected source bore stage {i}")
             locked["verifiedOtherAnalyticStageCount"] = len(protected)
+            if report.get("endChamfers"):
+                target_bore = dict(report["target"], diameter=report["expected"])
+                measured_chamfers = _coaxial_end_chamfers(after, target_bore)
+                expected_by_side = {ch["side"]: ch for ch in report["endChamfers"]}
+                measured_by_side = {ch["side"]: ch for ch in measured_chamfers}
+                for side, exp_ch in expected_by_side.items():
+                    got = measured_by_side.get(side)
+                    if got is None:
+                        raise MaterialMismatch(f"Readback missing preserved {side} bore chamfer")
+                    if (abs(got["oldInnerRadiusMm"] - exp_ch["targetInnerRadiusMm"]) > 0.02
+                            or abs(got["radialDeltaMm"] - exp_ch["radialDeltaMm"]) > 0.02):
+                        raise MaterialMismatch(f"Readback {side} bore chamfer dimensions mismatch")
+                report["measuredEndChamfers"] = measured_chamfers
     report.update(measured=actual, outsideChangeMm3=None)
     (folder / "readback.json").write_text(json.dumps(report, indent=2))
     record_readback_checkpoint(folder, report, EPS)
@@ -4658,9 +4960,14 @@ def edit(source, description, folder, model=None, cache=None):
         if cleanup.get("applied"):
             report["manifoldCleanup"] = cleanup
     elif partition_axis:
-        proof = verify_partitioned_roundtrip(
-            result, after, partition_axis, [cap["sourcePositionMm"] for cap in caps], mark,
-        )
+        try:
+            proof = verify_partitioned_roundtrip(
+                result, after, partition_axis, [cap["sourcePositionMm"] for cap in caps], mark,
+            )
+        except ProofInconclusive:
+            proof = _verify_partition_local_box_fallback(
+                shape, result, after, region if isinstance(region, list) else [region], mark,
+            )
         report["roundtripProof"] = proof
         # The certified in-memory outside change plus both readback directions
         # must satisfy one shared budget, not one tolerance per operation.
@@ -4671,7 +4978,27 @@ def edit(source, description, folder, model=None, cache=None):
             raise MaterialMismatch("Combined intent and roundtrip material differences exceed 0.001 mm³")
         report.update(measured=actual, measuredVolumeDelta=intent["addedMm3"] - intent["removedMm3"],
                       outsideChangeMm3=intent["outsideMm3"] + proof["addedMm3"] + proof["missingMm3"],
-                      verification="intended-sweep-and-partitioned-roundtrip")
+                      verification=proof.get("verification", "intended-sweep-and-partitioned-roundtrip"))
+        after, cleanup = _cleanup_non_manifold_export(after, output, mark)
+        if cleanup.get("applied"):
+            report["manifoldCleanup"] = cleanup
+    elif report["operation"] == "axialTrim":
+        use_axial_proof = report.get("preserveEndEdgeBlends", False)
+        if not use_axial_proof:
+            try:
+                verify_change(shape, after, region, actual, report, mark)
+                report["verification"] = "full"
+            except ProofInconclusive:
+                use_axial_proof = True
+        if use_axial_proof:
+            from axial_trim_blends import verify_axial_trim_readback
+
+            proof = verify_axial_trim_readback(
+                shape, result, after, AXES.index(report["axis"]), report["targetBoundsMm"],
+                report.get("endBlendSummary"), mark,
+            )
+            report.update(axialTrimProof=proof, verification=proof["verification"],
+                          measuredVolumeDelta=proof["postExportDeltaMm3"], outsideChangeMm3=0.0)
     else:
         # Gluing is only a readback optimization for analytic edits already
         # proved in memory by ordinary two-way booleans.

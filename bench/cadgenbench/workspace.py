@@ -235,7 +235,7 @@ def host_build(root, image, host):
     (root / "summary.json").write_text(json.dumps(summary, indent=2))
 
 
-def inspect_source_status(source, valid, solid_count):
+def inspect_source_status(source, valid, solid_count, *, repaired=False, repair_summary=None):
     """Report source facts only; an acceptable source is not a verified edit.
 
     The high-level importer can return a kernel-valid empty compound even
@@ -246,6 +246,12 @@ def inspect_source_status(source, valid, solid_count):
     from OCP.STEPControl import STEPControl_Reader
 
     read = STEPControl_Reader().ReadFile(str(source))
+    if repaired:
+        return {
+            "status": "repairedSingleSolid", "readStatus": read.name, "kernelValid": True,
+            "solidCount": solid_count, "eligibleForSingleSolidEdit": True,
+            "sourceRepaired": True, "repairSummary": repair_summary,
+        }
     if read != IFSelect_RetDone:
         status = "parseFailed"
     elif solid_count == 0:
@@ -310,6 +316,17 @@ def workspace(root, *, native_runner=None):
         valid = shape.is_valid
         solid_count = len(shape.solids())
         source_status = inspect_source_status(source, valid, solid_count)
+        if source_status["status"] == "invalidSolid":
+            from source_repair import repair_single_solid_source
+
+            repaired_shape, report = repair_single_solid_source(shape)
+            if repaired_shape is not None:
+                shape = repaired_shape
+                valid = True
+                solid_count = len(shape.solids())
+                source_status = inspect_source_status(
+                    source, True, solid_count, repaired=True, repair_summary=report,
+                )
         digest = initial_digest or sha256_file(source)
         if config.get("circularTransitions") is True:
             if (config.get("stepPlan") is not None or config.get("text") or config.get("materialSelfCheck")
@@ -485,6 +502,8 @@ def workspace(root, *, native_runner=None):
     shutil.copyfile(step, root / "model.step")
     summary["validity"] = "Local STEP readback"
     if editing:
+        if "sourceRepair" in summary["diagnostics"]:
+            summary["sourceRepair"] = summary["diagnostics"]["sourceRepair"]
         preview_state = summary["diagnostics"].get("stepReadbackGate", {}).get("previewMeshing", {})
         if args.step_preview and preview_state.get("status") == "ready":
             shutil.copyfile(root / "work/input/output.preview.stl", root / "model.stl")

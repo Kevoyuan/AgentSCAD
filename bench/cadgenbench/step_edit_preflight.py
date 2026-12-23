@@ -93,10 +93,22 @@ def classify_intent(instruction):
     return classify_paired_wall(text) or classify_spacing(text)
 
 
-def _measured_intervals(shape):
+def axial_bounds(shape):
+    wrapped = getattr(shape, "wrapped", None)
+    if wrapped is not None:
+        from OCP.TopoDS import TopoDS_Shape
+
+        if isinstance(wrapped, TopoDS_Shape) and not wrapped.IsNull():
+            from axial_trim_blends import optimal_bounds
+
+            return optimal_bounds(shape)
     bb = shape.bounding_box()
+    return tuple(bb.min), tuple(bb.max)
+
+
+def _measured_intervals(shape):
     out = []
-    for axis, low, high in zip(_AXES, bb.min, bb.max):
+    for axis, low, high in zip(_AXES, *axial_bounds(shape)):
         if not (math.isfinite(low) and math.isfinite(high) and low < high
                 and math.isfinite(high-low)):
             raise ValueError("Nonfinite or empty source bounds")
@@ -305,7 +317,10 @@ def preflight(source, shape, *, instruction=None, operation=None, source_sha256=
         from edit import EPS
 
         keys = _TRIM_KEYS-{"kind","axis"}
-        if (set(operation)!=_TRIM_KEYS or operation["axis"] not in tuple(_AXES)
+        if (not _TRIM_KEYS.issubset(operation)
+                or not set(operation) <= _TRIM_KEYS | {"preserveEndEdgeBlends"}
+                or not isinstance(operation.get("preserveEndEdgeBlends", False), bool)
+                or operation["axis"] not in tuple(_AXES)
                 or not all(_number(operation[k]) for k in keys)):
             return result("needsClarification","INVALID_TYPED_AXIAL_TRIM",
                           "Specify X, Y, or Z and finite original and target intervals.",

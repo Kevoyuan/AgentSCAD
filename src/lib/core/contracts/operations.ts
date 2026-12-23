@@ -71,6 +71,8 @@ export const hostConstraints = z.object({
 const stepAxis = z.enum(["X", "Y", "Z"]);
 const stepDirection = z.union([z.literal(-1), z.literal(1)]);
 const stepLength = length.max(100000);
+const stepVector = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
+const stepBox = z.tuple([stepVector, stepVector]);
 const featureRef = {
   featureId: z.number().int().nonnegative(),
   axis: stepAxis,
@@ -177,6 +179,29 @@ export const stepEditPlan = z.object({
         sourcePositionMm: z.number(),
       }).strict()).min(1).max(16),
     }).strict(),
+    z.object({ kind: z.literal("extendDefeaturedPlanarCap"),
+      axis: stepAxis, direction: stepDirection,
+      expectedCenterMm: stepVector, expectedAreaMm2: length.max(1e10),
+      distanceMm: stepLength.gt(0.0001),
+      outerFilletRadiusMm: stepLength.gt(0.0001).optional(),
+    }).strict(),
+    z.object({ kind: z.literal("insetBlindPocketWalls"),
+      axis: stepAxis,
+      mouthPlaneMm: z.number().finite(),
+      mouthNormalDirection: stepDirection,
+      sampleSliceMm: z.number().finite(),
+      pocketRegionBoxesMm: z.array(stepBox).min(1).max(16),
+      insetMm: stepLength.gt(0.0001),
+      wallPadMm: stepLength.gt(0.0001).optional(),
+      mouthFilletRadiusMm: stepLength.gt(0.0001).optional(),
+      floorFilletRadiusMm: stepLength.gt(0.0001).optional(),
+    }).strict(),
+    z.object({ kind: z.literal("resizeThinShellCornerBlend"),
+      regionBoxMm: stepBox,
+      expectedOuterRadiusMm: stepLength.gt(0.01),
+      targetOuterRadiusMm: stepLength.gt(0.01),
+      shellThicknessMm: stepLength.gt(0.01).optional(),
+    }).strict(),
     z.object({ kind: z.literal("sliceAndTranslateSection"),
       axis: stepAxis,
       cutPlaneMm: z.number().finite(),
@@ -184,14 +209,13 @@ export const stepEditPlan = z.object({
         message: "deltaMm magnitude must be in (0.0001, 100000]",
       }),
       anchor: z.enum(["lower", "upper", "symmetric"]).optional(),
-      regionBoxMm: z.tuple([
-        z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
-        z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
-      ]).optional(),
-      cutBoxesMm: z.array(z.tuple([
-        z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
-        z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
-      ])).min(1).max(16).optional(),
+      regionBoxMm: stepBox.optional(),
+      orientedRegionMm: z.object({
+        originMm: stepVector, xAxis: stepVector, yAxis: stepVector,
+        minLocalMm: stepVector, maxLocalMm: stepVector,
+      }).strict().optional(),
+      regionBoxesMm: z.array(stepBox).min(1).max(16).optional(),
+      cutBoxesMm: z.array(stepBox).min(1).max(16).optional(),
     }).strict(),
     z.object({
       kind: z.literal("offsetPlanarWalls"),
@@ -247,7 +271,8 @@ export const stepEditPlan = z.object({
     z.object({ kind: z.literal("fillThroughBorePair"),
       members: z.tuple([fillBoreTarget, fillBoreTarget]), sharedCoordinateAxis: stepAxis }).strict(),
     z.object({ kind: z.literal("resizeBore"), ...featureRef,
-      expectedDiameterMm: stepLength, targetDiameterMm: stepLength }).strict(),
+      expectedDiameterMm: stepLength, targetDiameterMm: stepLength,
+      preserveEndChamfers: z.boolean().optional() }).strict(),
     z.object({ kind: z.literal("extendExtremeFace"), axis: stepAxis, direction: stepDirection,
       expectedPositionMm: z.number(), distanceMm: stepLength }).strict(),
     planarFaceSelection.extend({ kind: z.literal("extendPlanarFace") }),
@@ -271,7 +296,8 @@ export const stepEditPlan = z.object({
     z.object({ kind: z.literal("extendPlanarFaces"), faces: z.array(planarFaceSelection).min(2).max(16) }).strict(),
     z.object({ kind: z.literal("trimToAxialBounds"), axis: stepAxis,
       expectedMinMm: z.number(), expectedMaxMm: z.number(),
-      targetMinMm: z.number(), targetMaxMm: z.number() }).strict(),
+      targetMinMm: z.number(), targetMaxMm: z.number(),
+      preserveEndEdgeBlends: z.boolean().optional() }).strict(),
     z.object({ kind: z.literal("thickenEndDisc"), ...featureRef, direction: stepDirection,
       expectedThicknessMm: stepLength, targetThicknessMm: stepLength }).strict(),
   ]),
@@ -366,9 +392,26 @@ export const stepEditPlan = z.object({
     }
   }
   if (op.kind === "sliceAndTranslateSection") {
-    if (op.regionBoxMm && op.cutBoxesMm) {
-      ctx.addIssue({ code: "custom", path: ["operation", "cutBoxesMm"],
-        message: "Specify at most one of regionBoxMm or cutBoxesMm." });
+    const regions = [op.regionBoxMm, op.regionBoxesMm, op.orientedRegionMm, op.cutBoxesMm];
+    if (regions.filter((region) => region !== undefined).length > 1) {
+      ctx.addIssue({ code: "custom", path: ["operation"],
+        message: "Specify at most one of regionBoxMm, regionBoxesMm, orientedRegionMm or cutBoxesMm." });
+    }
+    if (op.orientedRegionMm) {
+      const { xAxis, yAxis, minLocalMm, maxLocalMm } = op.orientedRegionMm;
+      const xLength = Math.hypot(...xAxis);
+      const yLength = Math.hypot(...yAxis);
+      const [x, y, z] = xAxis.map((v) => v / xLength);
+      const [u, v, w] = yAxis.map((v) => v / yLength);
+      if (xLength <= 1e-6 || yLength <= 1e-6 ||
+          !(Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u) > 1e-4)) {
+        ctx.addIssue({ code: "custom", path: ["operation", "orientedRegionMm"],
+          message: "Specify nonzero, nonparallel local axes." });
+      }
+      if (maxLocalMm.some((value, i) => value - minLocalMm[i] <= 0.0001)) {
+        ctx.addIssue({ code: "custom", path: ["operation", "orientedRegionMm", "maxLocalMm"],
+          message: "Local max coordinates must strictly exceed min coordinates on all axes." });
+      }
     }
     if (op.regionBoxMm) {
       const [lo, hi] = op.regionBoxMm;
@@ -377,11 +420,11 @@ export const stepEditPlan = z.object({
           message: "regionBoxMm max coordinates must strictly exceed min coordinates on all axes." });
       }
     }
-    if (op.cutBoxesMm) {
-      for (const [idx, [lo, hi]] of op.cutBoxesMm.entries()) {
+    for (const key of ["regionBoxesMm", "cutBoxesMm"] as const) {
+      for (const [idx, [lo, hi]] of (op[key] ?? []).entries()) {
         if ([0, 1, 2].some((i) => hi[i] - lo[i] <= 0.0001)) {
-          ctx.addIssue({ code: "custom", path: ["operation", "cutBoxesMm", idx],
-            message: "Each cutBoxesMm box must have max strictly greater than min on all axes." });
+          ctx.addIssue({ code: "custom", path: ["operation", key, idx],
+            message: `Each ${key} box must have max strictly greater than min on all axes.` });
         }
       }
     }
@@ -722,6 +765,30 @@ const schemas = {
       "Provide exactly one of instruction, plan, or planPath.")
     .refine(({plan,planPath,vision,featureIds,model,provider}) => !(plan || planPath) || !(vision || featureIds || model || provider),
       "A structured plan does not accept vision, feature IDs, or a model override."),
+  "drawing.diff": z.object({
+    drawingPath: filePath,
+    modelPath: filePath,
+    outputDirectory: filePath.optional(),
+    viewBox: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+    viewsPath: filePath.optional(),
+    section: z.object({
+      axis: stepAxis, positionMm: z.number().finite(), keepSide: stepDirection.optional(),
+    }).strict().optional(),
+    orientation: z.object({
+      viewDir: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      upDir: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+    }).strict().optional(),
+    includeHidden: z.boolean().optional(),
+  }).strict().superRefine(({ viewBox, viewsPath }, ctx) => {
+    if (!viewBox) return;
+    if (viewsPath !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["viewsPath"], message: "Choose either viewBox or viewsPath." });
+    }
+    const [x0, y0, x1, y1] = viewBox;
+    if (x1 <= x0 || y1 <= y0) {
+      ctx.addIssue({ code: "custom", path: ["viewBox"], message: "Expected positive width and height." });
+    }
+  }),
   "drawing.inspect": z.object({ path: filePath }).strict(),
   "drawing.interpret": z.object({
     ...observations,
@@ -991,6 +1058,7 @@ const meta: Record<OperationName, Meta> = {
   "step.edit": {
     modelWhen: "vision=true and local matching is ambiguous",
     group: "drawing", interfaces: LOCAL_MCP, summary: "Apply a verified typed STEP edit plan or parse an English instruction.", limitations:["Typed plans are offline. For English only, vision=true permits sending views on ambiguous matches."]},
+  "drawing.diff": { group: "drawing", summary: "Compare a raster drawing with projected STEP or STL edges offline." },
   "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },
   "drawing.interpret": {
     modelWhen: "neither spec nor specPath is supplied",

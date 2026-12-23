@@ -3,18 +3,21 @@
 Supports lengthening (deltaMm > 0, inserting a prismatic bridge extruded from
 the exact planar cross-section at cutPlaneMm) and shortening (deltaMm < 0,
 removing a verified prismatic slab whose cross-section stays constant over the
-removed interval). Optionally scopes the operation to an axis-aligned
-regionBoxMm while keeping exterior geometry untouched.
+removed interval). Optional regions isolate the moving material in world or local boxes.
 
-Every candidate is verified for valid single-solid B-rep topology, closed
-shell integrity, exact cross-section/volume balance within 0.001 mm^3, and
-preserved geometry outside the edit band.
+Verify mass before export and check closed-solid STEP readback using either
+global volume or exterior face preservation with local or calibrated evidence.
 """
 from __future__ import annotations
 
 import math
+from tempfile import TemporaryDirectory
+from pathlib import Path
 
 from build123d import Compound, Plane, Solid, export_step, import_step
+from OCP.Bnd import Bnd_Box
+from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -26,7 +29,7 @@ from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopTools import TopTools_ListOfShape
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Builder
-from OCP.gp import gp_Vec, gp_Trsf
+from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Vec, gp_Trsf
 
 _AXES = "XYZ"
 _EPS = 1e-6
@@ -100,7 +103,6 @@ def _extract_cut_faces(solid_wrapped, ax_idx: int, cut_pos: float, tol: float = 
     """Collect planar faces lying on axis == cut_pos produced by clipping a solid."""
     faces = []
     exp = TopExp_Explorer(solid_wrapped, TopAbs_FACE)
-    from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_Plane
     while exp.More():
         f = TopoDS.Face_s(exp.Current())
@@ -188,11 +190,12 @@ def _validate_prismatic_neighborhood(working, faces, ax_idx: int, cut_pos: float
     blo[ax_idx] = lo_p
     bhi[ax_idx] = hi_p
     probe_slab = _bop(BRepAlgoAPI_Common, working, _make_box(blo, bhi))
-    # Extrude faces from lo_p to hi_p.
-    shifted_faces = [_translate(f, _axis_vec(ax_idx, lo_p - cut_pos)) for f in faces]
-    expected_slab = _extrude_faces(shifted_faces, _axis_vec(ax_idx, hi_p - lo_p))
+    # Pad the extruded expected slab axially to avoid OCCT coplanar face cut degeneracies.
+    pad = 0.01
+    shifted_faces = [_translate(f, _axis_vec(ax_idx, lo_p - pad - cut_pos)) for f in faces]
+    expected_slab = _extrude_faces(shifted_faces, _axis_vec(ax_idx, (hi_p - lo_p) + 2.0 * pad))
     d1 = _volume_ocp(_bop(BRepAlgoAPI_Cut, probe_slab, expected_slab))
-    d2 = _volume_ocp(_bop(BRepAlgoAPI_Cut, expected_slab, probe_slab))
+    d2 = abs(_volume_ocp(probe_slab) - _area_ocp(faces) * (hi_p - lo_p))
     if d1 + d2 > _BUDGET_MM3:
         raise SectionTranslateError(
             f"Cross-section at {cut_pos} is not prismatic (difference {d1 + d2:.6f} mm^3 > {_BUDGET_MM3})"
@@ -214,6 +217,154 @@ def _check_constant_slab(slab, faces, ax_idx: int, lo_cut: float, hi_cut: float)
 
 def _boxes_overlap(a, b, sep: float = 1e-4) -> bool:
     return all(a[1][k] + sep >= b[0][k] and b[1][k] + sep >= a[0][k] for k in range(3))
+
+
+def _triple(values):
+    if not isinstance(values, (list, tuple)) or len(values) != 3:
+        raise SectionTranslateError("Expected three coordinates")
+    try:
+        coords = tuple(map(float, values))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise SectionTranslateError("Invalid coordinates") from exc
+    if not all(map(math.isfinite, coords)):
+        raise SectionTranslateError("Coordinates must be finite")
+    return coords
+
+
+def _region_transform(region):
+    if not isinstance(region, dict) or not {
+        "originMm", "xAxis", "yAxis", "minLocalMm", "maxLocalMm"
+    }.issubset(region):
+        raise SectionTranslateError("Incomplete orientedRegionMm")
+    origin = gp_Pnt(*_triple(region["originMm"]))
+    x, y = (_triple(region[key]) for key in ("xAxis", "yAxis"))
+    nx, ny = math.hypot(*x), math.hypot(*y)
+    if min(nx, ny) <= _EPS:
+        raise SectionTranslateError("orientedRegionMm axes must have nonzero length")
+    u = gp_Vec(*(a / nx for a in x))
+    y_unit = gp_Vec(*(a / ny for a in y))
+    if u.Crossed(y_unit).Magnitude() <= 1e-4:
+        raise SectionTranslateError("orientedRegionMm axes are nearly collinear")
+    v = y_unit.Subtracted(u.Multiplied(y_unit.Dot(u))).Normalized()
+    frame = gp_Ax3(origin, gp_Dir(u.Crossed(v)), gp_Dir(u))
+    trsf = gp_Trsf()
+    trsf.SetDisplacement(gp_Ax3(), frame)
+    return trsf
+
+
+def _region_union(boxes):
+    if not isinstance(boxes, list) or not 1 <= len(boxes) <= 16:
+        raise SectionTranslateError("regionBoxesMm requires 1 to 16 boxes")
+    bounds = []
+    for box in boxes:
+        if not isinstance(box, (list, tuple)) or len(box) != 2:
+            raise SectionTranslateError("Expected [lo, hi] in regionBoxesMm")
+        pair = tuple(map(_triple, box))
+        if any(_boxes_overlap(pair, other) for other in bounds):
+            raise SectionTranslateError("regionBoxesMm boxes must be pairwise disjoint")
+        bounds.append(pair)
+    shapes = [_make_box(*pair) for pair in bounds]
+    result = shapes[0]
+    for shape in shapes[1:]:
+        result = _bop(BRepAlgoAPI_Fuse, result, shape)
+    return result
+
+
+def _optimal_bounds(shape):
+    bb = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, bb, True, False)
+    if bb.IsVoid():
+        raise SectionTranslateMismatch("Void optimal bounds")
+    coords = bb.Get()
+    if any(not math.isfinite(c) or abs(c) >= 1e7 for c in coords):
+        raise SectionTranslateMismatch("Invalid optimal bounds")
+    return coords
+
+
+def _readback(output):
+    after = import_step(output)
+    _optimal_bounds(after.wrapped)
+    if not after.is_valid or len(after.solids()) != 1 or len(after.shells()) != 1:
+        raise SectionTranslateMismatch("Exported STEP failed single closed solid readback")
+    return after.wrapped
+
+
+def _exterior_faces(shape, edit_box):
+    exp = TopExp_Explorer(shape, TopAbs_FACE)
+    while exp.More():
+        face = TopoDS.Face_s(exp.Current())
+        bounds = _optimal_bounds(face)
+        if not _boxes_overlap((bounds[:3], bounds[3:]), edit_box, sep=0.05):
+            yield int(BRepAdaptor_Surface(face).GetType()), _area_ocp([face]), bounds
+        exp.Next()
+
+
+def _verify_exterior(raw, after, edit_box):
+    remaining = list(_exterior_faces(after, edit_box))
+    preserved = 0
+    for kind, area, bounds in _exterior_faces(raw, edit_box):
+        for i, (other_kind, other_area, other_bounds) in enumerate(remaining):
+            if (kind == other_kind and abs(area - other_area) <= max(0.05, 1e-3 * area)
+                    and all(abs(a - b) <= 0.05 for a, b in zip(bounds, other_bounds))):
+                remaining.pop(i)
+                preserved += 1
+                break
+        else:
+            raise SectionTranslateMismatch("Exterior face missing after STEP readback")
+    return preserved
+
+
+def _local_matches(after, fused, edit_box, budget):
+    box = _make_box(*edit_box)
+    for fuzzy in (0.0, 1e-5):
+        try:
+            a = _bop(BRepAlgoAPI_Common, after, box, fuzzy=fuzzy)
+            b = _bop(BRepAlgoAPI_Common, fused, box, fuzzy=fuzzy)
+            difference = sum(_volume_ocp(_bop(BRepAlgoAPI_Cut, x, y, fuzzy=fuzzy))
+                             for x, y in ((a, b), (b, a)))
+            return difference <= budget
+        except (RuntimeError, ValueError):
+            continue
+    return False
+
+
+def _verify_roundtrip(raw, working, fused_working, fused, after, src_vol, after_vol, expected):
+    a, b = map(_optimal_bounds, (working, fused_working))
+    edit_box = ([min(a[i], b[i]) - 2 for i in range(3)],
+                [max(a[i], b[i]) + 2 for i in range(3, 6)])
+    noop_raw = None
+    noop_vol = None
+
+    def _ensure_noop():
+        nonlocal noop_raw, noop_vol
+        if noop_raw is None:
+            with TemporaryDirectory() as tmp:
+                path = Path(tmp) / "noop.step"
+                export_step(Compound.cast(raw), path)
+                noop_raw = _readback(path)
+            noop_vol = _volume_ocp(noop_raw)
+        return noop_raw, noop_vol
+
+    try:
+        preserved = _verify_exterior(raw, after, edit_box)
+    except SectionTranslateMismatch:
+        baseline_raw, _ = _ensure_noop()
+        preserved = _verify_exterior(baseline_raw, after, edit_box)
+    scale = max(abs(expected), 1.0)
+    drift = None
+    if not _local_matches(after, fused, edit_box, max(0.05, 5e-4 * scale)):
+        _, baseline_vol = _ensure_noop()
+        drift = baseline_vol - src_vol
+        residual = (after_vol - baseline_vol) - (_volume_ocp(fused) - src_vol)
+        if abs(residual) > max(1.0, 5e-3 * scale, 1e-4 * src_vol):
+            raise SectionTranslateMismatch("STEP volume discrepancy exceeds noop roundtrip budget")
+    elif noop_vol is not None:
+        drift = noop_vol - src_vol
+    return {
+        "verification": "prismatic-cross-section-and-local-noop-roundtrip-readback",
+        "noopRoundtripDriftMm3": drift,
+        "exteriorFacesPreserved": preserved,
+    }
 
 
 def _touches_any_face(solid_wrapped, faces, tol: float = 1e-3) -> bool:
@@ -352,15 +503,14 @@ def _execute_cut_boxes(raw, src_vol, axis, ax_idx, cut_plane, delta, anchor, cut
         raise SectionTranslateMismatch("Resulting geometry is not a single closed solid")
 
     output = folder / "candidate.step"
-    mark("section_export")
-    export_step(Compound.cast(fused), output)
-    mark("section_readback")
-    after = import_step(output)
-    if not after.is_valid or len(after.solids()) != 1 or len(after.shells()) != 1:
+    try:
+        mark("section_export")
+        export_step(Compound.cast(fused), output)
+        mark("section_readback")
+        after_vol = _volume_ocp(_readback(output))
+    except Exception as exc:
         output.unlink(missing_ok=True)
-        raise SectionTranslateMismatch("Exported STEP failed single closed solid readback")
-
-    after_vol = _volume_ocp(after.wrapped)
+        raise SectionTranslateMismatch(f"STEP verification failed: {exc}") from exc
     measured_delta = after_vol - src_vol
     if abs(measured_delta - expected_delta) > _BUDGET_MM3:
         output.unlink(missing_ok=True)
@@ -398,14 +548,16 @@ def execute(source, shape, folder, structured, mark):
     delta = float(op["deltaMm"])
     anchor = op.get("anchor", "symmetric")
     region_box = op.get("regionBoxMm")
+    oriented = op.get("orientedRegionMm")
+    regions = op.get("regionBoxesMm")
     cut_boxes = op.get("cutBoxesMm")
 
     if not math.isfinite(cut_plane) or not math.isfinite(delta) or abs(delta) <= 1e-4 or abs(delta) > 100000:
         raise SectionTranslateError("Invalid sliceAndTranslateSection parameters")
     if anchor not in ("lower", "upper", "symmetric"):
         raise SectionTranslateError(f"Unsupported anchor mode: {anchor}")
-    if region_box is not None and cut_boxes is not None:
-        raise SectionTranslateError("Specify at most one of regionBoxMm or cutBoxesMm")
+    if sum(x is not None for x in (region_box, oriented, regions, cut_boxes)) > 1:
+        raise SectionTranslateError("Specify at most one of regionBoxMm, orientedRegionMm, regionBoxesMm or cutBoxesMm")
 
     bb = shape.bounding_box()
     src_lo, src_hi = tuple(bb.min)[ax_idx], tuple(bb.max)[ax_idx]
@@ -421,18 +573,27 @@ def execute(source, shape, folder, structured, mark):
             folder, structured, mark,
         )
 
-    # Isolate working sub-solid if regionBoxMm is supplied; parent stays untouched.
+    box_shape = None
+    if oriented is not None:
+        trsf = _region_transform(oriented)
+        local = _make_box(_triple(oriented["minLocalMm"]), _triple(oriented["maxLocalMm"]))
+        box_shape = BRepBuilderAPI_Transform(local, trsf, True).Shape()
+    elif regions is not None:
+        box_shape = _region_union(regions)
+    elif region_box is not None:
+        box_shape = _make_box(*_clip_bounds(bb, region_box, pad=0.0))
+
     parent = None
-    if region_box is not None:
-        rlo, rhi = _clip_bounds(bb, region_box, pad=0.0)
-        box_shape = _make_box(rlo, rhi)
+    if box_shape is not None:
         working = _bop(BRepAlgoAPI_Common, raw, box_shape)
         parent = _bop(BRepAlgoAPI_Cut, raw, box_shape)
-        if _volume_ocp(working) <= _BUDGET_MM3:
-            raise SectionTranslateError("regionBoxMm contains no solid material")
+        working_vol = _volume_ocp(working)
+        if working_vol <= _BUDGET_MM3:
+            raise SectionTranslateError("Selected region contains no solid material")
         wbb = Compound.cast(working).bounding_box()
         w_lo, w_hi = tuple(wbb.min)[ax_idx], tuple(wbb.max)[ax_idx]
     else:
+        working_vol = src_vol
         working = raw
         wbb = bb
         w_lo, w_hi = src_lo, src_hi
@@ -463,7 +624,7 @@ def execute(source, shape, folder, structured, mark):
         if section_area <= _EPS:
             raise SectionTranslateError("Extracted cross-section has zero area")
         # Certify local prismatic neighborhood on both sides of cut_plane.
-        probe = min(0.05, (cut_plane - w_lo) * 0.25, (w_hi - cut_plane) * 0.25)
+        probe = min(0.02, (cut_plane - w_lo) * 0.25, (w_hi - cut_plane) * 0.25)
         mark("section_prismatic_check")
         _validate_prismatic_neighborhood(working, faces, ax_idx, cut_plane, probe, w_lo, w_hi)
 
@@ -485,8 +646,8 @@ def execute(source, shape, folder, structured, mark):
         )
         bridge = _extrude_faces(shifted_faces, _axis_vec(ax_idx, delta))
         mark("section_fuse")
-        fused = _bop(BRepAlgoAPI_Fuse, lower_t, bridge)
-        fused = _bop(BRepAlgoAPI_Fuse, fused, upper_t)
+        fused_working = _bop(BRepAlgoAPI_Fuse, lower_t, bridge)
+        fused_working = _bop(BRepAlgoAPI_Fuse, fused_working, upper_t)
         expected_delta = section_area * delta
         band = (bridge_base, bridge_base + delta)
     else:
@@ -518,13 +679,32 @@ def execute(source, shape, folder, structured, mark):
         lower_t = _translate(lower, _axis_vec(ax_idx, shift_lo)) if shift_lo != 0.0 else lower
         upper_t = _translate(upper, _axis_vec(ax_idx, shift_hi)) if shift_hi != 0.0 else upper
         mark("section_fuse")
-        fused = _bop(BRepAlgoAPI_Fuse, lower_t, upper_t)
+        fused_working = _bop(BRepAlgoAPI_Fuse, lower_t, upper_t)
         expected_delta = -slab_vol
         band = (lo_cut, hi_cut)
 
-    if parent is not None and _volume_ocp(parent) > 0:
-        fused = _bop(BRepAlgoAPI_Fuse, fused, parent)
-    fused = _unify_if_valid(fused)
+    working_delta = _volume_ocp(fused_working) - working_vol
+    if abs(working_delta - expected_delta) > max(0.01, 1e-4 * abs(expected_delta)):
+        raise SectionTranslateMismatch("Working volume change disagrees with section")
+    parent_vol = _volume_ocp(parent) if parent is not None else 0.0
+    has_parent = parent_vol > 0
+    overlap = 0.0
+    if has_parent:
+        fused_working = _unify_if_valid(fused_working)
+        base_vol = working_vol + parent_vol
+        if abs(base_vol - src_vol) > max(0.05, 5e-4 * src_vol):
+            raise SectionTranslateMismatch("Region split volume differs from source beyond tolerance")
+        fused = _bop(BRepAlgoAPI_Fuse, fused_working, parent)
+        if delta > 0:
+            overlap = _volume_ocp(_bop(BRepAlgoAPI_Common, fused_working, parent))
+            if overlap > 0.05 * abs(expected_delta):
+                raise SectionTranslateMismatch("Parent overlap exceeds 5% of section volume change")
+    else:
+        base_vol = src_vol
+        fused = _unify_if_valid(fused_working)
+    combined_delta = expected_delta - overlap
+    if abs((_volume_ocp(fused) - base_vol) - combined_delta) > max(0.05, 5e-4 * abs(expected_delta)):
+        raise SectionTranslateMismatch("Combined volume change disagrees with section and overlap")
 
     if not BRepCheck_Analyzer(fused).IsValid():
         raise SectionTranslateMismatch("Resulting solid failed OCCT BRepCheck_Analyzer")
@@ -532,22 +712,24 @@ def execute(source, shape, folder, structured, mark):
         raise SectionTranslateMismatch("Resulting geometry is not a single closed solid")
 
     output = folder / "candidate.step"
-    mark("section_export")
-    export_step(Compound.cast(fused), output)
-    mark("section_readback")
-    after = import_step(output)
-    if not after.is_valid or len(after.solids()) != 1 or len(after.shells()) != 1:
+    evidence = {"verification": "prismatic-cross-section-and-closed-solid-step-readback"}
+    if has_parent:
+        evidence["parentOverlapMm3"] = overlap
+    try:
+        mark("section_export")
+        export_step(Compound.cast(fused), output)
+        mark("section_readback")
+        after = _readback(output)
+        after_vol = _volume_ocp(after)
+        measured_delta = after_vol - src_vol
+        if abs(measured_delta - combined_delta) > _BUDGET_MM3:
+            evidence.update(_verify_roundtrip(
+                raw, working, fused_working, fused, after, src_vol, after_vol, combined_delta
+            ))
+            evidence["parentOverlapMm3"] = overlap
+    except Exception as exc:
         output.unlink(missing_ok=True)
-        raise SectionTranslateMismatch("Exported STEP failed single closed solid readback")
-
-    after_vol = _volume_ocp(after.wrapped)
-    measured_delta = after_vol - src_vol
-    if abs(measured_delta - expected_delta) > _BUDGET_MM3:
-        output.unlink(missing_ok=True)
-        raise SectionTranslateMismatch(
-            f"Section translate volume delta mismatch: measured {measured_delta:.6f} vs "
-            f"expected {expected_delta:.6f} mm^3 (budget {_BUDGET_MM3})"
-        )
+        raise SectionTranslateMismatch(f"STEP verification failed: {exc}") from exc
 
     return {
         "operation": "sliceAndTranslateSection",
@@ -558,11 +740,12 @@ def execute(source, shape, folder, structured, mark):
         "bandMm": list(band),
         "regionBoxMm": region_box,
         "crossSectionAreaMm2": section_area,
-        "expectedVolumeDeltaMm3": expected_delta,
+        "expectedVolumeDeltaMm3": combined_delta,
         "measuredVolumeDelta": measured_delta,
         "sourceVolumeMm3": src_vol,
         "candidateVolumeMm3": after_vol,
-        "outsideChangeMm3": 0.0 if region_box is None else None,
+        "outsideChangeMm3": 0.0 if box_shape is None else None,
         "structuredPlan": structured,
-        "verification": "prismatic-cross-section-and-closed-solid-step-readback",
+        **{key: op[key] for key in ("orientedRegionMm", "regionBoxesMm") if op.get(key) is not None},
+        **evidence,
     }

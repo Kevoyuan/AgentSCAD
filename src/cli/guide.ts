@@ -20,6 +20,7 @@ export const commands = {
   "drawing build": ["drawing.build", "<image> [--source <scad>] [--spec <json>] [--constraints <json>] [--hint <text>] [--no-repair] [--out <new-dir>] [--provider <id>] [--model <id>]", "plate.png --source plate.scad --out plate-build", "model.scad, model.step and summary.json; model.stl unless --no-preview is set", "step inspect"],
   "step inspect": ["step.inspect", "<file.step|file.stp> [--instruction <text>|--plan <json>|--material-self-check|--circular-transitions]", "part.step", "Solid count, analytic features, offline edit preflight, or native circular-transition evidence", "step edit"],
   "step edit": ["step.edit", "<file.step|file.stp> (\"<instruction>\" | --plan <json>) [--features <id[,id]>] [--vision|--no-vision] [--no-preview] [--keep-review] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step --plan edit.json --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
+  "drawing diff": ["drawing.diff", "<drawing> <model> [--view-box x0,y0,x1,y1] [--views <json>] [--section axis=pos[:+1|-1]] [--orientation vx,vy,vz:ux,uy,uz] [--no-hidden] [--out <dir>]", "plate.png plate.step --view-box 0,0,800,600 --out comparison", "Advisory hlr_diff_report.json and per-view diff PNGs", "drawing inspect"],
   "drawing inspect": ["drawing.inspect", "<file>", "plate.png", "File type and supported operations", "drawing interpret"],
   "drawing interpret": ["drawing.interpret", "<image> [--spec <json>] [--draft] [--provider <id>] [--model <id>] [--hint <text>]", "plate.png --spec observations.json", "Structured reading with uncertainties", "drawing build"],
   "drawing extrude": ["drawing.extrude", "<file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale <n>] [--no-preview] [--overwrite]", "outline.svg --height 5 --out solid", "Extruded geometry and preview by default", "inspect"],
@@ -85,6 +86,7 @@ type Command = keyof typeof commands;
 const names = Object.keys(commands) as Command[];
 export const tasks: [Command, string, string][] = [
   ["doctor", "Check the installation", "检查运行环境"],
+  ["drawing diff", "Compare drawing views with a STEP or STL model", "对比图纸视图与 STEP 或 STL 模型"],
   ["drawing inspect", "Identify a drawing format offline", "离线识别图纸格式"],
   ["drawing interpret", "Validate or generate drawing observations", "校验或生成读图结果"],
   ["drawing build", "Build from a drawing and optional source", "用图纸和可选源码建模"],
