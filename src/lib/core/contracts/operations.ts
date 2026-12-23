@@ -352,13 +352,16 @@ export const stepEditPlan = z.object({
     const [a, b] = op.members;
     const i = "XYZ".indexOf(op.spacingAxis);
     const original = Math.abs(a.centerMm[i] - b.centerMm[i]);
+    if (Math.abs(original - op.expectedSpacingMm) >= 0.0001) {
+      ctx.addIssue({ code: "custom", path: ["operation", "expectedSpacingMm"],
+        message: "Confirm the source spacing. It conflicts with the measured member centers." });
+    }
     if (op.fixedFeatureId !== undefined && !op.members.some((m) => m.featureId === op.fixedFeatureId)) {
       ctx.addIssue({ code: "custom", path: ["operation", "fixedFeatureId"],
         message: "The fixed bore must be one of the two measured members." });
     }
     if (a.featureId === b.featureId || a.axis !== b.axis || a.axis === op.spacingAxis
         || a.centerMm.some((x, k) => k !== i && Math.abs(x - b.centerMm[k]) >= 0.0001)
-        || Math.abs(original - op.expectedSpacingMm) >= 0.0001
         || Math.abs(op.expectedSpacingMm - op.targetSpacingMm) < 0.0001
         || Math.abs(a.expectedDiameterMm - b.expectedDiameterMm) >= 0.0001
         || Math.abs(a.expectedStartMm - b.expectedStartMm) >= 0.0001
@@ -770,6 +773,10 @@ const schemas = {
     modelPath: filePath,
     outputDirectory: filePath.optional(),
     viewBox: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+    regionBoxMm: stepBox.refine(
+      ([lo, hi]) => lo.every((value, i) => value < hi[i]),
+      "Expected strictly increasing region bounds on every axis.",
+    ).optional(),
     viewsPath: filePath.optional(),
     section: z.object({
       axis: stepAxis, positionMm: z.number().finite(), keepSide: stepDirection.optional(),

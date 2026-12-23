@@ -16,7 +16,7 @@ def unmapped_preview_faces(part):
             or not mesh.NbTriangles()]
 
 
-def mesh_preview_once(path, preview):
+def remesh_preview(path, preview):
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.BRepTools import BRepTools
     from OCP.IMeshTools import IMeshTools_Parameters
@@ -25,19 +25,22 @@ def mesh_preview_once(path, preview):
     from build123d import import_step
 
     part = import_step(path)
-    # OCCT triangulation is a derived preview cache; discard it without
-    # changing any B-rep surfaces, tolerances, faces or the original STEP.
-    BRepTools.Clean_s(part.wrapped)
+    # All attempts share the parent's single killable worker deadline.
     params = IMeshTools_Parameters()
     params.Relative = False
-    params.Deflection = 0.01
     params.Angle = 0.3
     params.MinSize = 0.0001
     params.InParallel = False
-    mesh = BRepMesh_IncrementalMesh(part.wrapped, params)
-    status = mesh.GetStatusFlags()
-    missing = unmapped_preview_faces(part)
-    if missing:
+    for deflection in (0.010, 0.009, 0.011):
+        # Discard only derived triangulation, including any partial result.
+        BRepTools.Clean_s(part.wrapped)
+        params.Deflection = deflection
+        mesh = BRepMesh_IncrementalMesh(part.wrapped, params)
+        status = mesh.GetStatusFlags()
+        missing = unmapped_preview_faces(part)
+        if not missing:
+            break
+    else:
         raise ValueError(f"STEP_UNMESHED_FACE: face #{missing[0]} has no preview triangles after remesh")
     if not mesh.IsDone() or status:
         raise ValueError(f"STEP_PREVIEW_FAILED: native remesh reported status {status}")
@@ -526,7 +529,7 @@ def workspace(root, *, native_runner=None):
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--remesh-preview":
-        print(json.dumps(mesh_preview_once(Path(sys.argv[2]), Path(sys.argv[3]))))
+        print(json.dumps(remesh_preview(Path(sys.argv[2]), Path(sys.argv[3]))))
     elif len(sys.argv) == 3 and sys.argv[1] == "--step-preview-only":
         print(json.dumps(step_preview_mesh(Path(sys.argv[2]))))
     elif len(sys.argv) == 3 and sys.argv[1] == "--step-without-preview":

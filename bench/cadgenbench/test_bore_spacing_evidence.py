@@ -37,22 +37,20 @@ class BoreSpacingEvidenceTest(unittest.TestCase):
             result = Rot(90, 0, 0) * result
         export_step(result, self.source)
 
-    def test_rotated_spacing_conflict_with_non_circular_decoy(self):
+    def test_rotated_unique_spacing_with_non_circular_decoy(self):
         self.fixture(24, rotate=True, decoy=True)
         shape = import_step(self.source)
         advisory = preflight(self.source, shape, instruction=PROMPT)
-        self.assertEqual(advisory["reason"], "BORE_PAIR_SOURCE_SPACING_CONFLICT")
+        self.assertEqual(advisory["reason"], "BORE_PAIR_SOURCE_MISMATCH_UNIQUE_MATCH")
         pairs = advisory["observations"]["spacingWitnesses"]["pairs"]
         self.assertEqual(len(pairs), 1)
         self.assertEqual(pairs[0]["boreAxis"], "Y")
         self.assertAlmostEqual(pairs[0]["centerSpacingMm"], 24)
         self.assertEqual(len(pairs[0]["hostFaceIds"]), 2)
-        with self.assertRaises(ValueError):
-            edit(self.source, PROMPT, self.root)
-        self.assertFalse((self.root / "output.step").exists())
-        self.assertIn("Measured candidates: 24 mm", (self.root / "ambiguous.json").read_text())
-        self.assertEqual(json.loads((self.root / "step-edit-intent-preflight.json").read_text())["reason"],
-                         advisory["reason"])
+        edit(self.source, PROMPT, self.root)
+        report = json.loads((self.root / "report.json").read_text())
+        self.assertEqual(report["warnings"], advisory["warnings"])
+        self.assertAlmostEqual(report["measured"], 30)
 
     def test_matching_unrotated_pair_still_executes_and_preserves_midpoint(self):
         self.fixture(20)

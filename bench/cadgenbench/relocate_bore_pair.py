@@ -7,6 +7,7 @@ two circular rims each. Retain the source STEP graph, translating only owned
 from collections import defaultdict
 from decimal import Decimal, localcontext
 import hashlib
+import json
 import math
 import re
 
@@ -306,7 +307,11 @@ def execute(source, shape, features, folder, plan, mark, *, tube, boolean, cut, 
     mark("relocation_binding")
     op = plan["operation"]
     _require(_closed(shape) and len(shape.faces()) <= 4000, "Require one bounded closed shell")
-    before, goals = _bind(shape, features, op, (folder / "feature-ids.json").exists())
+    try:
+        before, goals = _bind(shape, features, op, (folder / "feature-ids.json").exists())
+    except ValueError as exc:
+        (folder / "ambiguous.json").write_text(json.dumps({"conflicts": [str(exc)], "candidates": []}))
+        raise
     cells = _cells(before, goals, tube)
     fixed_id = op.get("fixedFeatureId")
     fixed = features[fixed_id] if fixed_id is not None else None

@@ -14,7 +14,7 @@ import numpy as np
 import trimesh
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
@@ -25,6 +25,7 @@ from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir
 from OCP.HLRAlgo import HLRAlgo_Projector
 from OCP.HLRBRep import HLRBRep_PolyAlgo, HLRBRep_PolyHLRToShape
 from OCP.IFSelect import IFSelect_RetDone
+from OCP.Standard import Standard_Failure
 from OCP.STEPControl import STEPControl_Reader
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
@@ -39,6 +40,33 @@ class HlrDrawingDiffError(ValueError):
 def require(condition, message):
     if not condition:
         raise HlrDrawingDiffError(message)
+
+
+def infer_kind(name):
+    tokens = re.findall(r"[a-z0-9]+", name.lower())
+    if any(t.startswith("detail") for t in tokens):
+        return "detail"
+    if any(t.startswith("sec") for t in tokens):
+        return "section"
+    if any(t in ("iso", "isometric", "axon", "3d") for t in tokens):
+        return "iso"
+    # All named orthographic directions and unlabeled views share the default.
+    return "ortho"
+
+
+def finite_vector(v):
+    return isinstance(v, (list, tuple)) and len(v) == 3 and all(
+        type(n) in (int, float) and math.isfinite(n) for n in v
+    )
+
+
+def validate_region(box):
+    require(
+        isinstance(box, (list, tuple)) and len(box) == 2 and all(map(finite_vector, box))
+        and all(a < b for a, b in zip(*box)),
+        "regionBoxMm requires two finite XYZ corners increasing on every axis",
+    )
+    return [list(point) for point in box]
 
 
 def unit(v):
@@ -61,6 +89,11 @@ def frame(view, up):
 
 def cameras(section, orientation):
     if orientation is not None:
+        require(
+            isinstance(orientation, dict) and set(orientation) == {"viewDir", "upDir"}
+            and all(map(finite_vector, orientation.values())),
+            "Invalid orientation",
+        )
         yield frame(orientation["viewDir"], orientation["upDir"])
         return
     directions = np.vstack((np.eye(3), -np.eye(3)))
@@ -105,6 +138,11 @@ def validate_section(spec, bounds):
     if spec is None:
         return None
     axis, side = spec["axis"], spec.get("keepSide", 1)
+    require(
+        set(spec) <= {"axis", "positionMm", "keepSide"} and type(side) in (int, float)
+        and type(spec.get("positionMm")) in (int, float),
+        "Invalid section",
+    )
     pos = float(spec["positionMm"])
     require(axis in ("X", "Y", "Z") and side in (-1, 1), "Invalid section axis or side")
     i = "XYZ".index(axis)
@@ -212,6 +250,35 @@ def prepare(model, bounds, section):
         np.asarray(paths).reshape(-1, 2, 3),
         planar,
     )
+
+
+def prepare_region(model, bounds, section, region):
+    if region is None:
+        return prepare(model, bounds, section), None
+    lo, hi = np.array(region, float)
+    clipped_bounds = np.array([np.maximum(bounds[0], lo), np.minimum(bounds[1], hi)])
+    require(np.all(clipped_bounds[0] <= clipped_bounds[1]), "regionBoxMm outside model")
+    if not isinstance(model, trimesh.Trimesh):
+        try:
+            box = BRepPrimAPI_MakeBox(gp_Pnt(*lo), gp_Pnt(*hi)).Shape()
+            common = BRepAlgoAPI_Common(model, box)
+            if common.IsDone() and not common.Shape().IsNull():
+                return prepare(common.Shape(), clipped_bounds, section), "common"
+        except (Standard_Failure, RuntimeError, ValueError):
+            pass
+        model = prepare(model, bounds, None)[1]
+
+    # Clip triangles in model space so depth, silhouettes and sections use the
+    # same geometry. Unlike the solid boolean, these cuts leave open boundaries.
+    mesh = model
+    for normal in np.eye(3):
+        for direction, origin in ((normal, lo), (-normal, hi)):
+            vertices, faces, _ = trimesh.intersections.slice_faces_plane(
+                mesh.vertices, mesh.faces, direction, origin
+            )
+            require(len(faces), "Empty regionBoxMm intersection")
+            mesh = trimesh.Trimesh(vertices, faces)
+    return prepare(mesh, clipped_bounds, section), "mesh"
 
 
 def segments(compounds):
@@ -575,7 +642,12 @@ def render(crop, bbox, background, draw, result):
     def vector(key):
         return ",".join(f"{n:.3g}" for n in report[key])
 
-    label(18, 30, report["name"][:26], scale=0.72)
+    title = "[" + report.get("kind", report["inferredKind"]).upper() + "]"
+    if report["regionBoxMm"] is not None:
+        title += " [ROI]"
+    title += " " + report["name"][:26]
+    width = cv2.getTextSize(title, cv2.FONT_HERSHEY_SIMPLEX, 1, 1)[0][0]
+    label(18, 30, title, scale=min(0.72, 355 / width))
     label(390, 30, f"view ({vector('viewDir')})   up ({vector('upDir')})")
     label(
         1010,
@@ -606,6 +678,7 @@ def compare_drawing_to_model(
     output_dir,
     *,
     view_box=None,
+    region_box_mm=None,
     views=None,
     section=None,
     orientation=None,
@@ -628,6 +701,8 @@ def compare_drawing_to_model(
             isinstance(canvas_size, int) and 256 <= canvas_size <= 2048,
             "canvas_size must be 256..2048",
         )
+        if region_box_mm is not None:
+            region_box_mm = validate_region(region_box_mm)
         if views is None:
             views = [{"name": "view"}]
         require(isinstance(views, list) and views, "Expected nonempty views array")
@@ -651,17 +726,43 @@ def compare_drawing_to_model(
             crop = crop_image(image, box)
             draw, bg, bbox = drawing_space(crop, crop_image(gray, box), canvas_size)
             cut = validate_section(view.get("section", section), bounds)
-            key = tuple(cut.values()) if cut else None
+            inferred = infer_kind(name)
+            kind = view.get("kind", inferred)
+            require(kind in ("ortho", "section", "detail", "iso"), "Invalid view kind")
+            region = validate_region(view["regionBoxMm"]) if "regionBoxMm" in view else region_box_mm
+            key = (tuple(cut.values()) if cut else None, tuple(map(tuple, region)) if region else None)
             if key not in models:
-                models[key] = prepare(source, bounds, cut), {}
-            data, cache = models[key]
+                models[key] = prepare_region(source, bounds, cut, region), {}
+            (data, method), cache = models[key]
             result = align(
                 data, draw, cut, view.get("orientation", orientation), include_hidden, cache
             )
             path = out / f"{safe}_diff.png"
             report = result[0]
+            warnings = []
+            if "kind" in view:
+                report["kind"] = kind
+            if kind == "detail" and region is None:
+                warnings.append(
+                    "DETAIL view evaluated against full-part projection; "
+                    "provide regionBoxMm for local comparison."
+                )
+                if report["verdict"] == "MISMATCH":
+                    report["rawVerdict"] = "MISMATCH"
+                    report["verdict"] = "WARN"
+            if kind == "section" and cut is None:
+                warnings.append(
+                    "SECTION view has no section plane configured; comparing unsectioned projection."
+                )
+            if method == "mesh":
+                warnings.append("ROI clipped on mesh triangles; cut boundaries may be open.")
             report.update(
                 name=name,
+                inferredKind=inferred,
+                labelWarnings=warnings,
+                regionBoxMm=region,
+                roiClipSucceeded=True if method else None,
+                roiClipMethod=method,
                 viewBox=box,
                 geometryBox=list(bbox),
                 section=cut,
@@ -715,6 +816,7 @@ def main():
     for key in ("drawing", "model", "out"):
         parser.add_argument("--" + key, required=True)
     parser.add_argument("--view-box", type=numbers)
+    parser.add_argument("--region-box", type=numbers)
     parser.add_argument("--views", type=Path)
     parser.add_argument("--section", metavar="AXIS=MM[:SIDE]")
     parser.add_argument("--orientation", metavar="VX,VY,VZ:UX,UY,UZ")
@@ -724,7 +826,7 @@ def main():
     # argparse otherwise treats a leading negative vector as another flag.
     argv = sys.argv[1:]
     for i in range(len(argv) - 2, -1, -1):
-        if argv[i] in ("--orientation", "--view-box") and re.match(r"^-[.0-9]", argv[i + 1]):
+        if argv[i] in ("--orientation", "--view-box", "--region-box") and re.match(r"^-[.0-9]", argv[i + 1]):
             argv[i : i + 2] = [argv[i] + "=" + argv[i + 1]]
     args = parser.parse_args(argv)
     try:
@@ -750,6 +852,9 @@ def main():
                 args.model,
                 args.out,
                 view_box=args.view_box,
+                region_box_mm=(
+                    [args.region_box[:3], args.region_box[3:]] if args.region_box is not None else None
+                ),
                 views=views,
                 section=section,
                 orientation=orientation,

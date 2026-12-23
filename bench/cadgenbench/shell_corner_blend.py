@@ -36,9 +36,9 @@ from OCP.TopoDS import TopoDS
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 
 if __package__:
-    from .defeature_extend import _bounds, _exterior, _match_exterior, _parts, _valid, _volume
+    from .defeature_extend import _bounds, _exterior, _match_exterior, _parts, _surface_data, _valid, _volume
 else:
-    from defeature_extend import _bounds, _exterior, _match_exterior, _parts, _valid, _volume
+    from defeature_extend import _bounds, _exterior, _match_exterior, _parts, _surface_data, _valid, _volume
 
 
 class ShellCornerBlendError(ValueError):
@@ -558,6 +558,55 @@ def _build_blend_solid(caps, walls, origin, axis, frame, span, arc, center, bis,
     return body, trim
 
 
+def _local_cylinders(shape, box, excluded=()):
+    for item in _parts(shape, TopAbs_FACE):
+        face = TopoDS.Face_s(item)
+        if any(face.IsSame(target) for target in excluded):
+            continue
+        lo, hi = np.reshape(_bounds(face), (2, 3))
+        if np.any(lo > box[1] + 0.05) or np.any(hi < box[0] - 0.05):
+            continue
+        if BRepAdaptor_Surface(face).GetType() == GeomAbs_Cylinder:
+            yield face
+
+
+def _protect_back(back, limit, inner, axis, direction, cylinders):
+    # The void is cut OUTSIDE the back cylinder. Enlarge the protected
+    # core only for a straddling parallel feature that fits behind the fill.
+    for face in cylinders:
+        surface = BRepAdaptor_Surface(face)
+        # A partial arc may miss the cut even when its full circle crosses it.
+        # Leave those and oblique features to the preservation check.
+        if surface.LastUParameter() - surface.FirstUParameter() < math.tau - 1e-8:
+            continue
+        cyl = surface.Cylinder()
+        if np.linalg.norm(np.cross(cyl.Axis().Direction().Coord(), axis)) > 1e-8:
+            continue
+        offset = np.array(cyl.Location().Coord()) - inner.center
+        radius = cyl.Radius()
+        if offset @ direction + radius <= 0:
+            continue
+        ends = [(np.array(surface.Value(0, v).Coord()) - inner.center) @ axis
+                for v in (surface.FirstVParameter(), surface.LastVParameter())]
+        if min(ends) >= inner.span/2 or max(ends) <= -inner.span/2:
+            continue
+        distance = np.linalg.norm(np.cross(offset, axis))
+        if abs(distance - radius) < back < distance + radius:
+            required = distance + radius + 0.05
+            if required < limit:
+                back = required
+    return back
+
+
+def _verify_cylinders(protected, after, box):
+    def signatures(faces):
+        for face in faces:
+            yield int(GeomAbs_Cylinder), _surface_data(face)[0], _bounds(face)
+
+    if protected and not _match_exterior(signatures(protected), signatures(_local_cylinders(after, box))):
+        raise ShellCornerBlendMismatch("Non-target cylinder changed or missing")
+
+
 def _build(raw, outer, inner, t, new, box, mark):
     ancestors = TopTools_IndexedDataMapOfShapeListOfShape()
     TopExp.MapShapesAndAncestors_s(raw, TopAbs_EDGE, TopAbs_FACE, ancestors)
@@ -609,12 +658,18 @@ def _build(raw, outer, inner, t, new, box, mark):
     if new > outer.radius:
         back_out = min(back_out, inner_arc[1] @ bis - 0.25*t)
         back_in = min(back_in, back_out - 0.1*t)
+    # The adjoining walls and caps are retrimmed by design and may
+    # themselves be cylindrical. Exclude only the actual support faces.
+    targets = [outer.face, inner.face] + [f for f, _ in (*walls, *caps, *iw, *ic)]
+    protected = list(_local_cylinders(raw, box, targets))
+    shift = frame @ (inner.center - inner_origin)
+    limit = min(inner.radius, back_out - np.linalg.norm(shift), (inner_arc[1]-shift) @ bis)
+    back_in = _protect_back(back_in, limit, inner, axis, bis @ frame, protected)
     mark("shell_corner_build")
     fill, trim = _build_blend_solid(cap_surfs, wall_surfs, origin, axis, frame,
                                     outer.span, arc, center, bis, outer.radius, new, back_out)
     # Keep the new arcs concentric, but center each protective cut on its
     # own measured old axis, including small offsets between the two fits.
-    shift = frame @ (inner.center - inner_origin)
     void, _ = _build_blend_solid(inner_caps, inner_walls, inner.center, axis, frame,
                                  inner.span, inner_arc-shift, center-shift, bis,
                                  inner.radius, new-t, back_in,
@@ -639,7 +694,7 @@ def _build(raw, outer, inner, t, new, box, mark):
             and _match_exterior(list(_exterior(raw, padded.ravel())),
                                 list(_exterior(unified, padded.ravel())))
             and _all_faces_meshable(unified)):
-        return unified, origin + center @ frame
+        return unified, origin + center @ frame, protected
     if not _valid(result) or not _all_faces_meshable(result):
         for fuzzy in (0.002, 0.005):
             cand = _boolean(BRepAlgoAPI_Cut, fused, void, fuzzy=fuzzy)
@@ -648,12 +703,12 @@ def _build(raw, outer, inner, t, new, box, mark):
                 fixer.Perform()
                 cand = fixer.Shape()
             if _valid(cand) and _all_faces_meshable(cand):
-                return cand, origin + center @ frame
+                return cand, origin + center @ frame, protected
         if not _valid(result):
             fixer = ShapeFix_Shape(result)
             fixer.Perform()
             result = fixer.Shape()
-    return result, origin + center @ frame
+    return result, origin + center @ frame, protected
 
 
 def _verify(raw, result, after, box, outer, center, new, t):
@@ -705,7 +760,7 @@ def execute(source, shape, folder, structured, mark) -> dict:
         outer, inner, t = _select(raw, box, old, t)
         if new <= t + 0.1:
             raise ShellCornerBlendError("Target too small for shell thickness")
-        result, center = _build(raw, outer, inner, t, new, box, mark)
+        result, center, protected = _build(raw, outer, inner, t, new, box, mark)
     except (RuntimeError, Standard_Failure, np.linalg.LinAlgError) as exc:
         raise ShellCornerBlendError("Kernel failed to resize shell corner") from exc
     output = Path(folder) / "candidate.step"
@@ -717,6 +772,7 @@ def execute(source, shape, folder, structured, mark) -> dict:
         mark("shell_corner_readback")
         after = import_step(output)
         padded = box + np.array([[-1], [1]]) * (1.5*abs(old-new) + 2)
+        _verify_cylinders(protected, after.wrapped, padded)
         report = _verify(raw, result, after.wrapped, padded, outer, center, new, t)
     except Exception as exc:
         output.unlink(missing_ok=True)

@@ -278,6 +278,7 @@ export async function drawingDiffHandler(
   const script = path.join(project, packed ? "runtime/step" : "bench/cadgenbench", "hlr_drawing_diff.py");
   const args = [script, "--drawing", drawing, "--model", model, "--out", out];
   if (input.viewBox) args.push("--view-box", input.viewBox.join(","));
+  if (input.regionBoxMm) args.push("--region-box", input.regionBoxMm.flat().join(","));
   if (views) args.push("--views", views);
   if (input.section) {
     const { axis, positionMm, keepSide } = input.section;

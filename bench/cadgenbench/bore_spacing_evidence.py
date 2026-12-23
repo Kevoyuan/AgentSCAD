@@ -111,3 +111,35 @@ def spacing_evidence(walls, graph, request, tolerance):
                      "Does not resolve the far-end datum or classify other opening topology.",
             "catalogTruncated": truncated, "automaticFrameSelection": False,
             "distanceComparisonMm": tolerance, "pairs": list(records.values())}
+
+
+def planar_witnesses(shape, features, request, tolerance):
+    from bore_relations import bore_relations
+    from planar_wall_evidence import planar_wall_evidence
+
+    graph = bore_relations(shape, features)
+    return spacing_evidence(planar_wall_evidence(shape, graph), graph, request, tolerance)
+
+
+def unique_spacing_warning(evidence, request, tolerance, *, far_conflict=False):
+    if (evidence["catalogTruncated"] or len(evidence["pairs"]) != 1
+            or "fixedSide" in request):
+        return None
+    pair, = evidence["pairs"]
+    if (pair["matchesRequestedDistance"] and pair["matchesRequestedAxes"] and not far_conflict
+            or abs(pair["centerSpacingMm"] - request["targetSpacingMm"]) < tolerance):
+        return None
+    far = request.get("requestedFarAxis")
+    return {
+        **({"requestedFarAxis": far} if far else {}),
+        "code": "BORE_PAIR_SOURCE_MISMATCH_UNIQUE_MATCH",
+        "message": f"Requested {request['originalSpacingMm']:g} mm ({request['requestedBoreAxis']} bores "
+                   f"along {request['requestedSpacingAxis']}). Using the unique pair measured at "
+                   f"{pair['centerSpacingMm']:g} mm ({pair['boreAxis']} bores along {pair['spacingAxis']}). "
+                   "Moving both holes symmetrically about their midpoint."
+                   + (f" The requested {far} far end was not used." if far else ""),
+        "requestedSpacingMm": request["originalSpacingMm"], "measuredSpacingMm": pair["centerSpacingMm"],
+        "requestedBoreAxis": request["requestedBoreAxis"], "measuredBoreAxis": pair["boreAxis"],
+        "requestedSpacingAxis": request["requestedSpacingAxis"], "measuredSpacingAxis": pair["spacingAxis"],
+        "datum": "symmetricMidpoint",
+    }

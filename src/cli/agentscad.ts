@@ -436,6 +436,8 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
       const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude | diff)");
       if (sub === "diff") {
         const box = flag(args, "view-box");
+        const region = flag(args, "region-box");
+        const bounds = region === undefined ? undefined : drawingNumbers(region, 6, "--region-box");
         const section = flag(args, "section");
         const orientation = flag(args, "orientation");
         return {
@@ -445,6 +447,7 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
             modelPath: requirePositional(args, 3, "a STEP or STL model"),
             outputDirectory: flag(args, "out"),
             viewsPath: flag(args, "views"),
+            regionBoxMm: bounds && [bounds.slice(0, 3), bounds.slice(3)],
             viewBox: box === undefined ? undefined : drawingNumbers(box, 4, "--view-box"),
             section: section === undefined ? undefined : drawingSection(section),
             orientation: orientation === undefined ? undefined : drawingOrientation(orientation),

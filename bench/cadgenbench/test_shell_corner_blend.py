@@ -72,6 +72,27 @@ class ShellCornerBlendTest(unittest.TestCase):
         self.assertGreater(report["exteriorFacesPreserved"], 0)
         self.assertAlmostEqual(after.volume, _shell(new).volume, places=4)
 
+    def test_protect_unrelated_cylinder_and_reject_scar(self):
+        box, old, _, _ = operator._parameters({"operation": self.op})
+        outer, inner, thickness = operator._select(_shell(old).wrapped, box, old, None)
+        back = inner.radius - 0.35*thickness
+        radius = thickness / 6
+        center = inner.center + back * outer.outward
+        boss = Pos(*center) * Rot(17, 0, 0) * Cylinder(radius, thickness)
+        protected = list(operator._local_cylinders(boss.wrapped, box))
+        self.assertEqual(len(protected), 1)
+
+        def protect(distance):
+            return operator._protect_back(distance, inner.radius, inner, outer.axis,
+                                          outer.outward, protected)
+
+        self.assertAlmostEqual(protect(back), back + radius + 0.05)
+        self.assertEqual(protect(back - thickness), back - thickness)
+        operator._verify_cylinders(protected, boss.wrapped, box)
+        cutter = Pos(*inner.center) * Rot(17, 0, 0) * Cylinder(back, 2*thickness)
+        with self.assertRaisesRegex(operator.ShellCornerBlendMismatch, "Non-target cylinder"):
+            operator._verify_cylinders(protected, (boss - cutter).wrapped, box)
+
     def test_sharpen(self):
         self.resize(18, 14)
 

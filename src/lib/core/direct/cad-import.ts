@@ -56,7 +56,16 @@ export async function localImport(
   const parsedPlan = opts.planPath ? stepEditPlan.safeParse(await readHostJson(opts.planPath, ctx)) : undefined;
   if (spec && !spec.success) invalidHost("Invalid drawing spec: " + spec.error.message.slice(0, 300));
   if (constraints && !constraints.success) invalidHost("Invalid constraints: " + constraints.error.message.slice(0, 300));
-  if (parsedPlan && !parsedPlan.success) invalidHost("Invalid STEP plan: " + parsedPlan.error.message.slice(0, 300));
+  if (parsedPlan && !parsedPlan.success) {
+    const [issue] = parsedPlan.error.issues;
+    if (parsedPlan.error.issues.length === 1 && issue?.code === "custom"
+        && issue.path.join(".") === "operation.expectedSpacingMm") {
+      return { result: null, llmCalls: 0, status: "CLARIFICATION_REQUIRED" as const,
+        errors: [{ code: "CLARIFICATION_REQUIRED" as const, stage: "plan" as const,
+          message: issue.message, recoverable: true }] };
+    }
+    invalidHost("Invalid STEP plan: " + parsedPlan.error.message.slice(0, 300));
+  }
   const stepPlan = opts.plan ?? parsedPlan?.data;
   const destination = inspect
     ? undefined
@@ -407,6 +416,12 @@ export async function localImport(
       ? nativeWarnings.find((entry) => entry?.code === "RELOCATION_WHOLE_VOLUME_DRIFT")
       : undefined;
     const warnings = [
+      ...(name === "step.edit" && Array.isArray(nativeWarnings)
+        ? nativeWarnings.filter((entry) =>
+          (entry?.code === "SOURCE_DIMENSION_MISMATCH_UNIQUE_MATCH"
+            || entry?.code === "BORE_PAIR_SOURCE_MISMATCH_UNIQUE_MATCH")
+          && typeof entry.message === "string").map((entry) => entry.message)
+        : []),
       ...(relocationDrift ? [
         "Bore relocation verified by oriented trims and directed material; whole-volume residual "
         + String(relocationDrift.signedResidualMm3) + " mm³ exceeds "
