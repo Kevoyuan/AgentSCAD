@@ -156,7 +156,7 @@ Legend: `yes` exposed, `-` not exposed. Status: `done`, `partial`, `todo`, `bloc
 | case.apply / case.toSkill | `src/lib/core/knowledge/case-apply.ts` | yes | yes | yes | yes | unit | none | done | Deterministic and local: no model call, no job, no database. Case text is copied into a brief as untrusted data and never executed. `case.apply` writes or records only when asked; `case.toSkill` writes `.agentscad/case-skills/<name>/SKILL.md` in the workspace and never touches the engine `skills/` directory. An existing file is never replaced without `overwrite: true`. |
 | design memory (memory.list / export / import) | `src/lib/core/knowledge/memory.ts` | yes | yes | yes | yes | unit | none | done | Phase 7 persistence decision: workspace-local versioned JSON under `.agentscad/memory/`, no database, nothing uploaded. `memory.export` also carries the two browser localStorage keys; `memory.import` accepts a headless bundle, a single envelope, a browser snapshot or a bare browser array. Rows outside the schema are reported, never silently kept. `mode: replace` requires `overwrite: true`. Caps match the browser: 30 design-memory rows, 200 case skills, 5000 characters per brief. The browser side is wired into Settings -> Data (`MemoryTransferPanel`): export writes a file, import replaces the browser copy after validating every row (section 16). |
 | remote MCP | `src/mcp/remote.ts`, `src/lib/core/auth/*` | - | - | yes (remote, off by default) | - | unit + integration through a real client | scoped token | done | Resource server only: no authorization server, no OAuth, per-token job ownership, per-process rate limiting, single-node JSON token store. See section 13 and [integrations/REMOTE_MCP.md](integrations/REMOTE_MCP.md). |
-| local distributable (Phase 9) | `scripts/package/build-distribution.ts` | yes (packaged) | yes (installed bin) | yes (installed bin) | - | clean-install acceptance test | Bun, optional sharp | done | Unpublished, Bun-only; Node and `npx` untested; managed operations return `CAPABILITY_UNAVAILABLE` in the package. See section 12. |
+| local distributable (Phase 9) | `scripts/package/build-distribution.ts` | yes (packaged) | yes (installed bin) | yes (installed bin) | - | clean-install acceptance test | Node.js, optional sharp | done | Unpublished, local npx supported, managed operations return `CAPABILITY_UNAVAILABLE` in the package. See section 12. |
 | HTTP routes for the core | `src/app/api/core/route.ts` | - | - | - | yes | unit | Next.js | partial | `GET` lists operations, `POST` runs one, with the same envelope and exit-code mapping. Disabled unless `AGENTSCAD_CORE_TOKEN` is set and sent as a bearer token; `API_SECRET` is not accepted. `AGENTSCAD_CORE_WORKSPACE` must name the workspace, so the server working directory is never exposed. Operations declared `http: false` (watch) are refused, and model- or database-backed operations are refused unless `AGENTSCAD_CORE_ALLOW_MANAGED=1`. No streaming, no per-user scoping, no rate limiting. |
 
 ## 5. Phase status
@@ -172,7 +172,7 @@ Legend: `yes` exposed, `-` not exposed. Status: `done`, `partial`, `todo`, `bloc
 | 6 | Live workspace integration (watch) | partial: the watch session, conflict-preserving sync, the local bridge and the workspace-side subscriber are done (real viewport, camera preservation, parameter refresh); Chrome and native OpenSCAD smoke tested, camera preservation unit tested |
 | 7 | Project and knowledge integration | done for the headless surface: case application, case-to-skill, workspace design memory and explicit browser import/export are implemented and tested. The browser still keeps its own localStorage copy, and the transfer helpers in `src/components/cad/workspace/memory-transfer.ts` are now wired to explicit export and import controls in Settings -> Data (section 16) |
 | 8 | Remote MCP and authentication | done as a scoped resource server, disabled by default: Streamable HTTP, ten scopes, out-of-band tokens, origin validation, body cap, rate limit, concurrency gate, audit log, RFC 9728 metadata. No authorization server, no OAuth, per-token job ownership (section 13) |
-| 9 | Packaging and distribution | done locally: one package, three entry points, built and verified by a real clean-installation test. Nothing is published; Node and `npx` are untested (section 12) |
+| 9 | Packaging and distribution | done locally: one package, three entry points, built and verified by a real clean-installation test. Nothing is published; local npx supported (section 12) |
 | Extra | STEP export | done |
 | Extra | Drawing to generation input | CLI and SDK expose a reviewable job request through `drawing.interpret`. |
 
@@ -294,8 +294,7 @@ Measured on this machine with OpenSCAD 2026.10.11. These are single runs, not a 
   `bun run agentscad` and `bun run agentscad:mcp`.
 - **Packaging (Phase 9) is done locally and not published.** `bun scripts/package/build-distribution.ts`
   packs `dist/agentscad-<version>.tgz`; `npm install` of that archive needs no registry access.
-  The bins require Bun (tested with 1.3.13); Node and `npx` execution are untested and not
-  claimed. See [integrations/PACKAGING.md](integrations/PACKAGING.md) and section 12.
+  The packaged bins run on Node.js 22.22+ via local installation or npx. See [integrations/PACKAGING.md](integrations/PACKAGING.md) and section 12.
 
 ## 10. Handoff
 
@@ -453,7 +452,7 @@ database, never a credential, no network access, no publication):
 
 Known limitations of this session:
 
-- The distributable is Bun-only and unpublished; `npx agentscad` does not exist.
+- The distributable is built for Node.js and unpublished; `npx agentscad` does not exist.
 - Managed jobs (`job.*`, `version.*`, `outcome.*`, `evidence.*`) return
   `CAPABILITY_UNAVAILABLE` in the package because no Prisma client is generated there;
   `capabilities` still lists them, because the handler table is static.

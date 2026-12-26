@@ -21,30 +21,35 @@ Describe a part or import a dimensioned drawing locally to generate editable Ope
 
 [Live workspace](https://agentscad.vercel.app) · [Quick start](#quick-start) · [Drawing and STEP](#import-a-drawing-or-edit-a-step-file) · [Coding agents](#use-agentscad-from-coding-agents) · [Benchmarks](#geometry-checks-and-benchmarks) · [Docs](./docs/README.md)
 
-**External CADGenBench evaluation:** **0.7914 CAD Score** with **81/81 (100.0%)** structurally valid outputs across drawing-to-STEP (49/49) and STEP editing (32/32) on commit `5453cc8` (2026-12-23, automatically scored; unvalidated incremental run). [Methodology and limitations](#cadgenbench).
-
 ![Light workspace with a guided slider-crank, editable dimensions, checks and the Composer](./docs/images/agentscad-workspace-light-en.png)
 
 ## Quick start
 
-Install [Bun](https://bun.sh) and [OpenSCAD](https://openscad.org/downloads.html). Clone the repository once, then choose the workspace or CLI. You can use either independently.
+| Goal | Start here | Requirements |
+|---|---|---|
+| Generate a part from text | [Browser workspace](#browser-workspace) | Node.js 22.22+, OpenSCAD and a model provider |
+| Inspect an STL offline | [Standalone CLI](#standalone-cli) | Node.js 22.22+ and the local package |
+| Rebuild a part or manage jobs | [Full CLI](#cli) | Python 3, uv, Bun and OpenSCAD |
+| Import drawings or edit solids | [Local drawing and STEP setup](#import-a-drawing-or-edit-a-step-file) | Local workspace or full CLI with Python tools |
+
+### Browser workspace
+
+Clone the repository for the workspace or full CLI. Run the commands for your chosen interface from the repository root.
 
 ```bash
 git clone https://github.com/Kevoyuan/AgentSCAD.git
 cd AgentSCAD
 ```
 
-### Browser workspace
-
 Make sure `openscad` is on your PATH or set `OPENSCAD_BIN` in `.env` before starting the server.
 
 ```bash
-bun install --frozen-lockfile
+npm install
 cp .env.example .env
 mkdir -p db && touch db/dev.db
-bun run db:generate
-bun run db:push
-bun run dev
+npm run db:generate
+npm run db:push
+npm run dev
 ```
 
 1. Open [localhost:3000](http://localhost:3000) → **Settings → Providers**. Choose a [provider](./src/lib/provider-catalog.ts), enter a key if required, test the connection and save.
@@ -53,6 +58,16 @@ bun run dev
 The local workspace uses SQLite and saves provider settings in `.agentscad/providers.json`. The phrase `no web` skips web research. Model requests still go to the selected provider. For platform-specific instructions, see [development setup](./docs/DEVELOPMENT.md).
 
 To run the workspace in Docker, prepare `.env` in the repository root and run `docker compose up --build`.
+
+### Standalone CLI
+
+The package is unpublished. If you have the local archive, put it next to `model.stl` and run the command below. To create the archive from source, follow the [packaging guide](./docs/integrations/PACKAGING.md) and copy the file from `dist/`. Only the build requires Bun.
+
+```bash
+npx --offline --yes --package=./agentscad-0.6.2.0.tgz agentscad inspect model.stl --json
+```
+
+Read `result.bounds.size` for the X, Y and Z dimensions in millimetres. Inspection needs no model key or renderer. Native rebuilds require [OpenSCAD](https://openscad.org/downloads.html). For database-backed jobs, use the full installation below.
 
 ### CLI
 
@@ -184,6 +199,7 @@ Choose new output directories. Check `reviewRequired` and the measurements in `s
 | Task | Examples and usage |
 |---|---|
 | Check the installation | `agentscad doctor --help` |
+| Compare drawing views with a STEP or STL model | `agentscad drawing diff --help` |
 | Identify a drawing format offline | `agentscad drawing inspect --help` |
 | Validate or generate drawing observations | `agentscad drawing interpret --help` |
 | Build from a drawing and optional source | `agentscad drawing build --help` |
@@ -244,35 +260,11 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 
 The [verifier](./docs/VERIFY_CLI.md) checks meshes against a specification and reports `PASS`, `FAIL`, `SKIP`, `ERROR` or `NOT_RUN`. With STL alone, source motion stays `NOT_RUN`. Passing sampled poses cannot establish collision-free continuous motion or physical manufacturability.
 
-**AgentSCAD Functional Assembly Benchmark, 2026-12-05** · 13 families and 126 cases. All 27 researcher-authored references passed. Of 93 adversarial submissions, 82 were rejected and 11 explicitly unsupported. Six replays were unscored. This run made zero model calls. Autonomous generation baselines for L3–L5 remain `NOT_RUN`.
-
-[Full report](./docs/BENCHMARK_REPORT.md) · [Reproduction steps](./bench/README.md) · [Evidence scope](./docs/EVIDENCE_MODEL.md) · [Failure atlas](./docs/FAILURE_ATLAS.md)
-
-### Recent STEP editing holdout
-
-On five new ordinary mounting-part edits plus one ambiguous request, both GPT-6.2 Astra Ultra with general CAD tools and the same model with AgentSCAD achieved **5/5 exact geometry and 1/1 correct clarification**. AgentSCAD executed all five edits through native MCP, with zero two-way reference material difference. This pilot establishes a reusable checked execution path, not a score or speed advantage over the baseline. [Results and limitations](./docs/evaluations/step-holdout-20261219.md).
-
 ### CADGenBench
 
-[Leaderboard](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) · [Public score records](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions) · [Evaluated commit](https://github.com/Kevoyuan/AgentSCAD/commit/5453cc8) · [Runner and checker](./bench/cadgenbench/README.md)
+On 23 December 2026, commit `5453cc8` scored **0.7914**. All 81 STEP files passed structural checks. The score comes from an automatically scored, incremental run informed by earlier results. Manual validation is pending. A valid file can still have incorrect dimensions.
 
-**CAD Score: 0.7914 (+45.1% vs Dec 22; +83.5% vs Dec 16).** AgentSCAD 0.6.2.0 CLI, commit `5453cc8` (merged via PR #104), scored on 2026-12-23. CADGenBench v0.1.0, data revision `f76f96558581`. The external evaluator has completed automatic scoring; the submission is **unvalidated** (not manually reviewed).
-
-| Track | Baseline (Dec 16) | Offline CLI (Dec 22) | Waves 1–3 + HLR (Dec 23) | ROI + unique match (Dec 23) | Valid STEP |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Drawing → STEP | 0.5472 | 0.7077 | 0.8206 | **0.8333** | **49 / 49 (100.0%)** |
-| Natural-language STEP editing | 0.2538 | 0.2975 | 0.6970 | **0.7274** | **32 / 32 (100.0%)** |
-| Overall | 0.4313 | 0.5456 | 0.7717 | **0.7914** | **81 / 81 (100.0%)** |
-
-An intermediate milestone (`Typed ops + proof fallbacks`, commit `cc27aba`, 2026-12-22) scored **0.7068** overall (drawing **0.8206**, 49/49; editing **0.5325**, 22/32; 71/81 valid). Full column mapping: `ee43140` → `cc8abd4` → `cc27aba` → `5a15fcb` → `5453cc8`.
-
-![CADGenBench score progression across five AgentSCAD submissions from 0.4313 (58/81 valid) to 0.7914 (81/81 valid), with WebMesh v4.3 validated reference line at 0.8756](./docs/images/cadgenbench-progression.svg)
-
-**Where it stands (snapshot: 2026-12-22).** Compared against the 2026-12-22 snapshot of 1,295 completed submissions on the same benchmark version and data revision (counting submissions rather than distinct systems), **0.7914** would place 129th (top 10.0%; 124th among 1,275 unvalidated submissions). Top validated systems on that snapshot still score higher (WebMesh v4.3: **0.8756**).
-
-**What changed across the December runs.** Adding general typed STEP-edit operators (Waves 1–3), HLR drawing-diff verification (`drawing.diff`) with ROI view semantics, preview remesh deflection retries, and unique-semantic-match fallbacks with explicit warnings raised valid outputs from 61/81 (`cc8abd4`) to **81/81** (`5453cc8`), while keeping source-bound checks and zero-hardcoded-ID gates. Structural validity does not establish dimensional fidelity or manufacturability.
-
-**Methodology and limitations.** The `5453cc8` submission is an **incremental multi-commit run** (`cc8abd4` → `cc27aba` → `5a15fcb` → `5453cc8`), not a single clean-room run from scratch, and its submission metadata is unvalidated. Several drawing rebuilds and operator refinements (including the unique-match fallback) were informed by prior evaluation reports, so the score trajectory reflects feedback-guided iterative engineering rather than a blind holdout evaluation. A local read-only audit of all 55 non-test `bench/cadgenbench/*.py` modules and 16 `src/lib/core/` STEP/CAD/edit/drawing modules found zero hardcoded sample IDs or sample-specific coordinates (a few narrow dimensional/topology heuristics remain and are documented as future generalization work). In addition, the `_verify_cylinders` guard added in `5453cc8` catches a non-target cylinder scar on one thin-shell edit case (`241`) that was still carried over from the `5a15fcb` staging file.
+[Score history, assembly checks and STEP editing comparisons](./docs/evaluations/cad-results.md)
 
 ## Development and contributions
 

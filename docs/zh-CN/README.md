@@ -21,30 +21,35 @@
 
 [在线体验](https://agentscad.vercel.app) · [快速开始](#快速开始) · [工程图与 STEP](#导入工程图或编辑-step) · [编码智能体](#在编码智能体中调用-agentscad) · [评测](#几何验证与评测) · [文档](../README.md)
 
-**CADGenBench 外部评测：** 提交 `5453cc8` 取得 **0.7914 CAD Score**，**81/81（100.0%）** 产物结构有效（工程图生成 49/49、STEP 编辑 32/32；2026-12-23 自动出分，未人工核验的增量迭代运行）。[评测方法和局限](#cadgenbench)。
-
 ![浅色英文工作台，中央为滑块曲柄，右侧为尺寸和检查面板，底部为 Composer](../images/agentscad-workspace-light-en.png)
 
 ## 快速开始
 
-安装 [Bun](https://bun.sh) 和 [OpenSCAD](https://openscad.org/downloads.html)。克隆仓库后，按需选择工作台或命令行，两者可以独立使用。
+| 我想做什么 | 从哪里开始 | 需要准备 |
+|---|---|---|
+| 用文字生成零件 | [浏览器工作台](#浏览器工作台) | Node.js 22.22+、OpenSCAD 和模型服务 |
+| 离线检查 STL | [独立命令行](#独立命令行) | Node.js 22.22+ 和本地压缩包 |
+| 修改参数或管理任务 | [完整版 CLI](#cli) | Python 3、uv、Bun 和 OpenSCAD |
+| 导入图纸或编辑实体 | [工程图和 STEP 环境](#导入工程图或编辑-step) | 本地工作台或完整版 CLI，另需 Python 工具 |
+
+### 浏览器工作台
+
+工作台和完整版 CLI 都从源码安装。克隆后，在仓库根目录执行对应章节的命令。
 
 ```bash
 git clone https://github.com/Kevoyuan/AgentSCAD.git
 cd AgentSCAD
 ```
 
-### 浏览器工作台
-
 确保终端能运行 `openscad`，或在启动服务前将可执行文件路径写入 `.env` 的 `OPENSCAD_BIN`。
 
 ```bash
-bun install --frozen-lockfile
+npm install
 cp .env.example .env
 mkdir -p db && touch db/dev.db
-bun run db:generate
-bun run db:push
-bun run dev
+npm run db:generate
+npm run db:push
+npm run dev
 ```
 
 1. 打开 [localhost:3000](http://localhost:3000)，进入 **设置 → 提供方**。选择[服务商](../../src/lib/provider-catalog.ts)，按需填写密钥，测试连接并保存。
@@ -53,6 +58,16 @@ bun run dev
 本地工作台使用 SQLite，提供方设置保存在 `.agentscad/providers.json`。在需求中写明 `不联网` 可跳过网页检索，模型请求仍会发往所选服务商。各平台配置见[开发说明](../DEVELOPMENT.md)。
 
 也可在仓库根目录准备好 `.env` 后运行 `docker compose up --build` 启动 Docker 工作台。
+
+### 独立命令行
+
+独立包尚未发布到 npm。已有压缩包时，把它和 `model.stl` 放在同一目录，运行下面的命令。没有压缩包时，按[打包指南](../integrations/PACKAGING.md)用 Bun 从源码构建，再从 `dist/` 取出压缩包。运行独立包无需 Bun。
+
+```bash
+npx --offline --yes --package=./agentscad-0.6.2.0.tgz agentscad inspect model.stl --json
+```
+
+查看 `result.bounds.size`，依次读取 X、Y、Z 三个方向的包围盒尺寸，单位为毫米。检查 STL 无需模型密钥或渲染器。原生重建需要 [OpenSCAD](https://openscad.org/downloads.html)。需要数据库任务时，请安装下面的完整版。
 
 ### CLI
 
@@ -182,6 +197,7 @@ agentscad step inspect modified/model.step --json
 | 任务 | 查看示例和用法 |
 |---|---|
 | 检查运行环境 | `agentscad doctor --help` |
+| 对比图纸视图与 STEP 或 STL 模型 | `agentscad drawing diff --help` |
 | 离线识别图纸格式 | `agentscad drawing inspect --help` |
 | 校验或生成读图结果 | `agentscad drawing interpret --help` |
 | 用图纸和可选源码建模 | `agentscad drawing build --help` |
@@ -242,35 +258,11 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 
 [验证器](../VERIFY_CLI.md)按规格检查网格，结果分为 `PASS`、`FAIL`、`SKIP`、`ERROR`、`NOT_RUN`。仅提供 STL 时，源码运动检查为 `NOT_RUN`。采样姿态通过不能证明连续运动无碰撞，也不能证明实物可制造。
 
-**AgentSCAD 功能装配基准（2026-12-05）** 覆盖 13 个家族、126 个案例。27 个研究者编写的参考提交全部通过，93 个对抗提交中 82 个被拒绝、11 个明确不支持，另有 6 个回放未计分。此次运行未调用模型，L3–L5 自主生成基线仍为 `NOT_RUN`。
-
-[完整评测报告](../BENCHMARK_REPORT.md) · [复现命令](../../bench/README.md) · [证据范围](../EVIDENCE_MODEL.md) · [失败案例](../FAILURE_ATLAS.md)
-
-### 新增 STEP 编辑盲测
-
-使用五个新的普通安装件编辑任务和一个歧义任务，相同的 GPT-6.2 Astra Ultra 模型在有无 AgentSCAD 的两组对照中均达到 **5/5 几何精确、1/1 正确澄清**。AgentSCAD 组全部五项通过原生 MCP 执行，与独立参考件的双向体积差为零。该测试证明可复用的受验证执行路径，不代表高于裸模型的正确率或速度。[结果与局限](../evaluations/step-holdout-20261219.md)。
-
 ### CADGenBench
 
-[排行榜](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) · [公开分数记录](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-submissions) · [参评提交](https://github.com/Kevoyuan/AgentSCAD/commit/5453cc8) · [运行与验形说明](../../bench/cadgenbench/README.md)
+2026 年 12 月 23 日，提交 `5453cc8` 的自动评分为 **0.7914**，81 个 STEP 文件全部通过结构检查。此次增量评测参考了前几轮结果，尚未经过人工核验。文件结构有效仍可能存在尺寸误差。
 
-**CAD Score：0.7914（较 12 月 22 日提升 45.1%，较 12 月 16 日提升 83.5%）。** AgentSCAD 0.6.2.0 CLI，提交 `5453cc8`（已通过 PR #104 合并入 `main`），2026-12-23 自动出分。评测版本 v0.1.0，数据版本 `f76f96558581`。外部评测已完成自动评分，**尚未人工核验（Unvalidated）**。
-
-| 任务 | 基线（12/16） | 离线 CLI（12/22） | Wave 1–3 + HLR（12/23） | ROI + 唯一匹配（12/23） | 本轮有效 STEP |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 工程图 → STEP | 0.5472 | 0.7077 | 0.8206 | **0.8333** | **49 / 49（100.0%）** |
-| 自然语言编辑 STEP | 0.2538 | 0.2975 | 0.6970 | **0.7274** | **32 / 32（100.0%）** |
-| 总体 | 0.4313 | 0.5456 | 0.7717 | **0.7914** | **81 / 81（100.0%）** |
-
-中间节点（`类型化算子 + 证明回退`，提交 `cc27aba`，2026-12-22）总分为 **0.7068**（工程图 **0.8206**，49/49；编辑 **0.5325**，22/32；71/81 有效）。完整提交顺序：`ee43140` → `cc8abd4` → `cc27aba` → `5a15fcb` → `5453cc8`。
-
-![CADGenBench 五次 AgentSCAD 提交分数演进图：总分从 0.4313（58/81）提升至 0.7914（81/81），虚线为 WebMesh v4.3 已核验参考线 0.8756](../images/cadgenbench-progression.svg)
-
-**榜单对照（2026-12-22 快照）。** 对照同一评测版本与数据版本的 2026-12-22 公开快照（共 1,295 条已完成投稿，按投稿数而非不同系统数计算），**0.7914** 对应第 129 名（前 10.0%；在 1,275 条未人工验证投稿中为第 124 名）。该快照下领先的已人工核验系统仍更高（WebMesh v4.3：**0.8756**）。
-
-**本轮改动说明。** 通过新增通用类型化 STEP 编辑算子（Wave 1–3）、带局部视图语义的 HLR 图纸对比校验（`drawing.diff`）、预览网格偏转重试以及带显式告警的唯一语义匹配回退机制，有效产出数从 61/81（`cc8abd4`）提升至 **81/81**（`5453cc8`）。结构有效不等于尺寸精度或可制造性达到 100%。
-
-**评测方法与局限。** `5453cc8` 属于**跨多次提交的增量迭代运行**（`cc8abd4` → `cc27aba` → `5a15fcb` → `5453cc8`），并非单次全新从零跑分，且尚未经过人工核验。部分工程图重做和算子改进（含唯一语义匹配回退）参考了前序评测报告，因此分数提升反映的是反馈驱动的工程迭代，而非盲测留出集结果。对 `bench/cadgenbench/*.py` 全部 55 个非测试模块及 `src/lib/core/` 16 个相关 TS 模块的本地只读审计确认：不存在样本 ID 硬编码或样本坐标硬编码（仅存在少量可进一步通用化的窄尺寸/拓扑启发式阈值）。另需说明，`5453cc8` 新增的 `shell_corner_blend.py` `_verify_cylinders` 保护检查在重跑薄壳编辑题 `241` 时会拒绝旧版候选（本次提交的 `241` 文件沿用自 `5a15fcb`）。
+[查看分数变化、装配验证和 STEP 编辑对照实验](../evaluations/cad-results.zh-CN.md)
 
 ## 开发与贡献
 

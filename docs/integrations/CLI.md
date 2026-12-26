@@ -3,7 +3,20 @@
 The CLI shares its operations and JSON response format with the core engine.
 A coding agent can supply observations and OpenSCAD directly. Autonomous generation uses a configured provider. Managed jobs use SQLite.
 
+## Standalone CLI for local files
+
+Use Node.js 22.22+ with the [local archive](./PACKAGING.md). The package is unpublished. Run these commands in a project directory containing the archive and your STL file.
+
+```bash
+npm install --offline ./agentscad-0.6.2.0.tgz
+npx --offline agentscad inspect model.stl --json
+```
+
+For a single invocation, see the [standalone quick start](../../README.md#standalone-cli). STL inspection works without OpenSCAD. Install OpenSCAD for native rendering and rebuilding. Managed jobs return `CAPABILITY_UNAVAILABLE` in the standalone package.
+
 ## Running it
+
+Use the full installation for managed jobs and saved provider settings.
 
 Install from the checkout on macOS or Linux with Python 3, Bun, uv and OpenSCAD on PATH.
 
@@ -22,10 +35,6 @@ Bun starts in the installed runtime, while input paths, output paths and
 relative `--workspace` values use the caller's directory. The source entry point
 `bun run agentscad -- --help` remains available for development.
 
-From the local distributable (see [PACKAGING.md](./PACKAGING.md)), after
-`npm install ./agentscad-<version>.tgz`, the same CLI runs as `npx agentscad` from
-the install directory. That package is Bun-only and unpublished.
-
 ## Choose a command
 
 Run `agentscad step --help` to compare operations or `agentscad step edit --help`
@@ -37,6 +46,7 @@ Help runs locally without reading the input or starting a model call.
 | Task | Examples and usage |
 |---|---|
 | Check the installation | `agentscad doctor --help` |
+| Compare drawing views with a STEP or STL model | `agentscad drawing diff --help` |
 | Identify a drawing format offline | `agentscad drawing inspect --help` |
 | Validate or generate drawing observations | `agentscad drawing interpret --help` |
 | Build from a drawing and optional source | `agentscad drawing build --help` |
