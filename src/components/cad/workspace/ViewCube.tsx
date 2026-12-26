@@ -223,6 +223,8 @@ export const VIEWCUBE_GEOMETRY = { size: VC_SIZE, half: HALF, faceThreshold: FAC
 
 const hoverKey = (faces: string[]) => faces.join('|')
 
+const PERSPECTIVE = 400
+
 export function ViewCube({
   azimuth,
   elevation,
@@ -245,7 +247,6 @@ export function ViewCube({
   const wrapRef = React.useRef<HTMLDivElement>(null)
   const triggerRef = React.useRef<HTMLButtonElement>(null)
   const menuRef = React.useRef<HTMLDivElement>(null)
-  const [perspective, setPerspective] = React.useState(400)
   const dragRef = React.useRef({ moved: false })
   const frameRef = React.useRef<number | null>(null)
   const [isDragging, setIsDragging] = React.useState(false)
@@ -260,22 +261,8 @@ export function ViewCube({
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
   }, [])
 
-  React.useEffect(() => {
-    const el = hostRef.current
-    if (!el) return
-    const p = parseFloat(getComputedStyle(el).perspective)
-    if (Number.isFinite(p) && p > 0) setPerspective(p)
-  }, [])
-
-  /**
-   * Ray-pick the cube region under a point. The ray is built with the same
-   * `perspective` the CSS uses, then intersected with the cube in the cube's own
-   * frame; each axis joins the region once it is far enough across its half-width.
-   */
-  const pickView = React.useCallback(
-    (px: number, py: number) => pickViewRegion(px, py, perspective, elevation, azimuth),
-    [perspective, azimuth, elevation]
-  )
+  const pickView = (px: number, py: number) =>
+    pickViewRegion(px, py, PERSPECTIVE, elevation, azimuth)
 
   const relPoint = (e: React.PointerEvent | React.MouseEvent): [number, number] => {
     const el = hostRef.current
@@ -305,6 +292,7 @@ export function ViewCube({
   }
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (!e.isPrimary) return
     e.preventDefault()
     const el = e.currentTarget as HTMLElement
     const start = { x: e.clientX, y: e.clientY, az: azimuth, el: elevation }
@@ -316,17 +304,14 @@ export function ViewCube({
     setIsDragging(true)
     el.setPointerCapture(e.pointerId)
 
-    /*
-     * One state update per frame, not one per pointer event: a trackpad reports at
-     * 120Hz and a React update here re-renders the whole workspace, so applying every
-     * event was doing twice the work the display could show.
-     */
+    // Merge high-frequency pointer events into one camera update per frame.
     const apply = () => {
       frameRef.current = null
       if (!pending) return
       const dx = pending.x - start.x
       const dy = pending.y - start.y
       if (Math.abs(dx) + Math.abs(dy) > 4) dragRef.current.moved = true
+      pending = null
       onChange?.({
         azimuth: start.az - dx * 0.65,
         elevation: Math.max(-89.8, Math.min(89.8, start.el + dy * 0.55)),
@@ -334,13 +319,16 @@ export function ViewCube({
     }
 
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return
       pending = { x: ev.clientX, y: ev.clientY }
       if (frameRef.current === null) frameRef.current = requestAnimationFrame(apply)
     }
 
-    const up = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('lostpointercapture', up)
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current)
         frameRef.current = null
@@ -351,8 +339,9 @@ export function ViewCube({
       setIsDragging(false)
       setPressed([])
     }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('lostpointercapture', up)
   }
 
   const handleClick = (e: React.MouseEvent) => {
@@ -444,24 +433,8 @@ export function ViewCube({
         className="relative grid cursor-grab place-items-center rounded-[9px] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--shell-signal)]/40"
         style={{
           height: 86,
-          perspective: 400,
+          perspective: PERSPECTIVE,
           touchAction: 'none',
-          /*
-           * No painted shadow behind the cube. Two attempts at one failed:
-           *
-           * 1. `radial-gradient(ellipse at 50% 44%, var(--shell-scrim) 0%, transparent 78%)`
-           *    borrowed the modal scrim token (35% dark in light theme) and, because the
-           *    gradient had no explicit size, its farthest-corner default filled the whole
-           *    118x86 footprint. Clipped by the host's 12px radius it read as a grey
-           *    rounded plate - the cube looked like it sat on a dirty square.
-           * 2. Shrinking it to a 32x11 contact ellipse under the bottom vertex made it
-           *    subtle, but it still tinted the field around a control that DESIGN.md
-           *    section 4 calls "small and quiet - the part is the subject, the cube is a
-           *    control". The faces already separate themselves with borders and an inset
-           *    highlight; the shadow was decoration, not structure.
-           *
-           * So it is gone rather than tuned. Nothing here paints outside the 56px cube.
-           */
         }}
         tabIndex={0}
         role="group"
@@ -564,12 +537,13 @@ export function ViewCube({
         }}
         className="group/label mt-0.5 flex w-full items-start justify-center gap-1 rounded-[4px] border border-transparent px-1 py-0.5 text-center transition-colors hover:border-[var(--shell-border)] hover:bg-[var(--shell-hover)] focus-visible:border-[var(--shell-signal)] focus-visible:outline-none [@media(pointer:coarse)]:min-h-11"
       >
-        <span className="min-w-0">
-          <span className="block truncate font-mono text-[10px] leading-[1.35] text-[var(--shell-text-muted)]">
+        {/* Reserve two lines so the bottom-anchored cube stays still during orbit. */}
+        <span className="min-w-0 min-h-[2lh] font-mono text-[10px] leading-[1.35]">
+          <span className="block truncate text-[var(--shell-text-muted)]">
             {kind}
           </span>
           {detail && (
-            <span className="block truncate font-mono text-[10px] leading-[1.35] text-[var(--shell-text-label)]">
+            <span className="block truncate text-[var(--shell-text-label)]">
               {detail}
             </span>
           )}

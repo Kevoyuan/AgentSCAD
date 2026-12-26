@@ -13,7 +13,7 @@ import { runRepair } from "@/lib/repair/repair-controller";
 import { readRequirementContract } from "@/lib/requirements/requirement-contract-record";
 import { confirmedRequirementContext } from "@/lib/requirements/confirmed-context";
 import { buildRenderFailureLog, renderScadArtifacts } from "@/lib/tools/scad-renderer";
-import { clearValidationCache, getCriticalValidationFailures, validateRenderedArtifacts } from "@/lib/tools/validation-tool";
+import { getCriticalValidationFailures, invalidateValidationCacheEntry, validateRenderedArtifacts } from "@/lib/tools/validation-tool";
 import { sanitizeGeneratedScadSource } from "@/lib/tools/scad-sanitizer";
 import { buildJobQuality } from "@/lib/validation/job-quality";
 import { evaluateDeliveryDecision } from "@/lib/validation/delivery-decision";
@@ -170,7 +170,7 @@ export async function repairJob(
     let artifacts;
     try {
       artifacts = await renderScadArtifacts(jobId, sanitized, undefined, execution.assertActive);
-      clearValidationCache();
+      invalidateValidationCacheEntry(artifacts.stlFilePath, jobId);
     } catch (renderError) {
       if (renderError instanceof JobExecutionStopped) throw renderError;
       const errMsg = renderError instanceof Error ? renderError.message : "Unknown render error";
@@ -378,10 +378,10 @@ export async function visualRepairJob(jobId: string, scope: JobScope) {
       });
       const persistence = buildScadParameterPersistence(repairedScad);
 
-      clearValidationCache();
       let artifacts;
       try {
         artifacts = await renderScadArtifacts(jobId, repairedScad);
+        invalidateValidationCacheEntry(artifacts.stlFilePath, jobId);
       } catch (renderError) {
         console.error("Visual repair SCAD failed to render", {
           name: renderError instanceof Error ? renderError.name : "UnknownError",

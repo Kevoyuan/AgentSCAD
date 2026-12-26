@@ -3,6 +3,7 @@ import { validateAssemblyArtifact } from "../validation/assembly-validation";
 import {
   clearValidationCache,
   getLastMeshData,
+  invalidateValidationCacheEntry,
   validateStl,
   type ValidationResult,
 } from "@/lib/mesh-validator";
@@ -19,7 +20,7 @@ import type { ValidationCheck, ValidationReport } from "@/lib/validation/validat
 import type { CadValidationTargets } from "@/lib/harness/types";
 import { cleanupArtifactWorkspace } from "@/lib/tools/artifact-store";
 
-export { clearValidationCache, validateStl, validatePreviewAgainstRequest };
+export { clearValidationCache, invalidateValidationCacheEntry, validateStl, validatePreviewAgainstRequest };
 export type { ValidationResult, ValidationCheck, ValidationReport };
 
 export interface ValidateRenderedInput {

@@ -93,6 +93,7 @@ if (process.env.AGENTSCAD_PARAM_DELIVERY_CHILD !== "1") {
       },
     }),
     clearValidationCache: mock(() => undefined),
+    invalidateValidationCacheEntry: mock(() => undefined),
     getCriticalValidationFailures: mock(() => []),
     promoteActionableCompileWarnings: mock((results: unknown[]) => results),
     validateRenderedArtifacts: mock(async () => nextValidationResults),

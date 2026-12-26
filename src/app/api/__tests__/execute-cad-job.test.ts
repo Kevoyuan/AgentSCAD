@@ -332,6 +332,7 @@ beforeAll(() => {
       },
     }),
     clearValidationCache: mock(() => undefined),
+    invalidateValidationCacheEntry: mock(() => undefined),
     getCriticalValidationFailures: mock((results: Array<{ passed?: boolean; is_critical?: boolean; status?: string }>) =>
       results.filter((result) => result.is_critical && result.passed === false && (!result.status || result.status === "FAIL")),
     ),

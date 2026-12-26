@@ -4,6 +4,8 @@ import os from "os";
 import path from "path";
 import sharp from "sharp";
 import {
+  binaryStlFileCount,
+  renderStlFilePreview,
   inspectBinaryStl,
   renderBinaryStlPreview,
 } from "@/lib/tools/stl-preview";
@@ -122,4 +124,21 @@ describe("binary STL preview input", () => {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
   });
+});
+
+test("dense preview reads the binary count without trusting truncated tables", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-dense-preview-"));
+  try {
+    const file = path.join(dir, "part.stl");
+    const header = Buffer.alloc(84);
+    header.writeUInt32LE(500000, 80);
+    await fs.writeFile(file, header);
+    expect(await binaryStlFileCount(file, 84)).toBeNull();
+    const size = 84 + 500000 * 50;
+    await fs.truncate(file, size);
+    expect(await binaryStlFileCount(file, size)).toBe(500000);
+    await expect(renderStlFilePreview(file, path.join(dir, "out.png"))).rejects.toThrow("preview limit");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

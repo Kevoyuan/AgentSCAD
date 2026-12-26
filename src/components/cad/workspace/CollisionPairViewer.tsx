@@ -1,6 +1,8 @@
 'use client'
 
 import * as React from 'react'
+import { exactArrayBuffer } from './mesh-bytes'
+import { renderOnOrbit } from '../orbit-render'
 import { useI18n } from '@/components/i18n-provider'
 import type { Object3D, BufferGeometry, MeshStandardMaterial, SphereGeometry, MeshBasicMaterial } from 'three'
 import type { CollisionReplayPair } from './collision-replay-data'
@@ -50,10 +52,7 @@ export function CollisionPairViewer({ pair }: { pair: CollisionReplayPair }) {
       const objects: Object3D[] = []
       const resources: Array<{ geometry: BufferGeometry; material: MeshStandardMaterial }> = []
       const addMesh = (entry: CollisionReplayPair['moving'], color: number) => {
-        // STLLoader.parse expects ArrayBuffer; an owned copy also avoids view offsets.
-        const bytes = new Uint8Array(entry.stl.length)
-        bytes.set(entry.stl)
-        const geometry = loader.parse(bytes.buffer)
+        const geometry = loader.parse(exactArrayBuffer(entry.stl))
         const material = new THREE.MeshStandardMaterial({
           color, roughness: 0.65, metalness: 0.08,
           transparent: true, opacity: 0.88, side: THREE.DoubleSide,
@@ -101,27 +100,21 @@ export function CollisionPairViewer({ pair }: { pair: CollisionReplayPair }) {
       controls.target.copy(focus)
       controls.update()
 
+      const orbit = renderOnOrbit(controls, renderer.domElement, () => renderer.render(scene, camera))
       const resize = () => {
         const width = Math.max(1, host.clientWidth)
         const height = Math.max(1, host.clientHeight)
         camera.aspect = width / height
         camera.updateProjectionMatrix()
         renderer.setSize(width, height, false)
+        orbit.request()
       }
       const observer = new ResizeObserver(resize)
       observer.observe(host)
       resize()
 
-      let frame = 0
-      const animate = () => {
-        if (disposed) return
-        controls.update()
-        renderer.render(scene, camera)
-        frame = requestAnimationFrame(animate)
-      }
-      animate()
       cleanup = () => {
-        cancelAnimationFrame(frame)
+        orbit.dispose()
         observer.disconnect()
         controls.dispose()
         for (const { geometry, material } of resources) { geometry.dispose(); material.dispose() }

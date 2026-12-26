@@ -10,7 +10,7 @@ import {
   type ContractRequirement,
   type RequirementContract,
   type RequirementLayer,
-} from '@/lib/requirements/requirement-contract'
+} from '@/lib/requirements/requirement-schema'
 import { axialRetentionCondition, setAxialRetention } from '@/lib/requirements/retention-input'
 import type { RequirementContractRecord } from '@/lib/requirements/requirement-contract-record'
 

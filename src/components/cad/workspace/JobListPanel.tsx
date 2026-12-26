@@ -28,7 +28,7 @@ import { DragStartEvent, DragEndEvent } from '@dnd-kit/core'
 import { PanelErrorBoundary } from './PanelErrorBoundary'
 import { JobListEmptyState } from './empty-states'
 
-export function JobListPanel({
+export const JobListPanel = React.memo(function JobListPanel({
   jobs,
   sortedJobs,
   allJobs,
@@ -316,4 +316,4 @@ export function JobListPanel({
       </PanelErrorBoundary>
     </ResizablePanel>
   )
-}
+})

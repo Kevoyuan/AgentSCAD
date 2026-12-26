@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { getOpenScadDefinitionEntries } from "./scad-definitions";
+import { createAssemblyPartKeyBuilder } from "./scad-part-deps";
 import { resolveCsgBackend, usesOpenScadWasm } from "./openscad-backend";
 import { resolveOpenScadDaemonPath, shouldUseOpenScadDaemon } from "./openscad-daemon-runtime";
 import { resolveOpenScadLibraryPaths } from "./scad-library-resolver";
@@ -57,15 +58,31 @@ export function assemblyRenderCacheKey(input: {
   parameters?: Record<string, unknown>;
   renderer: string;
 }): string {
-  const definitions = getOpenScadDefinitionEntries(input.parameters)
-    .map(([key, value]) => `${key}=${value}`)
-    .sort()
-    .join("\n");
-  return createHash("sha256")
-    .update(`${ASSEMBLY_RENDER_CACHE_SCHEMA}\n${input.renderer}\n`)
-    .update(createHash("sha256").update(input.scadSource).digest("hex"))
-    .update(`\n${definitions}`)
-    .digest("hex");
+  return assemblyRenderKeyFactory(input.scadSource, input.renderer)(input.parameters);
+}
+
+/**
+ * Hash the shared source once, even when an assembly has dozens of selectors.
+ * When `scadSource` is a recognized `agentscad_part` dispatch assembly, each
+ * selector is keyed by its transitive dependency closure instead of the full
+ * source and unrelated `-D` parameters, enabling sound incremental rebuilds.
+ */
+export function assemblyRenderKeyFactory(scadSource: string, renderer: string) {
+  const partKeyBuilder = createAssemblyPartKeyBuilder(scadSource, renderer);
+  let fallbackPrefix: string | null = null;
+  return (parameters?: Record<string, unknown>) => {
+    const depKey = partKeyBuilder.keyFor(parameters);
+    if (depKey !== null) return depKey;
+    if (fallbackPrefix === null) {
+      const sourceHash = createHash("sha256").update(scadSource).digest("hex");
+      fallbackPrefix = `${ASSEMBLY_RENDER_CACHE_SCHEMA}\n${renderer}\n${sourceHash}\n`;
+    }
+    const definitions = getOpenScadDefinitionEntries(parameters)
+      .map(([key, value]) => `${key}=${value}`)
+      .sort()
+      .join("\n");
+    return createHash("sha256").update(fallbackPrefix).update(definitions).digest("hex");
+  };
 }
 
 /** Bounded least-recently-used cache; entries are copied in and out. */

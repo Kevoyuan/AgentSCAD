@@ -60,6 +60,29 @@ function project(point: Point3) {
   };
 }
 
+/** Read only the binary header. A short read or inconsistent table requires the normal parser. */
+export async function binaryStlFileCount(file: string, size: number): Promise<number | null> {
+  if (size < 84) return null;
+  const handle = await fs.open(file, "r");
+  try {
+    const header = Buffer.alloc(84);
+    const { bytesRead } = await handle.read(header, 0, 84, 0);
+    if (bytesRead !== 84) return null;
+    const count = header.readUInt32LE(80);
+    return count > 0 && 84 + count * 50 <= size ? count : null;
+  } finally {
+    await handle.close();
+  }
+}
+
+function checkPreviewLimit(triangleCount: number) {
+  if (triangleCount > MAX_PREVIEW_TRIANGLES) {
+    throw new Error(
+      `STL has ${triangleCount} triangles; preview limit is ${MAX_PREVIEW_TRIANGLES}`
+    );
+  }
+}
+
 export function inspectBinaryStl(buffer: Buffer): {
   triangleCount: number;
   triangles: ProjectedTriangle[];
@@ -75,11 +98,7 @@ export function inspectBinaryStl(buffer: Buffer): {
   if (triangleCount === 0 || expectedSize > buffer.length) {
     throw new Error("STL has an invalid binary triangle table");
   }
-  if (triangleCount > MAX_PREVIEW_TRIANGLES) {
-    throw new Error(
-      `STL has ${triangleCount} triangles; preview limit is ${MAX_PREVIEW_TRIANGLES}`
-    );
-  }
+  checkPreviewLimit(triangleCount);
 
   const triangles: ProjectedTriangle[] = [];
   for (let index = 0; index < triangleCount; index += 1) {
@@ -167,5 +186,10 @@ export async function renderStlFilePreview(
   pngFilePath: string,
   options: PreviewSizeOptions = {}
 ): Promise<{ triangleCount: number }> {
+  const { size } = await fs.stat(stlFilePath);
+  if (size > 84 + MAX_PREVIEW_TRIANGLES * 50) {
+    const count = await binaryStlFileCount(stlFilePath, size);
+    if (count !== null) checkPreviewLimit(count);
+  }
   return renderBinaryStlPreview(await fs.readFile(stlFilePath), pngFilePath, options);
 }

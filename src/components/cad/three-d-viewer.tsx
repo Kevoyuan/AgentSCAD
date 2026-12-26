@@ -6,7 +6,9 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Box, AlertCircle } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Job, parseJSON, safeNum } from './types'
+import { renderOnOrbit } from './orbit-render'
 import { ViewerControls, useViewerControls } from './viewer-controls'
+import { groundStl } from './ground-stl'
 import { applyStlDisplayColors } from './stl-display-colors'
 import { cameraPositionForSnapshot, snapshotFromCamera, type CameraSnapshot } from './workspace/watch/camera-preserve'
 import { useTheme } from 'next-themes'
@@ -473,6 +475,7 @@ export function ThreeDViewer({
   const gridHelperRef = useRef<any>(null)
   const axisHelperRef = useRef<any>(null)
   const cameraRef = useRef<any>(null)
+  const requestRenderRef = useRef<(() => void) | null>(null)
   const rendererRef = useRef<any>(null)
   const mainGroupRef = useRef<any>(null)
   const bboxOverlayRef = useRef<any>(null)
@@ -595,6 +598,7 @@ export function ThreeDViewer({
         fieldToken('--shell-canvas-deep', fieldIsDark ? 0x0E0D0C : 0xEDE9E1)
       )
     }
+    requestRenderRef.current?.()
   }, [controlsState, fieldIsDark])
 
   const handleResetCamera = useCallback(() => {
@@ -646,6 +650,7 @@ export function ThreeDViewer({
     if (!mountRef.current || job.state === 'NEW' || job.state === 'SCAD_GENERATED') return
 
     let cancelled = false
+    const download = new AbortController()
     setIsLoading(true)
     setError(null)
 
@@ -659,7 +664,7 @@ export function ThreeDViewer({
 
     let renderer: any = null
     let controls: any = null
-    let animFrameId: number | null = null
+    let orbit: ReturnType<typeof renderOnOrbit> | undefined
 
     let resizeObserver: ResizeObserver | undefined
     let resizeRafId: number | null = null
@@ -790,32 +795,14 @@ export function ThreeDViewer({
             const cacheKey = encodeURIComponent(job.updatedAt || job.parameterValues || '')
             const stlUrl = `${job.stlPath}${job.stlPath.includes('?') ? '&' : '?'}v=${cacheKey}`
 
-            const geometry = await new Promise<any>((resolve, reject) => {
-              loader.load(
-                stlUrl,
-                (geo: any) => resolve(geo),
-                undefined,
-                (err: any) => reject(err),
-              )
-            })
-
-            if (cancelled) {
-              geometry.dispose()
-              return
-            }
+            const response = await fetch(stlUrl, { signal: download.signal })
+            if (!response.ok) throw new Error(`STL download failed (${response.status})`)
+            const bytes = await response.arrayBuffer()
+            if (cancelled) return
+            const geometry = loader.parse(bytes)
             applyStlDisplayColors(THREE, geometry)
 
-            // Center geometry horizontally and ground bottom to y = 0
-            geometry.computeBoundingBox()
-            const bbox = geometry.boundingBox
-            if (!bbox || bbox.isEmpty()) {
-              throw new Error('STL has no renderable geometry')
-            }
-            const center = new THREE.Vector3()
-            bbox.getCenter(center)
-            geometry.translate(-center.x, -bbox.min.y, -center.z)
-            geometry.computeBoundingBox()
-            geometry.computeVertexNormals()
+            groundStl(THREE, geometry)
 
             const vertexColors = geometry.hasAttribute('color')
             const material = new THREE.MeshStandardMaterial({
@@ -957,13 +944,8 @@ export function ThreeDViewer({
 
         setIsLoading(false)
 
-        function animate() {
-          if (cancelled) return
-          animFrameId = requestAnimationFrame(animate)
-          controls.update()
-          renderer.render(scene, camera)
-        }
-        animate()
+        orbit = renderOnOrbit(controls, renderer.domElement, () => renderer.render(scene, camera))
+        requestRenderRef.current = orbit.request
 
         let lastWidth = w
         let lastFit = fitted.dist
@@ -994,6 +976,7 @@ export function ThreeDViewer({
               // Update CSS pixels too. Otherwise the canvas keeps the pre-sheet height.
               rnd.setSize(width, height)
               rnd.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+              orbit?.request()
             })
           }
         })
@@ -1014,7 +997,9 @@ export function ThreeDViewer({
 
     return () => {
       cancelled = true
-      if (animFrameId !== null) cancelAnimationFrame(animFrameId)
+      download.abort()
+      orbit?.dispose()
+      requestRenderRef.current = null
       if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
       resizeObserver?.disconnect()
       sceneRef.current?.traverse((child: any) => {
@@ -1039,6 +1024,7 @@ export function ThreeDViewer({
       cameraRef.current = null
       rendererRef.current = null
       mainGroupRef.current = null
+      bboxOverlayRef.current = null
       if (container) {
         while (container.firstChild) {
           container.removeChild(container.firstChild)
