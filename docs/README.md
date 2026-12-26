@@ -19,6 +19,8 @@
 
 ## Evaluation
 
+- [CADGenBench scores, STEP holdout and assembly results](./evaluations/cad-results.md) · [中文评测结果](./evaluations/cad-results.zh-CN.md)
+
 - [Evidence model](./EVIDENCE_MODEL.md), [invariants](./PROPERTY_TESTS_AND_INVARIANTS.md) and [assembly evidence log](./ASSEMBLY_EVIDENCE_LOG.md)
 - [Benchmark families](../bench/README.md), [evaluation commands](./BENCHMARK.md), [report](./BENCHMARK_REPORT.md), [failure atlas](./FAILURE_ATLAS.md) and [case study](./CASE_STUDY.md)
 

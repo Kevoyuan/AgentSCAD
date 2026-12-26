@@ -13,6 +13,7 @@ Start with the user's input and goal. Read only the relevant command help. Use
 | Task | Examples and usage |
 |---|---|
 | Check the installation | `agentscad doctor --help` |
+| Compare drawing views with a STEP or STL model | `agentscad drawing diff --help` |
 | Identify a drawing format offline | `agentscad drawing inspect --help` |
 | Validate or generate drawing observations | `agentscad drawing interpret --help` |
 | Build from a drawing and optional source | `agentscad drawing build --help` |

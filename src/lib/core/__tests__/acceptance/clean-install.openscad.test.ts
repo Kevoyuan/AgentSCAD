@@ -115,6 +115,20 @@ afterAll(async () => {
 });
 
 describe("clean installation of the packed distribution", () => {
+  test("npx runs the standalone Node CLI offline without Web dependencies", async () => {
+    const manifest = JSON.parse(await fs.readFile(path.join(packageDir, "package.json"), "utf8"));
+    expect(manifest.dependencies).toEqual({});
+    expect(manifest.engines.node).toBeDefined();
+    const result = spawnSync("npx", ["--offline", "--yes", "--package=" + build.tarball, "agentscad", "--version"], {
+      cwd: root,
+      env: { ...cleanEnv(), npm_config_cache: path.join(root, "npx-cache") },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(build.version);
+  }, 35_000);
+
   test("the archive contains the distribution and no repository material", () => {
     expect(build.files).toContain("package/package.json");
     expect(build.files).toContain("package/bin/agentscad.js");
@@ -251,7 +265,7 @@ describe("clean installation of the packed distribution", () => {
     const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
     const client = new Client({ name: "agentscad-clean-install", version: "1.0.0" });
     const transport = new StdioClientTransport({
-      command: process.execPath,
+      command: "node",
       args: [
         path.join(packageDir, "bin", "agentscad-mcp.js"),
         "--workspace",
@@ -298,8 +312,8 @@ describe("clean installation of the packed distribution", () => {
       "}));",
       "",
     ].join("\n");
-    await fs.writeFile(path.join(installDir, "consumer.ts"), consumer);
-    const result = spawnSync(process.execPath, ["consumer.ts"], {
+    await fs.writeFile(path.join(installDir, "consumer.mjs"), consumer);
+    const result = spawnSync("node", ["consumer.mjs"], {
       cwd: installDir,
       encoding: "utf8",
       env: cleanEnv(),

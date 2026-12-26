@@ -3,7 +3,7 @@
  * Build the local AgentSCAD distributable.
  *
  * The result is a packed tarball (`agentscad-<version>.tgz`) that contains the
- * CLI, the MCP stdio server and the SDK as Bun bundles, the read-only engine
+ * CLI, the MCP stdio server and the SDK as Node.js bundles, the read-only engine
  * assets (skills, case corpus, external agent skill), the type sources and the
  * licence notices. Nothing is published: the generated manifest keeps
  * `private: true`.
@@ -303,7 +303,7 @@ function packageReadme(version: string): string {
     "",
     "## Requirements",
     "",
-    "- Bun (tested with 1.3.13). The bins use `#!/usr/bin/env bun`; Node is untested.",
+    "- Node.js 22.22.0 or later. No Bun or Web installation required.",
     "- OpenSCAD on `PATH`, or `OPENSCAD_BIN` pointing at the binary, for compile, render,",
     "  rebuild, export and drawing extrude.",
     "- Native offline STEP: use Python 3.12 with build123d==0.10.0 and compatible cadquery-ocp<8.",
@@ -338,7 +338,7 @@ function packageReadme(version: string): string {
     "Local STEP MCP configuration (stdio; replace paths; set AGENTSCAD_CAD_PYTHON as above):",
     "",
     "```json",
-    '{ "command": "bun", "args": ["<install-dir>/node_modules/agentscad/bin/agentscad-mcp.js", "--workspace", "<absolute-project>", "--profile", "cad-import"] }',
+    '{ "command": "node", "args": ["<install-dir>/node_modules/agentscad/bin/agentscad-mcp.js", "--workspace", "<absolute-project>", "--profile", "cad-import"] }',
     "```",
     "",
     "## Limitations",
@@ -368,7 +368,7 @@ function stageManifest(version: string): Record<string, unknown> {
       "AgentSCAD headless CAD engine: CLI, MCP stdio server and TypeScript SDK. Local distributable; not published.",
     license: "MIT",
     type: "module",
-    engines: { bun: ">=1.3.0" },
+    engines: { node: ">=22.22.0" },
     bin: {
       "agentscad": "bin/agentscad.js",
       "agentscad-mcp": "bin/agentscad-mcp.js",
@@ -418,7 +418,7 @@ export async function buildDistribution(options: BuildOptions = {}): Promise<Bui
   for (const { entry, outfile } of ENTRYPOINTS) {
     const result = await Bun.build({
       entrypoints: [path.join(REPO_ROOT, entry)],
-      target: "bun",
+      target: "node",
       outdir: path.join(stageDir, "dist"),
       splitting: true,
       external: [...BUNDLE_EXTERNALS],
@@ -438,11 +438,11 @@ export async function buildDistribution(options: BuildOptions = {}): Promise<Bui
   // 2. Bin launchers.
   await fs.writeFile(
     path.join(stageDir, "bin", "agentscad.js"),
-    '#!/usr/bin/env bun\n// agentscad CLI launcher (local distributable)\nimport "../dist/agentscad.js";\n',
+    '#!/usr/bin/env node\n// agentscad CLI launcher (local distributable)\nimport "../dist/agentscad.js";\n',
   );
   await fs.writeFile(
     path.join(stageDir, "bin", "agentscad-mcp.js"),
-    '#!/usr/bin/env bun\n// AgentSCAD MCP stdio server launcher (local distributable)\nimport "../dist/server.js";\n',
+    '#!/usr/bin/env node\n// AgentSCAD MCP stdio server launcher (local distributable)\nimport "../dist/server.js";\n',
   );
 
   // 3. Engine assets.

@@ -13,21 +13,22 @@ adds no packaging machinery and no second pipeline.
 
 | Surface | Entry | Distribution form |
 |---|---|---|
-| CLI | `agentscad` | `bin/agentscad.js` launcher, `#!/usr/bin/env bun`, imports `dist/agentscad.js` |
+| CLI | `agentscad` | `bin/agentscad.js` launcher, `#!/usr/bin/env node`, imports `dist/agentscad.js` |
 | MCP server | `agentscad-mcp` | `bin/agentscad-mcp.js` launcher, imports `dist/server.js` |
-| SDK | `agentscad/sdk` | `dist/index.js` (Bun bundle); types are the shipped TypeScript sources |
+| SDK | `agentscad/sdk` | `dist/index.js` (Node.js bundle); types are the shipped TypeScript sources |
 | Agent skill | `agent-skills/agentscad/` | shipped inside the package; project-only `agentscad skills install codex` or `agentscad skills install claude` |
 
 ## Build
 
 ```bash
+bun install --frozen-lockfile
 bun scripts/package/build-distribution.ts            # writes dist/agentscad-<version>.tgz
 bun scripts/package/build-distribution.ts --out /tmp/x
 ```
 
 The build performs, before packing:
 
-1. **Bundling** with `Bun.build` (`target: bun`, code splitting). Splitting is
+1. **Bundling** with `Bun.build` (`target: node`, code splitting). Splitting is
    required: without it the external `@prisma/client` import of the lazily
    loaded job modules is hoisted to the top of the entry file and the package
    fails at startup. With splitting, the job chunk loads only when a managed
@@ -71,7 +72,7 @@ import { createAgentSCAD } from "agentscad/sdk";
 MCP client configuration (stdio):
 
 ```json
-{ "command": "bun", "args": ["<install-dir>/node_modules/agentscad/bin/agentscad-mcp.js"] }
+{ "command": "node", "args": ["<install-dir>/node_modules/agentscad/bin/agentscad-mcp.js"] }
 ```
 
 ## What the clean-installation test verifies
@@ -95,8 +96,7 @@ CLI, MCP server and SDK from there with no provider credential, no
 
 ## Limitations
 
-- **Bun only.** The bins require Bun (tested with 1.3.13). Node and `npx`
-  execution of the bins are untested and not claimed.
+- **Node.js 22.22+** runs the installed bins. Bun is used to build the archive.
 - **Not published.** No registry name is claimed.
 - **Managed jobs are unavailable in the package.** `job.*`, `version.*`,
   `outcome.*` and `evidence.*` need a generated Prisma client and a model

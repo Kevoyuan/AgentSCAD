@@ -154,9 +154,9 @@ The packed distribution (see [PACKAGING.md](./PACKAGING.md)) installs an
 client at the installed launcher:
 
 ```json
-{ "command": "bun", "args": ["<install-dir>/node_modules/agentscad/bin/agentscad-mcp.js"] }
+{ "command": "node", "args": ["<install-dir>/node_modules/agentscad/bin/agentscad-mcp.js"] }
 ```
 
 The launcher accepts the same `--workspace` and `--profile` options as
-`src/mcp/server.ts`. The package is Bun-only and unpublished; managed job tools
+`src/mcp/server.ts`. The package is built for Node.js and unpublished; managed job tools
 return `CAPABILITY_UNAVAILABLE` there because no Prisma client is generated.

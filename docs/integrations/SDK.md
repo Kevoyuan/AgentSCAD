@@ -137,6 +137,6 @@ Only the local adapter exists. A remote adapter (HTTP to a server) is planned an
 not exposed: `run` always executes in this process.
 
 From the local distributable (see [PACKAGING.md](./PACKAGING.md)) the import is
-`agentscad/sdk` after `npm install ./agentscad-<version>.tgz`, under Bun. The package
+`agentscad/sdk` after `npm install ./agentscad-<version>.tgz`, under Node.js. The package
 ships its types as TypeScript sources that use the `@/` path alias; map `@/*` to
 `<package>/src/*` in a consumer `tsconfig.json` for editor type-checking.
