@@ -104,6 +104,7 @@ beforeAll(() => {
       },
     }),
     clearValidationCache: mock(() => undefined),
+    invalidateValidationCacheEntry: mock(() => undefined),
     getCriticalValidationFailures: mock(() => []),
     validateRenderedArtifacts: mock(async (input: Record<string, unknown>) => {
       lastValidateInput = input;

@@ -11,6 +11,7 @@
  */
 import { unzipSync } from 'fflate'
 import { validateAssemblySpec, validateRigidTransform } from '@/lib/assembly/assembly-spec'
+import { exactArrayBuffer } from './mesh-bytes'
 
 const SHA = /^[a-f0-9]{64}$/
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
@@ -50,10 +51,7 @@ function requireReplay(condition: unknown, message: string): asserts condition {
 
 async function sha256(bytes: Uint8Array): Promise<string> {
   requireReplay(typeof crypto !== 'undefined' && !!crypto.subtle, 'Web Crypto is unavailable; cannot verify STL hashes.')
-  // Owned ArrayBuffer-backed copy avoids SharedArrayBuffer/BufferSource incompatibilities.
-  const copy = new Uint8Array(bytes.length)
-  copy.set(bytes)
-  const digest = await crypto.subtle.digest('SHA-256', copy)
+  const digest = await crypto.subtle.digest('SHA-256', exactArrayBuffer(bytes))
   return Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('')
 }
 

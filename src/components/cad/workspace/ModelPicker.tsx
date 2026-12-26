@@ -130,7 +130,7 @@ export function recommendedModelIds(models: ModelInfo[]) {
   return picks
 }
 
-export function ModelPicker({
+export const ModelPicker = React.memo(function ModelPicker({
   models,
   value,
   isLoading,
@@ -338,4 +338,4 @@ export function ModelPicker({
       </PopoverContent>
     </Popover>
   )
-}
+})

@@ -753,6 +753,15 @@ export async function validateStl(
 }
 
 /**
+ * Invalidate cached validation results and mesh metadata for a single job/file
+ * without evicting unrelated concurrent jobs.
+ */
+export function invalidateValidationCacheEntry(stlPath: string, jobId?: string): void {
+  validationCache.delete(stlPath);
+  if (jobId) meshDataCache.delete(jobId);
+}
+
+/**
  * Clear the validation cache (useful for testing or when STL files change).
  */
 export function clearValidationCache(): void {

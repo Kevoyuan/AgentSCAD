@@ -8,7 +8,7 @@ import { recordJobOutcomeSafe } from "@/lib/outcome/job-outcome";
 import { writeScadParameters } from "@/lib/tools/scad-parameter-writer";
 import { extractParameterDefsFromScad, withSourceParameterMetadata } from "@/lib/tools/scad-parameter-extractor";
 import { renderScadArtifacts, buildRenderFailureLog } from "@/lib/tools/scad-renderer";
-import { clearValidationCache, validateRenderedArtifacts } from "@/lib/tools/validation-tool";
+import { invalidateValidationCacheEntry, validateRenderedArtifacts } from "@/lib/tools/validation-tool";
 import { appendMotionEvidence } from "@/lib/validation/motion-contract";
 import { buildJobQuality } from "@/lib/validation/job-quality";
 import { evaluateDeliveryDecision } from "@/lib/validation/delivery-decision";
@@ -122,7 +122,7 @@ export async function updateJobParameters(job: Job, parameters: Record<string, u
     if (!source) throw new ParameterValidationError(["Recheck requires existing source"]);
     stage = "render";
     const artifacts = await renderScadArtifacts(job.id, source, undefined, execution.assertActive);
-    clearValidationCache();
+    invalidateValidationCacheEntry(artifacts.stlFilePath, job.id);
     await execution.update({ data: {
       state: "RENDERED", stlPath: artifacts.stlPath, pngPath: artifacts.pngPath,
       renderLog: JSON.stringify(artifacts.renderLog),

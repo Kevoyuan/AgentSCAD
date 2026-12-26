@@ -28,6 +28,9 @@ import { Notification, NotificationType } from '@/components/cad/notification-ce
 import { ActivityEvent, ActivityEventType } from '@/components/cad/job-activity-feed'
 import { copyText } from '@/lib/clipboard'
 
+const pointerOptions = { activationConstraint: { distance: 5 } }
+const keyboardOptions = { coordinateGetter: sortableKeyboardCoordinates }
+
 export function useWorkspaceState() {
   const { t } = useI18n()
 
@@ -44,7 +47,8 @@ export function useWorkspaceState() {
     }
     return DEFAULT_FILTER_STATE
   })
-  const [showCommandPalette, setShowCommandPalette] = useState(false)
+  // Delay loading until first use. Keep the dialog mounted after closing for focus restoration and exit animation.
+  const [showCommandPalette, setShowCommandPalette] = useState<boolean>()
   const [isCreating, setIsCreating] = useState(false)
   const [newJobText, setNewJobText] = useState('')
   const [newJobModelId, setNewJobModelId] = useState('')
@@ -135,14 +139,8 @@ export function useWorkspaceState() {
 
   // ── DnD Sensors ─────────────────────────────────────────────────────────
   const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: {
-        distance: 5,
-      },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
+    useSensor(PointerSensor, pointerOptions),
+    useSensor(KeyboardSensor, keyboardOptions),
   )
 
   const handleDragStart = (event: DragStartEvent) => {

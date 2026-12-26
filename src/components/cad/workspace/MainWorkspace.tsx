@@ -22,7 +22,7 @@ import { useI18n } from '@/components/i18n-provider'
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { createContext, memo, useState, useRef, useEffect, useCallback, useMemo, useLayoutEffect } from 'react'
 import {
   Box, Play, Settings,
   Plus, Keyboard,
@@ -46,8 +46,10 @@ import { cn } from '@/lib/utils'
 
 const NotificationCenter = dynamic(() => import('@/components/cad/notification-center').then(m => ({ default: m.NotificationCenter })), { ssr: false })
 const CommandPalette = dynamic(() => import('@/components/cad/command-palette').then(m => ({ default: m.CommandPalette })), { ssr: false })
-const ThemePanel = dynamic(() => import('@/components/cad/theme-panel').then(m => ({ default: m.ThemePanel })), { ssr: false })
 
+const InspectorPanel = dynamic(() => import('./InspectorPanel').then(m => m.InspectorPanel), {
+  loading: () => <Skeleton className="h-full w-full" />,
+})
 const StatsDashboard = dynamic(() => import('@/components/cad/stats-dashboard').then(m => ({ default: m.StatsDashboard })), { ssr: false, loading: () => <div className="p-6"><Skeleton className="h-96 w-full rounded-[9px]" /></div> })
 const JobCompare = dynamic(() => import('@/components/cad/job-compare').then(m => ({ default: m.JobCompare })), { ssr: false, loading: () => <div className="p-6"><Skeleton className="h-96 w-full rounded-[9px]" /></div> })
 
@@ -56,7 +58,6 @@ import { JobListPanel } from './JobListPanel'
 import { ViewerPanel } from './ViewerPanel'
 import { WatchViewportPanel } from './watch/WatchViewportPanel'
 import { useWatchTarget } from './watch/useWatchBridge'
-import { InspectorPanel } from './InspectorPanel'
 import { SettingsSheet, type SettingsTab } from './SettingsSheet'
 import { LanguageSelect } from '@/components/cad/language-panel'
 import { ViewCube } from './ViewCube'
@@ -73,8 +74,8 @@ import { ChecksModule, checksModuleHint } from './ChecksModule'
 import { DecisionModule, readInterpretations } from './DecisionModule'
 import { ReadoutModule } from './ReadoutModule'
 import { resolveParameterSchema, effectiveParameterValues, builtParameterValues, parameterBoundingBox, parameterWallThickness } from './parameter-schema'
-import { sendChatMessage, updateParameters, fetchJobVersions, fetchModels, type ModelDirectoryStatus, type ModelInfo } from '@/components/cad/api'
-import { getJobStateUi, getJobStateLabel, STATE_TONE_CLASS, STATE_TONE_DOT_CLASS } from '@/components/cad/types'
+import { sendChatMessage, updateParameters, fetchJobVersionCount, fetchModels, type ModelDirectoryStatus, type ModelInfo } from '@/components/cad/api'
+import { type Job, getJobStateUi, getJobStateLabel, STATE_TONE_CLASS, STATE_TONE_DOT_CLASS } from '@/components/cad/types'
 
 export type DensityPreset = 'full' | 'tuning' | 'model-only'
 
@@ -84,8 +85,6 @@ export type DensityPreset = 'full' | 'tuning' | 'model-only'
  * claim a revision that does not exist.
  */
 function useRevision(jobId: string | null): number {
-
-
   const [state, setState] = useState<{ jobId: string | null; count: number }>({ jobId, count: 0 })
 
   // Reset during render when the design changes: an effect would cost a second
@@ -97,17 +96,15 @@ function useRevision(jobId: string | null): number {
 
   useEffect(() => {
     if (!jobId) return
-    let cancelled = false
-    fetchJobVersions(jobId)
-      .then(({ versions }) => {
-        if (!cancelled) setState({ jobId, count: Array.isArray(versions) ? versions.length : 0 })
+    const controller = new AbortController()
+    fetchJobVersionCount(jobId, controller.signal)
+      .then(count => {
+        if (!controller.signal.aborted) setState({ jobId, count })
       })
       .catch(() => {
-        if (!cancelled) setState({ jobId, count: 0 })
+        if (!controller.signal.aborted) setState({ jobId, count: 0 })
       })
-    return () => {
-      cancelled = true
-    }
+    return () => controller.abort()
   }, [jobId])
 
   return state.count + 1
@@ -171,7 +168,51 @@ const DEFAULT_MODULE_STATES: Record<string, ModuleState> = {
   readout: { isFree: false, isCollapsed: false, zIndex: 25 },
 }
 
+type Angles = { azimuth: number; elevation: number }
+type CameraCommand = (view: Angles | 'fit') => void
+
+const CameraContext = createContext<{
+  viewCommand: Angles & { nonce: number; fit: number }
+  handleViewChange: (view: Angles) => void
+} | null>(null)
+
+// Orbit updates reach just the viewport and cube. The rest of the workspace
+// receives a stable command callback for keyboard shortcuts.
 export function MainWorkspace() {
+  // One camera, two controls. The cube mirrors these angles; the viewport reports
+  // them back on every orbit, and a cube click bumps the nonce to command a view.
+  const [camera, setCamera] = useState({ azimuth: 45, elevation: 27 })
+  const [viewNonce, setViewNonce] = useState(0)
+  const [fitNonce, setFitNonce] = useState(0)
+  const applyViewCommand = useCallback<CameraCommand>(next => {
+    if (next === 'fit') setFitNonce(v => v + 1)
+    else setCamera(next)
+    setViewNonce(v => v + 1)
+  }, [])
+
+  const handleViewChange = useCallback((next: Angles) => {
+    // Ignore camera echoes, including equivalent angles across the wrap.
+    setCamera(prev =>
+      Math.abs(((prev.azimuth - next.azimuth + 540) % 360) - 180) < 0.05 &&
+      Math.abs(prev.elevation - next.elevation) < 0.05 ? prev : next
+    )
+  }, [])
+
+  return (
+    <CameraContext.Provider value={{ viewCommand: { ...camera, nonce: viewNonce, fit: fitNonce }, handleViewChange }}>
+      <WorkspaceShell applyViewCommand={applyViewCommand} />
+    </CameraContext.Provider>
+  )
+}
+
+// Keep event handlers current without rebuilding each panel on every keystroke.
+function usePanelAction<A extends unknown[], R>(action: (...args: A) => R) {
+  const latest = useRef(action)
+  useLayoutEffect(() => { latest.current = action }, [action])
+  return useCallback((...args: A) => latest.current(...args), [])
+}
+
+const WorkspaceShell = memo(function WorkspaceShell({ applyViewCommand }: { applyViewCommand: CameraCommand }) {
   const { t } = useI18n()
 
   const state = useWorkspaceState()
@@ -187,11 +228,11 @@ export function MainWorkspace() {
   const [providerRevision, setProviderRevision] = useState(0)
   const [cases, setCases] = useState(false)
   const floatingPrompt = state.newJobText
-  const focusComposer = (preset?: string) => {
+  const focusComposer = usePanelAction((preset?: string) => {
     setActiveSheet(null)
     if (preset) state.setNewJobText(previous => previous.trim() ? previous + '\n' + preset : preset)
     requestAnimationFrame(() => document.getElementById('prompt')?.focus())
-  }
+  })
 
   const [generationModels, setGenerationModels] = useState<ModelInfo[]>([])
   const [isLoadingModels, setIsLoadingModels] = useState(true)
@@ -256,11 +297,6 @@ export function MainWorkspace() {
   // Direction C2 Density and Visibility Controls
   const [density, setDensity] = useState<DensityPreset>('full')
   const [settingsOpen, setSettingsOpen] = useState(false)
-  // One camera, two controls. The cube mirrors these angles; the viewport reports
-  // them back on every orbit, and a cube click bumps the nonce to command a view.
-  const [camera, setCamera] = useState({ azimuth: 45, elevation: 27 })
-  const [viewNonce, setViewNonce] = useState(0)
-  const [fitNonce, setFitNonce] = useState(0)
   const [isSpaceHidden, setIsSpaceHidden] = useState(false)
   const [moduleStates, setModuleStates] = useState<Record<string, ModuleState>>(DEFAULT_MODULE_STATES)
   const [highestZIndex, setHighestZIndex] = useState(30)
@@ -280,14 +316,14 @@ export function MainWorkspace() {
     setParamDraft(null)
   }, [selectedJobId])
 
-  const resolvedSchema = resolveParameterSchema(state.selectedJob)
-  const effectiveValues = effectiveParameterValues(state.selectedJob, paramDraft)
+  const resolvedSchema = useMemo(() => resolveParameterSchema(state.selectedJob), [state.selectedJob])
+  const effectiveValues = useMemo(() => effectiveParameterValues(state.selectedJob, paramDraft), [state.selectedJob, paramDraft])
   /* The values the part was built from. Every "changed" answer on this screen is
      measured against this baseline and nothing else (DESIGN.md section 18: one
      writer for staleness). Comparing against `parameter.value` instead reports a
      change the moment a part whose build overrode the declared default is
      opened — the database contains exactly such a row. */
-  const baselineValues = builtParameterValues(state.selectedJob, resolvedSchema)
+  const baselineValues = useMemo(() => builtParameterValues(state.selectedJob, resolvedSchema), [state.selectedJob, resolvedSchema])
   const declaredBox = Object.keys(effectiveValues).length ? parameterBoundingBox(effectiveValues) : null
   const declaredWall = parameterWallThickness(effectiveValues)
 
@@ -525,23 +561,16 @@ export function MainWorkspace() {
       const want = VIEW_KEYS[e.key]
       if (!want || e.metaKey || e.ctrlKey || e.altKey) return
       e.preventDefault()
-      if (want === 'fit') {
-        setViewNonce(v => v + 1)          // nonce bump re-applies even at the same angle
-        setFitNonce(v => v + 1)
-      } else {
-        setCamera(want)
-        setFitNonce(0)
-        setViewNonce(v => v + 1)
-      }
+      applyViewCommand(want)
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [state.showComposer, state.setActiveTab, state.selectedJob])
+  }, [state.showComposer, state.setActiveTab, state.selectedJob, applyViewCommand])
 
   // Command Palette Actions
   /* Icons inherit currentColor on purpose: the palette is a command list, not a
      colour legend. The previous per-row greens/ambers/oranges read as status. */
-  const commandPaletteActions: CommandAction[] = [
+  const commandPaletteActions: CommandAction[] = state.showCommandPalette === undefined ? [] : [
     {
       id: 'create-job',
       label: t("New part"),
@@ -616,7 +645,7 @@ export function MainWorkspace() {
   ]
 
   const handleCloseAll = () => {
-    state.setShowCommandPalette(false)
+    if (state.showCommandPalette) state.setShowCommandPalette(false)
     state.setShowComposer(false)
     state.setShowShortcuts(false)
     state.setShowStats(false)
@@ -868,36 +897,35 @@ export function MainWorkspace() {
    */
   const failureActionIsSolid = isFailedJob && !isActionArmed
 
-  /*
-   * The cube has two ways to ask for a view and they must reach the same camera:
-   * a click asks for a standard view, a drag asks for a free angle.
-   *
-   * `ThreeDViewer` applies a command only when the nonce changes - that guard is
-   * what keeps an unrelated re-render from re-applying a stale angle. The drag path
-   * used to set the angle without bumping it, so dragging the cube rotated the cube,
-   * moved the label, and left the part exactly where it was (measured: 0 of 360,000
-   * viewport pixels changed). Both paths now go through here.
-   */
-  const applyViewCommand = (next: { azimuth: number; elevation: number }) => {
-    setCamera({ azimuth: next.azimuth, elevation: next.elevation })
-    setViewNonce(v => v + 1)
-  }
-
-  /*
-   * The viewer reports its camera back on every orbit frame. A command we just sent
-   * arrives as an echo of the same angle, and storing it as a fresh object would
-   * re-render the whole workspace a second time per pointer move during a cube drag -
-   * that echo was the other half of the drag lag. Angles wrap, so compare them on a
-   * circle; elevation does not, so compare it directly.
-   */
-  const handleViewChange = (next: { azimuth: number; elevation: number }) => {
-    setCamera(prev =>
-      Math.abs(((prev.azimuth - next.azimuth + 540) % 360) - 180) < 0.05 &&
-      Math.abs(prev.elevation - next.elevation) < 0.05
-        ? prev
-        : { azimuth: next.azimuth, elevation: next.elevation }
-    )
-  }
+  const selectPart = usePanelAction((job: Job) => {
+    state.selectJob(job, 'SPEC')
+    if (isNarrow) setActiveSheet(null)
+  })
+  const showLog = usePanelAction((job: Job) => {
+    state.handleQuickViewLog(job)
+    setShowDetails(true)
+  })
+  const handleDragStart = usePanelAction(state.handleDragStart)
+  const handleDragEnd = usePanelAction(state.handleDragEnd)
+  const handleDragCancel = usePanelAction(state.handleDragCancel)
+  const toggleSelect = usePanelAction(state.toggleSelect)
+  const handleProcess = usePanelAction(state.handleProcess)
+  const handleDelete = usePanelAction(state.handleDelete)
+  const handleDuplicate = usePanelAction(state.handleDuplicate)
+  const handleBatchAction = usePanelAction(state.handleBatchAction)
+  const handleResolveIntent = usePanelAction(state.handleResolveIntent)
+  const downloadScad = usePanelAction(state.downloadScad)
+  const handleRepair = usePanelAction(state.handleRepair)
+  const handleVisualRepair = usePanelAction(state.handleVisualRepair)
+  const clearSelection = usePanelAction(() => state.setSelectedIds(new Set()))
+  const resetFilters = usePanelAction(() => state.handleFilterChange({ ...DEFAULT_FILTER_STATE }))
+  const openStats = usePanelAction(() => state.setShowStats(true))
+  const openCompare = usePanelAction(() => state.setShowCompare(true))
+  const refreshModels = useCallback(() => setModelRefreshRevision(revision => revision + 1), [])
+  const manageModels = usePanelAction(() => {
+    setSettingsTab('providers')
+    state.setShowSettings(true)
+  })
 
   // Re-stacking positions for column layout
   // When a module is free, its user-dragged coordinates are used.
@@ -1381,27 +1409,24 @@ export function MainWorkspace() {
                 activeDragId={state.activeDragId}
                 sensors={state.sensors}
                 isFirstLoadComplete={state.isFirstLoadComplete}
-                onDragStart={state.handleDragStart}
-                onDragEnd={state.handleDragEnd}
-                onDragCancel={state.handleDragCancel}
-                onSelectJob={(job) => {
-                  state.selectJob(job, 'SPEC')
-                  if (isNarrow) setActiveSheet(null)
-                }}
-                onToggleSelect={state.toggleSelect}
-                onProcess={state.handleProcess}
-                onCancel={(j) => state.setCancelTarget(j)}
-                onDuplicate={state.handleDuplicate}
-                onDelete={state.handleDelete}
+                onDragStart={handleDragStart}
+                onDragEnd={handleDragEnd}
+                onDragCancel={handleDragCancel}
+                onSelectJob={selectPart}
+                onToggleSelect={toggleSelect}
+                onProcess={handleProcess}
+                onCancel={state.setCancelTarget}
+                onDuplicate={handleDuplicate}
+                onDelete={handleDelete}
                 onLinkParent={state.handleLinkParent}
-                onBatchAction={state.handleBatchAction}
-                onClearSelection={() => state.setSelectedIds(new Set())}
+                onBatchAction={handleBatchAction}
+                onClearSelection={clearSelection}
                 onFilterChange={state.handleFilterChange}
                 onSetActiveTab={state.setActiveTab}
                 onShowComposer={focusComposer}
-                onResetFilters={() => state.handleFilterChange({ ...DEFAULT_FILTER_STATE })}
-                onOpenStats={() => state.setShowStats(true)}
-                onOpenCompare={() => state.setShowCompare(true)}
+                onResetFilters={resetFilters}
+                onOpenStats={openStats}
+                onOpenCompare={openCompare}
               />
             </Module>
           )}
@@ -1434,41 +1459,40 @@ export function MainWorkspace() {
               draggable={false}
               bodyClassName="h-full p-0"
             >
-              {watch.target || watch.error ? (
-                <WatchViewportPanel
-                  target={watch.target}
-                  configError={watch.error}
-                  viewCommand={{ azimuth: camera.azimuth, elevation: camera.elevation, nonce: viewNonce, fit: fitNonce }}
-                  onViewChange={handleViewChange}
-                />
-              ) : (
-              <ViewerPanel
-                viewCommand={{ azimuth: camera.azimuth, elevation: camera.elevation, nonce: viewNonce, fit: fitNonce }}
-                onViewChange={handleViewChange}
-                selectedJob={state.selectedJob}
-                isProcessing={state.isProcessing}
-                processingJobId={state.processingJobId}
-                pipelineEvents={state.pipelineEvents}
-                onProcess={state.handleProcess}
-                onResolveIntent={state.handleResolveIntent}
-                onCancel={(j) => state.setCancelTarget(j)}
-                onDelete={state.handleDelete}
-                onDownloadScad={state.downloadScad}
-                onView3D={state.handleQuickView3D}
-                onViewLog={(job) => {
-                  state.handleQuickViewLog(job)
-                  setShowDetails(true)
-                }}
-                onShare={state.handleQuickShare}
-                onRepair={state.handleRepair}
-                onVisualRepair={state.handleVisualRepair}
-                onSetActiveTab={state.setActiveTab}
-                onShowComposer={focusComposer}
-                isFirstLoadComplete={state.isFirstLoadComplete}
-                hasParts={state.allJobs.length > 0}
-                failureActionIsSolid={failureActionIsSolid}
-              />
-              )}
+              <CameraContext.Consumer>
+                {camera => camera && (watch.target || watch.error ? (
+                    <WatchViewportPanel
+                      target={watch.target}
+                      configError={watch.error}
+                      viewCommand={camera.viewCommand}
+                      onViewChange={camera.handleViewChange}
+                    />
+                ) : (
+                    <ViewerPanel
+                      viewCommand={camera.viewCommand}
+                      onViewChange={camera.handleViewChange}
+                      selectedJob={state.selectedJob}
+                      isProcessing={state.isProcessing}
+                      processingJobId={state.processingJobId}
+                      pipelineEvents={state.pipelineEvents}
+                      onProcess={handleProcess}
+                      onResolveIntent={handleResolveIntent}
+                      onCancel={state.setCancelTarget}
+                      onDelete={handleDelete}
+                      onDownloadScad={downloadScad}
+                      onView3D={state.handleQuickView3D}
+                      onViewLog={showLog}
+                      onShare={state.handleQuickShare}
+                      onRepair={handleRepair}
+                      onVisualRepair={handleVisualRepair}
+                      onSetActiveTab={state.setActiveTab}
+                      onShowComposer={focusComposer}
+                      isFirstLoadComplete={state.isFirstLoadComplete}
+                      hasParts={state.allJobs.length > 0}
+                      failureActionIsSolid={failureActionIsSolid}
+                    />
+                ))}
+              </CameraContext.Consumer>
             </Module>
           )}
 
@@ -1653,12 +1677,16 @@ export function MainWorkspace() {
               DESIGN.md section 4 - the cube is a shortcut into the same camera. */}
           {!isSpaceHidden && !isNarrow && (
             <div className="absolute left-[292px] bottom-[136px] z-20 pointer-events-auto" data-testid="view-cube">
-              <ViewCube
-                azimuth={camera.azimuth}
-                elevation={camera.elevation}
-                onChange={applyViewCommand}
-                onCommand={applyViewCommand}
-              />
+              <CameraContext.Consumer>
+                {camera => camera && (
+                  <ViewCube
+                    azimuth={camera.viewCommand.azimuth}
+                    elevation={camera.viewCommand.elevation}
+                    onChange={applyViewCommand}
+                    onCommand={applyViewCommand}
+                  />
+                )}
+              </CameraContext.Consumer>
             </div>
           )}
 
@@ -1860,13 +1888,10 @@ export function MainWorkspace() {
                   value={state.newJobModelId}
                   isLoading={isLoadingModels}
                   loadFailed={modelLoadFailed}
-                  onRefresh={() => setModelRefreshRevision(revision => revision + 1)}
+                  onRefresh={refreshModels}
                   partSelected={Boolean(state.selectedJob)}
                   onChange={state.setNewJobModelId}
-                  onManage={() => {
-                    setSettingsTab('providers')
-                    state.setShowSettings(true)
-                  }}
+                  onManage={manageModels}
                 />
 
                 {!!levels?.length && (
@@ -2166,13 +2191,15 @@ export function MainWorkspace() {
           export footer, so the dialog is gone and both entry points open the sheet. */}
 
       {/* Command Palette */}
-      <CommandPalette
-        open={state.showCommandPalette}
-        onOpenChange={state.setShowCommandPalette}
-        jobs={state.allJobs}
-        onSelectJob={(job) => { state.selectJob(job, 'SPEC') }}
-        actions={commandPaletteActions}
-      />
+      {state.showCommandPalette !== undefined && (
+        <CommandPalette
+          open={state.showCommandPalette}
+          onOpenChange={state.setShowCommandPalette}
+          jobs={state.allJobs}
+          onSelectJob={(job) => { state.selectJob(job, 'SPEC') }}
+          actions={commandPaletteActions}
+        />
+      )}
     </div>
   )
-}
+})

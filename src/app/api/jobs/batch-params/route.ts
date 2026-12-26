@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getJobAccessScope, jobAccessFilter } from '@/lib/job-session'
+import { runParameterBatch } from '@/lib/pipeline/batch-parameters'
 import { updateJobParameters } from '@/lib/pipeline/update-job-parameters'
 
 export const maxDuration = 300
@@ -36,26 +37,13 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
-    const success: string[] = []
-    const failed: string[] = []
+    const results = await runParameterBatch(jobIds, async jobId => {
+      const job = await db.job.findFirst({ where: { id: jobId, ...accessFilter } })
+      if (!job) throw new Error('Job not found')
+      await updateJobParameters(job, parameterValues)
+    })
 
-    await Promise.all([...new Set(jobIds)].map(async (jobId) => {
-      try {
-        const job = await db.job.findFirst({ where: { id: jobId, ...accessFilter } })
-        if (!job) {
-          failed.push(jobId)
-          return
-        }
-
-        await updateJobParameters(job, parameterValues)
-
-        success.push(jobId)
-      } catch {
-        failed.push(jobId)
-      }
-    }))
-
-    return NextResponse.json({ results: { success, failed } })
+    return NextResponse.json({ results })
   } catch (error) {
     console.error('Batch parameter update error:', error)
     return NextResponse.json(

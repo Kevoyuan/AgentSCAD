@@ -1,5 +1,6 @@
 import { unzipSync } from "fflate";
 import { validateAssemblySpec, validateRigidTransform } from "@/lib/assembly/assembly-spec";
+import { decodeArchive, exactArrayBuffer } from "./mesh-bytes";
 
 const SHA = /^[a-f0-9]{64}$/;
 const PART_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -74,9 +75,7 @@ function requireScene(condition: unknown, message: string): asserts condition {
 
 async function sha256(bytes: Uint8Array): Promise<string> {
   requireScene(typeof crypto !== "undefined" && !!crypto.subtle, "Web Crypto is unavailable; cannot verify scene hashes.");
-  const copy = new Uint8Array(bytes.length);
-  copy.set(bytes);
-  const digest = await crypto.subtle.digest("SHA-256", copy);
+  const digest = await crypto.subtle.digest("SHA-256", exactArrayBuffer(bytes));
   return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
 }
 
@@ -373,7 +372,7 @@ export async function openMeasuredAssemblyScene(
 ): Promise<AssemblyScene> {
   requireScene(SHA.test(retained.sha256) && typeof retained.base64 === "string" &&
     retained.base64.length <= 13 * 1024 * 1024, "Invalid measured source-pose archive.");
-  const archive = Uint8Array.from(atob(retained.base64), value => value.charCodeAt(0));
+  const archive = decodeArchive(retained.base64);
   requireScene(await sha256(archive) === retained.sha256, "Measured source-pose archive digest does not match.");
   const latest = await request("/api/jobs/" + encodeURIComponent(jobId) + "/assembly", {
     credentials: "include", cache: "no-store",
