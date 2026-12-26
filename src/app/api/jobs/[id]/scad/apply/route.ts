@@ -14,7 +14,7 @@ import {
 } from '@/lib/tools/scad-parameter-extractor'
 import { buildRenderFailureLog, renderScadArtifacts } from '@/lib/tools/scad-renderer'
 import {
-  clearValidationCache,
+  invalidateValidationCacheEntry,
   getCriticalValidationFailures,
   validateRenderedArtifacts,
 } from '@/lib/tools/validation-tool'
@@ -192,7 +192,7 @@ export async function POST(
             sendEvent({ state: 'SCAD_GENERATED', step: 'rendering', message: 'Generating STL...' })
             sendEvent({ state: 'SCAD_GENERATED', step: 'rendering', message: 'Generating PNG preview...' })
             renderedArtifacts = await renderScadArtifacts(id, scadSource, undefined, execution.assertActive)
-            clearValidationCache()
+            invalidateValidationCacheEntry(renderedArtifacts.stlFilePath, id)
           } catch (error) {
             if (error instanceof JobExecutionStopped) throw error
             const renderError = error instanceof Error ? error.message : 'Unknown OpenSCAD render error'

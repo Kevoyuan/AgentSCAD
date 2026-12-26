@@ -144,18 +144,18 @@ export function JobVersionHistory({ job }: JobVersionHistoryProps) {
   const [filterField, setFilterField] = useState<string | null>(null)
 
   useEffect(() => {
-    let cancelled = false
-    fetchJobVersions(job.id)
+    const controller = new AbortController()
+    fetchJobVersions(job.id, controller.signal)
       .then(data => {
-        if (!cancelled) setVersions(data.versions)
+        if (!controller.signal.aborted) setVersions(data.versions)
       })
       .catch(() => {
-        if (!cancelled) setVersions([])
+        if (!controller.signal.aborted) setVersions([])
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false)
+        if (!controller.signal.aborted) setIsLoading(false)
       })
-    return () => { cancelled = true }
+    return () => controller.abort()
   }, [job.id])
 
   const filteredVersions = useMemo(() => {

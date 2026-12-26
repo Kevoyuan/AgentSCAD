@@ -2,7 +2,7 @@
 
 import { useI18n } from '@/components/i18n-provider'
 
-import { useState, useCallback } from 'react'
+import { memo, useState, useCallback } from 'react'
 import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -28,7 +28,7 @@ const ThreeDViewer = dynamic(() => import('@/components/cad/three-d-viewer').the
   loading: () => null,
 })
 
-export function ViewerPanel({
+export const ViewerPanel = memo(function ViewerPanel({
   viewCommand,
   onViewChange,
   selectedJob,
@@ -328,4 +328,4 @@ export function ViewerPanel({
       </PanelErrorBoundary>
     </div>
   )
-}
+})

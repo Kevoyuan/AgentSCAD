@@ -1,4 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach, mock } from "bun:test";
+import { groundStl } from "../ground-stl";
 import * as THREE from "three";
 import { readFileSync } from "fs";
 import { resolve } from "path";
@@ -6,20 +7,22 @@ import { resolve } from "path";
 describe("Milestone M3 Adversarial Challenge: 3D Viewport Grounding & STL Download", () => {
   // ─── 1. Bounding Box Grounding Math (Y_min = 0.000) ─────────────────────────
   describe("Task 1: 3D Model Grounding Alignment (Y_min = 0.000)", () => {
-    // Exact STL alignment algorithm used in three-d-viewer.tsx (lines 478-487)
-    function applyStlGrounding(geometry: THREE.BufferGeometry) {
-      geometry.computeBoundingBox();
-      const bbox = geometry.boundingBox!;
-      if (!bbox || bbox.isEmpty()) {
-        throw new Error("STL has no renderable geometry");
+    const applyStlGrounding = (geometry: THREE.BufferGeometry) => groundStl(THREE, geometry);
+
+    test("non-indexed STL positions and normals match the original translation path", () => {
+      const mesh = new THREE.BoxGeometry(1.3, 5, 0.003).toNonIndexed();
+      mesh.translate(8, -14, 122);
+      const original = mesh.clone();
+      original.computeBoundingBox();
+      const bounds = original.boundingBox!;
+      const center = bounds.getCenter(new THREE.Vector3());
+      original.translate(-center.x, -bounds.min.y, -center.z);
+      original.computeVertexNormals();
+      applyStlGrounding(mesh);
+      for (const name of ["position", "normal"]) {
+        expect(mesh.getAttribute(name).array).toEqual(original.getAttribute(name).array);
       }
-      const center = new THREE.Vector3();
-      bbox.getCenter(center);
-      geometry.translate(-center.x, -bbox.min.y, -center.z);
-      geometry.computeBoundingBox();
-      geometry.computeVertexNormals();
-      return geometry;
-    }
+    });
 
     // Group-level alignment in three-d-viewer.tsx (lines 521-529)
     function applyGroupLevelAlignment(mainGroup: THREE.Group) {

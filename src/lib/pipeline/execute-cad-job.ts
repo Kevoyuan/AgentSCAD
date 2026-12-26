@@ -25,7 +25,7 @@ import {
   isOpenScadTimeoutError,
 } from "@/lib/tools/scad-timeout";
 import {
-  clearValidationCache,
+  invalidateValidationCacheEntry,
   getCriticalValidationFailures,
   type ValidationResult,
 } from "@/lib/tools/validation-tool";
@@ -1076,7 +1076,7 @@ async function runCadJob(
       sendEvent({ state: "SCAD_GENERATED", step: "rendering", message: "Generating STL..." });
 
       renderedArtifacts = await runtime.invoke("render", jobId, scadCode, undefined, assertExecution, renderOptions);
-      clearValidationCache();
+      invalidateValidationCacheEntry(renderedArtifacts.stlFilePath, jobId);
     } catch (execError) {
       await assertExecution();
       const renderError =
@@ -1352,12 +1352,12 @@ async function runCadJob(
           // Re-render with repaired SCAD
           let repairedArtifacts: RenderedArtifacts | null = null;
           try {
-            clearValidationCache();
             // Compile first: a repaired source that does not even parse used to be
             // persisted and only failed later inside the renderer, which parked the
             // job in HUMAN_REVIEW with a syntax-error artifact.
             await runtime.invoke("compile", repairedScad, renderOptions);
             repairedArtifacts = await runtime.invoke("render", jobId, repairedScad, undefined, assertExecution, renderOptions);
+            invalidateValidationCacheEntry(repairedArtifacts.stlFilePath, jobId);
           } catch (reRenderError) {
             await assertExecution();
             const msg = reRenderError instanceof Error ? reRenderError.message : "Unknown";

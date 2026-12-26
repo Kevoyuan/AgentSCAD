@@ -512,8 +512,16 @@ export interface JobVersion {
   createdAt: string
 }
 
-export async function fetchJobVersions(id: string): Promise<{ versions: JobVersion[] }> {
-  const res = await fetch(`/api/jobs/${id}/versions`)
+export async function fetchJobVersionCount(id: string, signal: AbortSignal): Promise<number> {
+  const res = await fetch(`/api/jobs/${encodeURIComponent(id)}/versions?countOnly=1`, { signal })
+  if (!res.ok) throw new Error('Failed to fetch version count')
+  const { count } = await res.json()
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid version count')
+  return count
+}
+
+export async function fetchJobVersions(id: string, signal?: AbortSignal): Promise<{ versions: JobVersion[] }> {
+  const res = await fetch(`/api/jobs/${encodeURIComponent(id)}/versions`, { signal })
   if (!res.ok) throw new Error('Failed to fetch versions')
   return res.json()
 }

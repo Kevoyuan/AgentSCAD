@@ -113,10 +113,10 @@ export async function validateHandler(
   let pythonReason: string | undefined;
   if (validator.installed) {
     try {
-      const { clearValidationCache, validateStl } = await import("@/lib/mesh-validator");
+      const { invalidateValidationCacheEntry, validateStl } = await import("@/lib/mesh-validator");
       // The validator caches by path; a rebuilt file at the same path must not
       // reuse the previous measurement.
-      clearValidationCache();
+      invalidateValidationCacheEntry(stlPath, "agentscad-direct");
       const results = await validateStl(stlPath, undefined, "agentscad-direct");
       checks.push(...results.map(toCheck));
       pythonRan = true;

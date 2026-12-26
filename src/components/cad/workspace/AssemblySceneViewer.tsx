@@ -3,6 +3,8 @@
 import { CadSelect } from './CadSelect'
 
 import * as React from 'react'
+import { exactArrayBuffer } from './mesh-bytes'
+import { renderOnOrbit } from '../orbit-render'
 import { useI18n } from '@/components/i18n-provider'
 import type { BufferGeometry, MeshStandardMaterial, Object3D } from 'three'
 import type { AssemblyScene } from './assembly-scene-data'
@@ -16,6 +18,7 @@ const PART_COLORS = [0x48a5eb, 0xffb45c, 0x7bd88f, 0xd58cff, 0xf06c7f, 0x6fd6c7,
 export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
   const { t } = useI18n()
   const mount = React.useRef<HTMLDivElement>(null)
+  const requestRender = React.useRef<(() => void) | null>(null)
   const meshesByInstance = React.useRef(new Map<string, import('three').Mesh>())
   const [error, setError] = React.useState('')
   const [poseIndex, setPoseIndex] = React.useState(0)
@@ -57,6 +60,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       mesh.matrixWorldNeedsUpdate = true
       mesh.updateMatrixWorld(true)
     }
+    requestRender.current?.()
   }, [selectedPose])
 
   React.useEffect(() => {
@@ -104,9 +108,7 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       meshesByInstance.current.clear()
 
       scene.parts.forEach((part, index) => {
-        const bytes = new Uint8Array(part.stl.length)
-        bytes.set(part.stl)
-        const geometry = loader.parse(bytes.buffer)
+        const geometry = loader.parse(exactArrayBuffer(part.stl))
         geometries.push(geometry)
         geometryByPart.set(part.partId, geometry)
         const material = new THREE.MeshStandardMaterial({
@@ -203,27 +205,23 @@ export function AssemblySceneViewer({ scene }: { scene: AssemblyScene }) {
       controls.target.copy(focus)
       controls.update()
 
+      const orbit = renderOnOrbit(controls, renderer.domElement, () => renderer.render(viewScene, camera))
+      requestRender.current = orbit.request
       const resize = () => {
         const width = Math.max(1, host.clientWidth)
         const height = Math.max(1, host.clientHeight)
         camera.aspect = width / height
         camera.updateProjectionMatrix()
         renderer.setSize(width, height, false)
+        orbit.request()
       }
       const observer = new ResizeObserver(resize)
       observer.observe(host)
       resize()
 
-      let frame = 0
-      const animate = () => {
-        if (disposed) return
-        controls.update()
-        renderer.render(viewScene, camera)
-        frame = requestAnimationFrame(animate)
-      }
-      animate()
       cleanup = () => {
-        cancelAnimationFrame(frame)
+        orbit.dispose()
+        requestRender.current = null
         observer.disconnect()
         controls.dispose()
         for (const geometry of geometries) geometry.dispose()

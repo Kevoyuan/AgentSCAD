@@ -7,7 +7,7 @@ import { validateAssemblySpec } from "../assembly/assembly-spec";
 import { usesOpenScadWasm } from "./openscad-backend";
 import { resolveWasmConcurrency } from "./openscad-wasm-runtime";
 import {
-  assemblyRenderCacheKey,
+  assemblyRenderKeyFactory,
   defaultAssemblyRendererId,
   sharedAssemblyRenderCache,
   type AssemblyRenderCache,
@@ -36,11 +36,12 @@ export function defaultNativeRenderConcurrency(): number {
 /** Checks the finite binary triangle table, not topology or part identity. */
 function binaryTriangleCount(stl: Buffer): number {
   if (stl.length < 84) return 0;
-  const count = stl.readUInt32LE(80);
+  const view = new DataView(stl.buffer, stl.byteOffset, stl.byteLength);
+  const count = view.getUint32(80, true);
   if (!count || 84 + count * 50 !== stl.length) return 0;
   for (let i = 0; i < count; i++) {
     const start = 84 + i * 50 + 12;
-    for (let j = 0; j < 9; j++) if (!Number.isFinite(stl.readFloatLE(start + j * 4))) return 0;
+    for (let j = 0; j < 9; j++) if (!Number.isFinite(view.getFloat32(start + j * 4, true))) return 0;
   }
   return count;
 }
@@ -96,25 +97,37 @@ export async function renderAssemblyParts(input: {
     throw new Error("Part IDs and selectors must be unique identifiers");
   }
 
-  const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-assembly-"));
-  const sourcePath = path.join(workspace, "assembly.scad");
+  // All cache misses share one source write. A fully cached assembly needs no files.
+  let workspace: string | undefined;
+  let sourceReady: Promise<string> | undefined;
+  async function writeSource() {
+    workspace = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-assembly-"));
+    const sourcePath = path.join(workspace, "assembly.scad");
+    await fs.writeFile(sourcePath, input.scadSource, "utf8");
+    return sourcePath;
+  }
   const render = input.render ?? renderStl;
   const cache = input.cache === false ? null : input.cache ?? (input.render ? null : sharedAssemblyRenderCache());
   // A mock's output must never be served to the real renderer.
-  const renderer = input.render ? "injected" : await defaultAssemblyRendererId();
+  input.options?.signal?.throwIfAborted();
+  const keyFor = cache
+    ? assemblyRenderKeyFactory(input.scadSource, input.render ? "injected" : await defaultAssemblyRendererId())
+    : null;
   const limit = resolveMaxConcurrency(input.maxConcurrency, input.parts.length, input.render !== undefined);
   let totalBytes = 0;
   const renderOne = async ({ partId, selector }: { partId: string; selector: string }): Promise<RenderedAssemblyPart> => {
     input.options?.signal?.throwIfAborted();
     const definitions = { ...input.parameters, agentscad_part: selector };
-    const key = cache ? assemblyRenderCacheKey({ scadSource: input.scadSource, parameters: definitions, renderer }) : null;
+    const key = keyFor?.(definitions);
     const cached = key ? cache!.get(key) : null;
     if (cached) {
       if (exceedsRenderBudget(totalBytes, cached.stl.length)) throw new Error(RENDER_BUDGET_MESSAGE);
       totalBytes += cached.stl.length;
       return { partId, ...cached };
     }
-    const outputPath = path.join(workspace, `${partId}.stl`);
+    const sourcePath = await (sourceReady ??= writeSource());
+    input.options?.signal?.throwIfAborted();
+    const outputPath = path.join(path.dirname(sourcePath), `${partId}.stl`);
     const diagnostics = await render(sourcePath, outputPath, definitions, input.options)
       .catch((error: unknown) => {
         if (error instanceof Error && /top level object is empty|produced an empty STL/i.test(error.message)) {
@@ -136,7 +149,6 @@ export async function renderAssemblyParts(input: {
     return { partId, ...value };
   };
   try {
-    await fs.writeFile(sourcePath, input.scadSource, "utf8");
     const outcomes: Outcome[] = new Array(input.parts.length);
     let nextIndex = 0;
     let failed = false;
@@ -166,7 +178,7 @@ export async function renderAssemblyParts(input: {
     }
     return parts;
   } finally {
-    await fs.rm(workspace, { recursive: true, force: true });
+    if (workspace) await fs.rm(workspace, { recursive: true, force: true });
   }
 }
 

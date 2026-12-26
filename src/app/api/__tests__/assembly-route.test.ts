@@ -30,7 +30,7 @@ if (process.env.AGENTSCAD_ASSEMBLY_ROUTE_CHILD !== "1") {
     instances: [{ id: "base", partId: "base", subassemblyId: null, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }],
     subassemblies: [], connections: [], groundedInstanceId: "base", motions: [], operations: [], manufacturing: null, assumptions: [], unknowns: [],
   };
-  const request = (method: string, body?: unknown, authenticated = true) => new Request("http://localhost", {
+  const request = (method: string, body?: unknown, authenticated = true, query = "") => new Request("http://localhost/" + query, {
     method, headers: { ...(authenticated ? { authorization: "Bearer assembly-test-secret" } : {}), "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }) as never;
@@ -127,6 +127,16 @@ if (process.env.AGENTSCAD_ASSEMBLY_ROUTE_CHILD !== "1") {
     expect(history.revisions.every((revision: { stale: boolean }) => revision.stale === false)).toBe(true);
     const versions = await (await getVersions(request("GET"), context)).json();
     expect(versions.versions.some((version: { field: string }) => version.field.startsWith("__assembly"))).toBe(false);
+    const countRequest = () => request("GET", undefined, true, "?countOnly=1");
+    expect((await getVersions(request("GET", undefined, false, "?countOnly=1"), context)).status).toBe(401);
+    expect(await (await getVersions(countRequest(), context)).json()).toEqual({ count: versions.versions.length });
+    await db.jobVersion.createMany({ data: Array.from({ length: 51 }, () => ({
+      jobId: job.id, field: "scadSource", oldValue: source, newValue: "cube(9);",
+    })) });
+    expect(await (await getVersions(countRequest(), context)).json()).toEqual({ count: 50 });
+    const full = await (await getVersions(request("GET"), context)).json();
+    expect(full.versions).toHaveLength(50);
+    expect(full.versions[0].newValue).toBe("cube(9);");
     await db.job.update({ where: { id: job.id }, data: { scadSource: "cube(9);" } });
     const stale = await (await getRevisions(request("GET"), context)).json();
     expect(stale.revisions.every((revision: { stale: boolean }) => revision.stale === true)).toBe(true);

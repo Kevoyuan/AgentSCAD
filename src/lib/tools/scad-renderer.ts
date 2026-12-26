@@ -26,7 +26,7 @@ import {
   renderScadStlWithDaemon,
   shouldUseOpenScadDaemon,
 } from "@/lib/tools/openscad-daemon-runtime";
-import { renderStlFilePreview } from "@/lib/tools/stl-preview";
+import { binaryStlFileCount, renderStlFilePreview } from "@/lib/tools/stl-preview";
 import { getOpenScadDefinitionEntries } from "@/lib/tools/scad-definitions";
 import {
   OPENSCAD_WASM_TIMEOUT_MS,
@@ -114,6 +114,15 @@ function cacheValidatedStl(scadSource: string, stl: Buffer, output = ""): void {
   }
 }
 
+async function cacheValidatedFile(source: string, file: string, diagnostics: string) {
+  // Avoid allocating an entire mesh only to discard it on cache admission.
+  if ((await fs.stat(file)).size > MAX_VALIDATED_STL_BYTES) {
+    dropValidatedStl(validatedStlCacheKey(source));
+    return;
+  }
+  cacheValidatedStl(source, await fs.readFile(file), diagnostics);
+}
+
 function takeValidatedStl(scadSource: string): { stl: Buffer; output: string } | null {
   const key = validatedStlCacheKey(scadSource);
   const entry = validatedStlCache.get(key) ?? null;
@@ -140,6 +149,11 @@ export function countStlTriangles(buffer: Buffer): number {
   }
   const asciiFacets = buffer.toString("utf8").match(/^\s*facet\s+normal\s/gim);
   return asciiFacets ? asciiFacets.length : 0;
+}
+
+async function countStlFileTriangles(file: string) {
+  const count = await binaryStlFileCount(file, (await fs.stat(file)).size);
+  return count ?? countStlTriangles(await fs.readFile(file));
 }
 
 const OPENSCAD_WARNING_PATTERN =
@@ -290,7 +304,7 @@ export async function validateGeneratedScadSource(scadSource: string, options: S
         signal: options.signal,
         onDiagnostic: options.onDiagnostic,
       });
-      cacheValidatedStl(scadSource, await fs.readFile(tempStlPath), output);
+      await cacheValidatedFile(scadSource, tempStlPath, output);
       return;
     } catch (error) {
       throw annotateScadCompileError(error, scadSource);
@@ -318,7 +332,7 @@ export async function validateGeneratedScadSource(scadSource: string, options: S
       options,
     );
     // Reuse this STL in the render step instead of paying for a second compile.
-    cacheValidatedStl(scadSource, await fs.readFile(tempStlPath), `${stdout}\n${stderr}`);
+    await cacheValidatedFile(scadSource, tempStlPath, `${stdout}\n${stderr}`);
   } catch (error) {
     throw annotateScadCompileError(error,scadSource);
   } finally {
@@ -484,7 +498,7 @@ export async function renderScadArtifacts(
     if (prefersColoredPreview) {
       try {
         pngOutput = await renderPng(paths.scadFilePath, paths.pngFilePath, definitions, options);
-        triangleCount = countStlTriangles(await fs.readFile(paths.stlFilePath));
+        triangleCount = await countStlFileTriangles(paths.stlFilePath);
       } catch (previewError) {
         // Never lose a render because the colored preview failed; the mesh
         // projection is still a valid (if monochrome) preview.
@@ -497,7 +511,7 @@ export async function renderScadArtifacts(
       } catch (previewError) {
         if (usesOpenScadWasm()) throw previewError;
         pngOutput = await renderPng(paths.scadFilePath, paths.pngFilePath, definitions, options);
-        triangleCount = countStlTriangles(await fs.readFile(paths.stlFilePath));
+        triangleCount = await countStlFileTriangles(paths.stlFilePath);
       }
     }
     const warnings = collectOpenScadWarnings(stlOutput, pngOutput);

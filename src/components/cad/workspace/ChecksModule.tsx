@@ -33,14 +33,14 @@ import { englishTranslator, type Translator } from '@/lib/i18n'
  */
 
 import * as React from 'react'
+import dynamic from 'next/dynamic'
+import { Skeleton } from '@/components/ui/skeleton'
 import { ChevronRight, CheckCircle2, Eye, Info, RefreshCw, XCircle } from 'lucide-react'
 import { Job, JobOutcomeSummary, ValidationResult, getValidationEvidenceStatus, parseJSON } from '@/components/cad/types'
 import { fetchJobOutcomeSummary, recordJobOutcome, visualReviewSheetUrl } from '@/components/cad/api'
 import { cn } from '@/lib/utils'
 import { useArtifactSize, downloadArtifact } from './artifacts'
-import { JobAssemblyDetails } from './AssemblyDetails'
 import type { ApplyRepairCandidate } from './AssemblyRepairPanel'
-import { JobRequirementContract } from './RequirementContract'
 import { staleAssemblyValidation } from '@/lib/requirements/validation-staleness'
 import {
   ActionButton,
@@ -54,6 +54,14 @@ import {
   VerdictTone,
 } from './instrument'
 import { jobDetailsFailed, jobDetailsPending, jobHasBeenBuilt } from './job-detail-state'
+
+// These panels need the assembly and requirement schemas only once a job is open.
+const JobAssemblyDetails = dynamic(() => import('./AssemblyDetails').then(m => m.JobAssemblyDetails), {
+  loading: () => <Skeleton className="h-16 w-full" />,
+})
+const JobRequirementContract = dynamic(() => import('./RequirementContract').then(m => m.JobRequirementContract), {
+  loading: () => <Skeleton className="h-16 w-full" />,
+})
 
 /** rule_name -> the words a machinist would use. Unknown rules keep their own name. */
 const RULE_LABELS: Record<string, string> = {

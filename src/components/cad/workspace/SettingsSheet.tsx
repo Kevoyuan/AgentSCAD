@@ -6,6 +6,8 @@ import { toast } from 'sonner'
 import { useI18n } from '@/components/i18n-provider'
 
 import * as React from 'react'
+import dynamic from 'next/dynamic'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Download, RefreshCw, X } from 'lucide-react'
 import type { ModelDirectoryStatus, ModelInfo } from '@/components/cad/api'
 import {
@@ -16,7 +18,6 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ProviderSettingsPanel } from '@/components/cad/provider-settings-panel'
 import { ThemePanel } from '@/components/cad/theme-panel'
 import { LanguagePanel } from '@/components/cad/language-panel'
 
@@ -41,6 +42,10 @@ import { LanguagePanel } from '@/components/cad/language-panel'
  * scrollbar). Before this, the body was allowed to grow and the export row was
  * pushed past the bottom edge of the sheet with no way to reach it.
  */
+
+const ProviderSettingsPanel = dynamic(() => import('@/components/cad/provider-settings-panel').then(m => m.ProviderSettingsPanel), {
+  loading: () => <Skeleton className="h-16 w-full" />,
+})
 
 export type SettingsTab = 'providers' | 'theme' | 'language' | 'data'
 
