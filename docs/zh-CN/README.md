@@ -67,7 +67,7 @@ bun run verify --spec examples/verify/two-part-hinge/verify.json --out report.js
 | 我想做什么 | 从哪里开始 | 需要准备 |
 |---|---|---|
 | 在界面中设计并迭代 *（推荐）* | [浏览器工作台](#浏览器工作台) | Node.js 22.22+、OpenSCAD 和模型服务 |
-| 免装本机 OpenSCAD 快速自托管 | [Docker Compose](#部署) | Docker 和模型服务 |
+| 免安装直接体验 | [在线工作台](https://agentscad.vercel.app) | 仅需浏览器（不支持导入） |
 | 命令行自动化或接入编码智能体 | [完整版 CLI](#cli) | Python 3、uv、Bun 和 OpenSCAD |
 | 导入工程图或编辑 STEP 实体 | [工程图与 STEP 环境](#导入工程图或编辑-step) | 本地工作台或完整版 CLI，另需 Python 工具 |
 
@@ -124,20 +124,7 @@ npx --offline --yes --package=./agentscad-0.6.2.0.tgz agentscad inspect model.st
 | 部署方式 | 数据库与存储 | OpenSCAD 后端 | 工程图与 STEP 导入 |
 |---|---|---|---|
 | **本地工作台** | SQLite (`db/dev.db`) + 本地磁盘 | 原生 `openscad`（可选 WASM） | 支持（需本地 Python 环境） |
-| **Docker Compose** | SQLite (`./db`) + `./public/artifacts` | 默认 WASM（可切原生） | 可选（需配置 Python 环境） |
 | **Vercel / 云端** | PostgreSQL + Vercel Blob | WASM | 托管演示版不开放 |
-
-### Docker Compose 自托管
-
-在仓库根目录准备好 `.env`（至少配置一个模型提供方密钥，如 `OPENROUTER_API_KEY`、`DEEPSEEK_API_KEY` 或 `MIMO_API_KEY`），在 `3000` 端口启动容器：
-
-```bash
-cp .env.example .env
-docker compose up --build
-```
-
-- 默认启用 `AGENTSCAD_OPENSCAD_BACKEND=wasm`，宿主机无需安装 OpenSCAD（如需原生渲染，可改为 `native` 并设置 `OPENSCAD_BIN`）。
-- 数据库持久化到 `./db`，渲染生成的 STL/PNG 持久化到 `./public/artifacts`。
 
 ### Vercel / 云端部署
 

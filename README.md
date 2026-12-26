@@ -67,7 +67,7 @@ The [verifier](./docs/VERIFY_CLI.md) reports `PASS`, `FAIL`, `SKIP`, `ERROR` or 
 | Goal | Start here | Requirements |
 |---|---|---|
 | Design & iterate in the UI *(recommended)* | [Browser workspace](#browser-workspace) | Node.js 22.22+, OpenSCAD and a model provider |
-| Self-host with zero host OpenSCAD setup | [Docker Compose](#deployment) | Docker and a model provider |
+| Try immediately with zero setup | [Live workspace](https://agentscad.vercel.app) | Browser only (text-to-CAD, no imports) |
 | Automate rebuilds, jobs or coding agents | [Full CLI](#cli) | Python 3, uv, Bun and OpenSCAD |
 | Import drawings or edit STEP solids | [Local drawing & STEP setup](#import-a-drawing-or-edit-a-step-file) | Local workspace or full CLI with Python tools |
 
@@ -124,20 +124,7 @@ Inspection needs no model key or renderer; native rebuilds require [OpenSCAD](ht
 | Target | Database & storage | OpenSCAD backend | Drawing & STEP import |
 |---|---|---|---|
 | **Local workspace** | SQLite (`db/dev.db`) + local disk | Native `openscad` (or WASM) | Supported (with local Python env) |
-| **Docker Compose** | SQLite (`./db`) + `./public/artifacts` | WASM by default (`native` optional) | Optional (configure Python env) |
 | **Vercel / Cloud** | PostgreSQL + Vercel Blob | WASM | Disabled on hosted demo |
-
-### Docker Compose (self-hosted)
-
-Prepare `.env` in the repository root (at least one provider key such as `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, or `MIMO_API_KEY`), then start the container on port `3000`:
-
-```bash
-cp .env.example .env
-docker compose up --build
-```
-
-- Uses `AGENTSCAD_OPENSCAD_BACKEND=wasm` by default so no host OpenSCAD install is required (set `AGENTSCAD_OPENSCAD_BACKEND=native` and `OPENSCAD_BIN` to use native OpenSCAD).
-- Persists SQLite data in `./db` and rendered STL/PNG artifacts in `./public/artifacts`.
 
 ### Vercel / Cloud
 
