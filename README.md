@@ -242,11 +242,14 @@ Choose new output directories and check `reviewRequired` and measurements in `su
 |---|---|
 | Check the installation | `agentscad doctor --help` |
 | Compare drawing views with a STEP or STL model | `agentscad drawing diff --help` |
+| Project a STEP solid onto a draft sheet | `agentscad drawing generate --help` |
 | Identify a drawing format offline | `agentscad drawing inspect --help` |
 | Validate or generate drawing observations | `agentscad drawing interpret --help` |
 | Build from a drawing and optional source | `agentscad drawing build --help` |
 | Extrude a DXF or SVG outline | `agentscad drawing extrude --help` |
 | Measure a STEP solid offline | `agentscad step inspect --help` |
+| Compare two STEP files read-only | `agentscad step compare --help` |
+| Verify a candidate STEP against confirmed requirements | `agentscad step verify --help` |
 | Edit a STEP solid in English | `agentscad step edit --help` |
 | Change an OpenSCAD parameter | `agentscad edit --help` |
 | Render OpenSCAD to STL and PNG | `agentscad render --help` |

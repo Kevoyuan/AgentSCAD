@@ -35,6 +35,7 @@ const BOOLEAN_FLAGS = new Set([
   "vision",
   "no-repair",
   "no-preview",
+  "preview-png",
   "no-hidden",
   "material-self-check",
   "circular-transitions",
@@ -454,7 +455,18 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           repair:!has(args,"no-repair"),
         }};
       }
-      const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude | diff)");
+      const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude | diff | generate)");
+      if (sub === "generate") {
+        if (has(args, "overwrite")) throw new UsageError("drawing generate refuses --overwrite. Choose a new directory.");
+        if (args.positionals.length !== 3 || flagList(args, "spec").length !== 1 || flagList(args, "out").length !== 1) {
+          throw new UsageError("Use drawing generate <file.step> --spec <drawing.json> --out <new-dir>.");
+        }
+        return {
+          operation: "drawing.generate",
+          input: { path: args.positionals[2], specPath: flag(args, "spec"), outputDirectory: flag(args, "out"),
+            ...(has(args, "preview-png") ? { previewPng: true } : {}) },
+        };
+      }
       if (sub === "diff") {
         const box = flag(args, "view-box");
         const region = flag(args, "region-box");
@@ -512,7 +524,7 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           },
         };
       }
-      throw new UsageError("Unknown subcommand: drawing " + sub + ". Choose inspect, interpret, build, extrude or diff.");
+      throw new UsageError("Unknown subcommand: drawing " + sub + ". Choose inspect, interpret, build, extrude, diff or generate.");
     }
     case "export": {
       const formats = flagList(args, "format").flatMap((entry) => entry.split(",")).map((item) => item.trim()).filter(Boolean);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { drawingGenerateInput } from "./drawing-generate";
 import { AgentScadError } from "./errors";
 import type { CapabilityGroup, CapabilityInterfaces } from "./capabilities";
 
@@ -887,6 +888,7 @@ const schemas = {
       "Provide exactly one of instruction, plan, or planPath.")
     .refine(({plan,planPath,vision,featureIds,model,provider}) => !(plan || planPath) || !(vision || featureIds || model || provider),
       "A structured plan does not accept vision, feature IDs, or a model override."),
+  "drawing.generate": drawingGenerateInput,
   "drawing.diff": z.object({
     drawingPath: filePath,
     modelPath: filePath,
@@ -1204,6 +1206,11 @@ const meta: Record<OperationName, Meta> = {
   "step.edit": {
     modelWhen: "vision=true and local matching is ambiguous",
     group: "drawing", interfaces: LOCAL_MCP, summary: "Apply a verified typed STEP edit plan or parse an English instruction.", limitations:["Typed plans are offline. For English only, vision=true permits sending views on ambiguous matches."]},
+  "drawing.generate": {
+    group: "drawing", interfaces: LOCAL_ONLY,
+    summary: "Project one millimetre STEP solid into an undimensioned SVG draft offline.",
+    limitations: ["Requires CAD Python with OCCT HLR. PNG requires sharp. Dimensions and standards compliance are unverified."],
+  },
   "drawing.diff": { group: "drawing", summary: "Compare a raster drawing with projected STEP or STL edges offline." },
   "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },
   "drawing.interpret": {

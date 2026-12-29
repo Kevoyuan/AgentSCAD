@@ -6,3 +6,4 @@ export * from "./envelope";
 export * from "./capabilities";
 export * from "./context";
 export * from "./operations";
+export * from "./drawing-generate";

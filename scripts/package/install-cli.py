@@ -105,7 +105,7 @@ def install():
             "opencv-python-headless",
             "pyyaml",
         )
-        run(str(python), "-c", "import build123d, cv2, trimesh, yaml")
+        run(str(python), "-c", "import build123d, cv2, trimesh, yaml, OCP.HLRBRep")
         quote = shlex.quote
         launcher = runtime / "launcher"
         launcher.write_text(f"""#!/bin/sh

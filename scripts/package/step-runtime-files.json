@@ -11,6 +11,7 @@
   "cylinder_support.py",
   "defeature_extend.py",
   "drawing_dimensions.py",
+  "drawing_generate.py",
   "edit.py",
   "extreme_graft.py",
   "fill_through_bore.py",
