@@ -37,6 +37,9 @@ export const TOOL_NAMES: Partial<Record<OperationName, string>> = {
   "parameters.extract": "cad_parameters",
   "parameters.update": "cad_edit_parameters",
   "rebuild": "cad_rebuild",
+  "model.eval": "cad_model_eval",
+  "model.evidence": "cad_model_evidence",
+  "model.rollback": "cad_model_rollback",
   "export": "cad_export",
   "drawing.inspect": "cad_drawing_inspect",
   "drawing.diff": "cad_drawing_diff",
@@ -88,6 +91,7 @@ export const READ_ONLY = new Set<OperationName>([
   "inspect",
   "validate",
   "parameters.extract",
+  "model.evidence",
   "assembly.inspect",
   "assembly.verifyBundle",
   "assembly.collision",
@@ -254,7 +258,26 @@ export function profileOperations(profile: string): OperationName[] {
   return list;
 }
 
+const COMPACT_MODELING_TOOLS: readonly OperationName[] = [
+  "model.eval",
+  "model.evidence",
+  "model.rollback",
+  "inspect",
+  "tools.list",
+  "tools.schema",
+];
+
+const COMPACT_HINTS: Partial<Record<OperationName, string>> = {
+  "model.eval": "model-eval/1: edit, render once, inspect, validate, export, delta and commit on PASS. FAIL/NOT_RUN/ERROR keep prior accepted state.",
+  "model.evidence": "model-eval/1: read full evidence manifest for head or revisionId.",
+  "model.rollback": "model-eval/1: atomically restore revisionId metadata and geometry.",
+  "inspect": "Measure STL bounds, topology and components (no verdict).",
+  "tools.list": "Discover advanced operations by group.",
+  "tools.schema": "Fetch JSON Schema for one operation.",
+};
+
 export function stdioOperations(profile: string): OperationName[] {
+  if (profile === "modeling-compact") return [...COMPACT_MODELING_TOOLS];
   if (profile !== "cad-import" && profile !== "cad-import-thin") return profileOperations(profile);
   return [...PROFILES.core, "drawing.inspect", "drawing.diff", "drawing.extrude", ...Object.keys(importTools) as OperationName[]];
 }
@@ -285,6 +308,7 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
   });
 
   const thin = options.profile === "cad-import-thin";
+  const compact = options.profile === "modeling-compact";
   for (const operation of operations) {
     // Remote callers supply a token-filtered list. An absent scope entry must
     // never grant the same access as an explicitly public operation.
@@ -295,17 +319,19 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
     const definition = OPERATIONS[operation];
     const readOnly = READ_ONLY.has(operation) || operation === "step.inspect" || operation === "step.compare" || operation === "step.verify" || operation === "drawing.interpret";
     const writesOnRequest = WRITES_ON_REQUEST.has(operation);
+    const description = compact
+      ? (COMPACT_HINTS[operation] ?? definition.summary)
+      : (importHints[operation] ?? definition.summary) +
+        (definition.limitations ? " Limitations: " + definition.limitations.join(" ") : "") +
+        (definition.group === "knowledge"
+          ? " Reads the engine knowledge corpus (relocate it with AGENTSCAD_KNOWLEDGE_ROOT); result paths are relative to that corpus, not to the workspace."
+          : " Paths are resolved inside the workspace.") +
+        " Returns the AgentSCAD response envelope as JSON text.";
     server.registerTool(
       toolName,
       {
         title: definition.summary,
-        description:
-          (importHints[operation] ?? definition.summary) +
-          (definition.limitations ? " Limitations: " + definition.limitations.join(" ") : "") +
-          (definition.group === "knowledge"
-            ? " Reads the engine knowledge corpus (relocate it with AGENTSCAD_KNOWLEDGE_ROOT); result paths are relative to that corpus, not to the workspace."
-            : " Paths are resolved inside the workspace.") +
-          " Returns the AgentSCAD response envelope as JSON text.",
+        description,
         inputSchema: thin && (operation === "step.edit" || operation === "step.inspect")
           ? thinStepInput(definition.input) : definition.input,
         annotations: {

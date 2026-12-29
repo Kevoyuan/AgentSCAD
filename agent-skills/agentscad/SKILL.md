@@ -26,6 +26,7 @@ Start with the user's input and goal. Read only the relevant command help. Use
 | Change an OpenSCAD parameter | `agentscad edit --help` |
 | Render OpenSCAD to STL and PNG | `agentscad render --help` |
 | Check an STL against dimensions | `agentscad validate --help` |
+| One-call edit, render, verify, delta & commit | `agentscad model eval --help` ([ref](references/model-eval.md)) |
 | Check supplied assembly meshes | `agentscad verify --help` |
 | Start a managed job from text | `agentscad create --help` |
 <!-- /task-guide -->
