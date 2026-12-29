@@ -171,6 +171,8 @@ export interface AgentSCAD {
 
   buildDrawing(input: OperationInput<"drawing.build">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
   inspectStep(input: OperationInput<"step.inspect">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
+  compareStep(input: OperationInput<"step.compare">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
+  verifyStep(input: OperationInput<"step.verify">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
   editStep(input: OperationInput<"step.edit">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
   // Drawing input
   diffDrawing(
@@ -301,6 +303,8 @@ export function createAgentSCAD(options: AgentSCADOptions = {}): AgentSCAD {
 
     buildDrawing: (input, callOptions) => call<Record<string, unknown>>("drawing.build", input, callOptions),
     inspectStep: (input, callOptions) => call<Record<string, unknown>>("step.inspect", input, callOptions),
+    compareStep: (input, callOptions) => call<Record<string, unknown>>("step.compare", input, callOptions),
+    verifyStep: (input, callOptions) => call<Record<string, unknown>>("step.verify", input, callOptions),
     editStep: (input, callOptions) => call<Record<string, unknown>>("step.edit", input, callOptions),
     diffDrawing: (input, callOptions) => call<DrawingDiffResult>("drawing.diff", input, callOptions),
     inspectDrawing: (input, callOptions) => call<DrawingInspectResult>("drawing.inspect", input, callOptions),

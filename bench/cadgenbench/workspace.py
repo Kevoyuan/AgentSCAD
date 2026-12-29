@@ -305,6 +305,29 @@ def workspace(root, *, native_runner=None):
             raise
         (root / "summary.json").write_text(json.dumps(result))
         return
+    if config.get("compare") or config.get("verify"):
+        from step_compare import compare_steps, verify_steps
+
+        source = folder / config["sourceFile"]
+        candidate = folder / config["candidateFile"]
+        if config.get("verify"):
+            result = verify_steps(
+                source,
+                candidate,
+                config["spec"],
+                spec_sha256=config["specSha256"],
+            )
+        else:
+            result = compare_steps(source, candidate)
+            result.pop("_internal", None)
+        expected_src = config.get("sourceSha256")
+        expected_cand = config.get("candidateSha256")
+        if expected_src and result.get("sourceSha256") != expected_src:
+            raise ValueError(f"STALE_SNAPSHOT: worker read source {result.get('sourceSha256')}, expected {expected_src}")
+        if expected_cand and result.get("candidateSha256") != expected_cand:
+            raise ValueError(f"STALE_SNAPSHOT: worker read candidate {result.get('candidateSha256')}, expected {expected_cand}")
+        (root / "summary.json").write_text(json.dumps(result, indent=2))
+        return
     if config.get("host"):
         return host_build(root, next(folder.iterdir()), config["host"])
     if config.get("inspect"):

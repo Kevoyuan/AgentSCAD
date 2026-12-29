@@ -52,6 +52,8 @@ Help runs locally without reading the input or starting a model call.
 | Build from a drawing and optional source | `agentscad drawing build --help` |
 | Extrude a DXF or SVG outline | `agentscad drawing extrude --help` |
 | Measure a STEP solid offline | `agentscad step inspect --help` |
+| Compare two STEP files read-only | `agentscad step compare --help` |
+| Verify a candidate STEP against confirmed requirements | `agentscad step verify --help` |
 | Edit a STEP solid in English | `agentscad step edit --help` |
 | Change an OpenSCAD parameter | `agentscad edit --help` |
 | Render OpenSCAD to STL and PNG | `agentscad render --help` |

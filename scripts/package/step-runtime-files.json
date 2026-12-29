@@ -41,6 +41,7 @@
   "shell_corner_blend.py",
   "source_repair.py",
   "step_boundary.py",
+  "step_compare.py",
   "step_edit_preflight.py",
   "step_graft.py",
   "terminal_shorten.py",

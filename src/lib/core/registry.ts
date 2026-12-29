@@ -42,6 +42,8 @@ const DIRECT_HANDLERS: Partial<Record<OperationName, OperationHandler>> = {
   "export": exportHandler,
   "drawing.interpret": drawingInterpretHandler,
   "step.inspect": localImport("step.inspect"),
+  "step.compare": async (input, ctx) => (await import("./direct/step-verify")).stepCompareHandler(input as never, ctx),
+  "step.verify": async (input, ctx) => (await import("./direct/step-verify")).stepVerifyHandler(input as never, ctx),
   "step.edit": localImport("step.edit"),
   "drawing.build": localImport("drawing.build"),
   "drawing.inspect": drawingInspectHandler,
