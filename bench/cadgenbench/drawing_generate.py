@@ -607,7 +607,54 @@ def center_features(features, bases):
     return centers
 
 
-def select_dimensions(features, spec, bases, source_sha, views=None):
+def recommend_layout(solid, bounds, features, fixed=False):
+    spans = [b-a for a, b in zip(bounds["min"], bounds["max"])]
+    rounds = [f for f in features if f["kind"] in ("bore", "cylinder") and _aligned(f["axis"]) is not None]
+    bores = [f for f in rounds if f["kind"] == "bore"]
+    axes = [_aligned(f["axis"]) for f in bores or rounds]
+    k = max(range(3), key=lambda i: (axes.count(i), -spans[i]))
+    transverse = [i for i in range(3) if i != k]
+    front = [(-1 if k == 1 else 1)*x for x in AXES[k]]
+    up = AXES[min(transverse, key=lambda i: (spans[i], -i))]
+    if fixed:
+        front, up = [0, -1, 0], [0, 0, 1]
+    bases = build_view_bases(front, up)
+    views = ["front", "top", "right", "iso"]
+    reasons = [f"Bounding aspect ratio {max(spans)/min(spans):.3g}:1.",
+               "Fixed default axes." if fixed else f"Front along {'xyz'[k]}, {axes.count(k)} aligned round features."]
+
+    def coaxial(face):
+        surface = BRepAdaptor_Surface(TopoDS.Face_s(face))
+        if surface.GetType() == GeomAbs_Plane:
+            return _aligned(surface.Plane().Axis().Direction().Coord()) == k
+        if surface.GetType() != GeomAbs_Cylinder:
+            return False
+        axis = surface.Cylinder().Axis()
+        return (_aligned(axis.Direction().Coord()) == k and all(
+            abs(axis.Location().Coord()[i] - (bounds["min"][i]+bounds["max"][i])/2) < EPS
+            for i in transverse))
+
+    if rounds and all(coaxial(face) for face in _explore(solid, TopAbs_FACE)):
+        views.remove("top" if _aligned(bases["right"]["viewDir"]) == k else "right")
+        reasons.append("Coaxial cylinders and normal end planes give identical longitudinal profiles.")
+    hints = dict(recommendedFrontDirection=front, recommendedUpDirection=up,
+                 recommendedViews=views, rationale=reasons, deduplicated=[])
+    if bores:
+        bore = max((f for f in bores if _aligned(f["axis"]) == k), key=lambda f: f["diameterMm"])
+        parent = next((name for name in views if _aligned(bases[name]["viewDir"]) == k), None)
+        if parent is not None:
+            i = max(transverse, key=spans.__getitem__)
+            hints["recommendedSection"] = dict(label="A", planeAxis="xyz"[i],
+                                               positionMm=bore["centerMm"][i], keepSide=1, parentView=parent)
+            reasons.append("Section through the axis of " + bore["id"] + ".")
+    return hints
+
+
+def select_dimensions(features, spec, bases, source_sha, views=None, deduplicated=None):
+    def suppress(feature, kind, reason):
+        if deduplicated is not None:
+            deduplicated.append(dict(featureId=feature["id"], kind=kind, reason=reason))
+
     config = spec.get("dimensioning", {"mode": "none"})
     if config["mode"] == "none":
         return []
@@ -683,6 +730,7 @@ def select_dimensions(features, spec, bases, source_sha, views=None):
         if not selected and f["kind"] == "radius":
             key = ("radius", round(f["radiusMm"], 6))
             if key in seen:
+                suppress(f, "radius", "Equal radius already dimensioned")
                 continue
             seen.add(key)
         emit(identifier, f, view)
@@ -695,6 +743,9 @@ def select_dimensions(features, spec, bases, source_sha, views=None):
                     and all(abs(g["diameterMm"]-features[i]["nominalValue"]) < EPS
                             for i in range(3) if abs(f["axis"][i]) < 1e-9)
                     for g in features):
+                for i in range(3):
+                    if abs(f["axis"][i]) < 1e-9:
+                        suppress(f, "location", "Coaxial sleeve offset " + "xyz"[i])
                 continue
             for i, axis in enumerate(AXES):
                 if abs(_dot(axis, f["axis"])) > 1e-9 or not any(
@@ -703,7 +754,10 @@ def select_dimensions(features, spec, bases, source_sha, views=None):
                 b = f["centerMm"]
                 distance = b[i]-origin[i]
                 key = (view, i, round(distance, 6))
-                if abs(distance) < EPS or key in seen:
+                if key in seen:
+                    suppress(f, "location", "Repeated offset in " + view + " along " + "xyz"[i])
+                    continue
+                if abs(distance) < EPS:
                     continue
                 seen.add(key)
                 location = _feature("location", axis, _offset(b, axis, -distance), b, abs(distance))
@@ -833,6 +887,12 @@ def main():
         return
     stage = "input"
     try:
+        if sys.argv[1] == "--recommend":
+            solid, bounds = read_single_solid_step(Path(sys.argv[2]))
+            hints = recommend_layout(solid, bounds, extract_brep_features(solid, bounds),
+                                     fixed="--fixed" in sys.argv)
+            print(json.dumps(hints, allow_nan=False))
+            return
         path, spec_path = map(Path, sys.argv[1:])
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -851,8 +911,10 @@ def main():
             if spec["dimensioning"]["mode"] != "none":
                 stage = "dimensions"
                 features = extract_brep_features(solid, bounds)
-                result.update(features=features, centers=center_features(features, bases),
-                              dimensions=select_dimensions(features, spec, bases, digest, result["views"]))
+                hints = recommend_layout(solid, bounds, features)
+                result.update(layoutHints=hints, features=features, centers=center_features(features, bases),
+                              dimensions=select_dimensions(features, spec, bases, digest, result["views"],
+                                                           hints["deduplicated"]))
         print(json.dumps(result, allow_nan=False, separators=(",", ":")))
     except Exception as exc:
         print(json.dumps({"stage": stage, "error": str(exc)[:1000] or type(exc).__name__}))

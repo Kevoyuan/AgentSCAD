@@ -18,7 +18,11 @@ const result = z.object({
   sourceSha256: z.string(), sheetSha256: z.string(), dimensions: count, hatchSegments: count,
   maxError: z.object({ mm: z.number().nonnegative().max(0.001), deg: z.number().nonnegative().max(0.01) }),
   dxfSha256: z.string().optional(),
-  dxf: z.object({ layers: counts, entities: counts, total: count.positive(), ezdxf: z.string() }).optional(),
+  dxf: z.object({ layers: counts, entities: counts, total: count.positive(), ezdxf: z.string(),
+    dimstyles: z.record(z.string(), z.object({ dimlfac: z.number().positive() })),
+    dimensionBlocks: z.array(z.string()), nativeDimensions: z.object({ count, byKind: counts }),
+    unsupportedDimensions: z.array(z.object({ id: z.string(), kind: z.string(), reason: z.string() })),
+    associativeDimensions: z.literal(false), autocadValidated: z.literal(false) }).optional(),
 });
 export type DrawingReadback = z.infer<typeof result>;
 
@@ -184,5 +188,12 @@ export async function verifyDrawing(stage: string, hashes: DrawingHashes, ctx: O
   "STEP readback binding mismatch.");
   check(r.dxfSha256 === hashes.sheetDxfSha256 && !!r.dxf === !!hashes.sheetDxfSha256,
     "DXF readback binding mismatch.", "export-dxf");
+  if (r.dxf) {
+    const { nativeDimensions, dimensionBlocks, unsupportedDimensions } = r.dxf;
+    check(nativeDimensions.count === dimensionBlocks.length &&
+      nativeDimensions.count === (r.dxf.entities.DIMENSION ?? 0) &&
+      nativeDimensions.count + unsupportedDimensions.length === r.dimensions,
+      "DXF dimension coverage mismatch.", "export-dxf");
+  }
   return r;
 }

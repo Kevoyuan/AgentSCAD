@@ -101,7 +101,7 @@ export function attribution(sheet: Sheet): VectorText {
 
 // Both vector file formats use sheet millimetres, Y up. Annotation offsets are
 // already in paper units, so only model-space strokes get the view scale.
-export function drawingVectors(sheet: Sheet) {
+export function drawingVectors(sheet: Sheet, blocks?: Map<string, ReturnType<typeof draftingBlock>>) {
   const { paths, texts } = draftingBlock(sheet);
   const { widthMm, heightMm, frameMm: f } = sheet.sheet;
   paths.unshift(rectangle(f, f, widthMm-2*f, heightMm-2*f, "border"));
@@ -126,16 +126,17 @@ export function drawingVectors(sheet: Sheet) {
       }
     }
     if (!v.annotations) throw new Error("Missing drawing annotations.");
+    const destination = (id?: string) => (id && blocks?.get(id)) || { paths, texts };
     for (const l of v.annotations.lines) {
-      paths.push({ kind: "polyline", style: l.style, points: [paper(l.a), paper(l.b)] });
+      destination(l.dimensionId).paths.push({ kind: "polyline", style: l.style, points: [paper(l.a), paper(l.b)] });
     }
     for (const a of v.annotations.arrows) {
       const corner = (sign: number): Point => paper([a.base[0]+sign*a.offset[0], a.base[1]+sign*a.offset[1]]);
-      paths.push({ kind: "polyline", style: "thin", fill: true, points: [paper(a.tip), corner(1), corner(-1)] });
+      destination(a.dimensionId).paths.push({ kind: "polyline", style: "thin", fill: true, points: [paper(a.tip), corner(1), corner(-1)] });
     }
     for (const l of v.annotations.labels) {
       const [u,w] = paper(l.center);
-      texts.push({ x: u, y: w, text: l.text, centered: true, vertical: l.vertical, size: 3.2 });
+      destination(l.dimensionId).texts.push({ x: u, y: w, text: l.text, centered: true, vertical: l.vertical, size: 3.2 });
     }
   }
   if (sheet.branding.enabled) texts.push(attribution(sheet));

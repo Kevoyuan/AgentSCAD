@@ -150,7 +150,7 @@ def check_passage(solid, axis, center, ends, radius, reach, anchor):
                 and abs(dot(surface.Plane().Axis().Direction().Coord(), axis)) > 1-1e-9, "Invalid blind floor")
 
 
-def measure(d, feature, solid, low, high, planes, cylinders):
+def measure(d, feature, solid, low, high, planes, cylinders, anchors):
     a, kind = d["anchor"], d["kind"]
     p, q = a["pointsMm"]
     require(close(a["centerMm"], [(x+y)/2 for x, y in zip(p, q)]), "Anchor midpoint mismatch")
@@ -160,15 +160,19 @@ def measure(d, feature, solid, low, high, planes, cylinders):
         require(close(offset(p, axis, q[i]-p[i]), q), "Off-axis endpoints")
     if kind == "overall":
         require(close(p, low) and abs(q[i]-high[i]) <= MM, "Overall endpoints")
+        anchors[d["id"]] = low, offset(low, axis, high[i]-low[i])
         return high[i]-low[i]
     if kind == "step":
         coords = []
         for point in (p, q):
-            _, n, origin = unique((row for row in planes if abs(row[1][i]) > 1-1e-9
+            face, n, origin = unique((row for row in planes if abs(row[1][i]) > 1-1e-9
                                    and abs(row[2][i]-point[i]) <= MM), "step plane")
             if point is p:
+                start = min(BRep_Tool.Pnt_s(TopoDS.Vertex_s(v)).Coord() for v in explore(face, TopAbs_VERTEX))
+                require(close(start, p), "Step vertex mismatch")
                 require(close(n, a["normal"]), "Step face orientation")
             coords.append(origin[i])
+        anchors[d["id"]] = start, offset(start, axis, coords[1]-coords[0])
         return abs(coords[1]-coords[0])
     if kind == "angle":
         face, normal, _ = unique((row for row in planes if close(row[1], a["normal"])
@@ -193,12 +197,14 @@ def measure(d, feature, solid, low, high, planes, cylinders):
     if kind == "location":
         require(abs(direction[i]) < 1e-8 and close(q, center) and abs(p[i]-a["datumOriginMm"][i]) <= MM,
                 "Bore location anchor")
+        anchors[d["id"]] = offset(center, axis, a["datumOriginMm"][i]-center[i]), center
         return abs(center[i]-a["datumOriginMm"][i])
     rim = surf.Value((surf.FirstUParameter()+surf.LastUParameter())/2, surf.FirstVParameter()).Coord()
     radial = offset(rim, direction, dot(p, direction)-dot(rim, direction))
     require(close(radial, a["rimPointMm"]), "Cylinder rim mismatch")
     if kind == "bore":
         check_passage(solid, direction, center, ends, radius, math.dist(low, high)+1, a)
+    anchors[d["id"]] = center, radial
     return radius if kind == "radius" else 2*radius
 
 
@@ -258,7 +264,8 @@ def check_section(solid, low, high, cut):
     return len(cut["hatch"])
 
 
-def verify_geometry(path, sheet):
+def verify_geometry(path, sheet, measured=None):
+    anchors = {}
     sha = sheet["sourceSha256"]
     solid, low, high = read_step(path, sha)
     require(sheet["unit"] == "mm" and close(low, sheet["modelBoundsMm"]["min"])
@@ -283,7 +290,9 @@ def verify_geometry(path, sheet):
         if kind != "location":
             require(close(feature["axis"], anchor["axis"]) and close(feature["pointsMm"][0], anchor["pointsMm"][0]),
                     "Feature identity mismatch")
-        actual = measure(d, feature, solid, low, high, planes, cylinders)
+        actual = measure(d, feature, solid, low, high, planes, cylinders, anchors)
+        if measured is not None and kind != "angle":
+            measured[d["id"]] = actual, anchors[d["id"]]
         error = abs(actual-d["nominalValue"])
         require(error <= (0.01 if kind == "angle" else MM), f"{d['id']} nominal mismatch")
         errors[d["unit"]] = max(errors[d["unit"]], error)
@@ -293,20 +302,89 @@ def verify_geometry(path, sheet):
     return dict(sourceSha256=sha, dimensions=len(dims), hatchSegments=hatch, maxError=errors)
 
 
-def verify_dxf(path, sheet):
+def check_native(doc, sheet, measured, style, factor):
+    from ezdxf.lldxf.encoding import decode_dxf_unicode
+
+    dims = sheet.get("dimensions") or []
+    native = [d for d in dims if d["kind"] != "angle"]
+    entities = doc.modelspace().query("DIMENSION")
+    require(len(entities) == len(native), "DXF dimension count mismatch")
+    blocks = []
+    for d, entity in zip(native, entities):
+        attrs = entity.dxf
+        name = attrs.get("geometry", "")
+        require(name.startswith("*D") and name[2:].isdigit() and name not in blocks
+                and name in doc.blocks and len(doc.blocks[name]), "Missing or reused dimension block")
+        blocks.append(name)
+        block = doc.blocks[name]
+        require(attrs.layer == "DIMS" and attrs.dimstyle == style, "Dimension style or layer mismatch")
+        require(decode_dxf_unicode(attrs.text) == d["label"] and
+                [decode_dxf_unicode(t.dxf.text) for t in block.query("TEXT")] == [d["label"]],
+                "Dimension text mismatch")
+        view = unique((v for v in sheet["views"] + ([sheet["section"]] if sheet.get("section") else [])
+                       if v["name"] == d["preferredView"]), "dimension view")
+        transform = view["sheetTransform"]
+
+        def project(point):
+            return tuple(transform["origin"+axis.upper()] + dot(point, view["basis"][axis+"Axis"])/factor
+                         for axis in "xy")
+
+        def check_point(point, expected):
+            require(math.dist(point, (*expected, 0)) <= 0.01, "Dimension definition point mismatch")
+
+        value, pair = measured[d["id"]]
+        a, b = map(project, pair)
+        if d["kind"] in ("radius", "bore", "cylinder"):
+            kind = 4 if d["kind"] == "radius" else 3
+            require(entity.dimtype == kind, "Dimension type mismatch")
+            # A diameter can be drafted in any direction. Use the leader direction
+            # but derive both chord endpoints from the measured center and radius.
+            leader = block.query("LINE")[0].dxf
+            if kind == 3:
+                delta = [v-u for u, v in zip(a, leader.end)]
+                b = tuple(u + v*value/(2*factor*math.hypot(*delta)) for u, v in zip(a, delta))
+            check_point(leader.start, b)
+            check_point(attrs.defpoint4, b)
+            check_point(attrs.defpoint, a if kind == 4 else tuple(2*u-v for u, v in zip(a, b)))
+        else:
+            vertical = abs(a[0]-b[0]) < 1e-8
+            rotated = vertical or abs(a[1]-b[1]) < 1e-8
+            require(entity.dimtype == (0 if rotated else 1), "Dimension type mismatch")
+            if rotated:
+                require(abs(attrs.angle-(90 if vertical else 0)) < 1e-8, "Dimension rotation mismatch")
+            check_point(attrs.defpoint2, a)
+            check_point(attrs.defpoint3, b)
+            line = block.query("LINE")[0].dxf
+            check_point(attrs.defpoint, tuple(line.end)[:2])
+            along = int(vertical)
+            require(abs(line.start[along]-a[along]) <= 0.01 and abs(line.end[along]-b[along]) <= 0.01,
+                    "Dimension line mismatch")
+        require(abs(entity.get_measurement()*factor-value) <= MM, "DXF measurement mismatch")
+    return blocks, native
+
+
+def verify_dxf(path, sheet, measured):
     import ezdxf
     from ezdxf.lldxf.encoding import decode_dxf_unicode
 
     doc = ezdxf.readfile(path)
-    require(doc.dxfversion == "AC1015" and doc.header["$INSUNITS"] == 4, "Expected R2000 DXF in mm")
+    require(doc.dxfversion == "AC1015" and doc.header["$INSUNITS"] == 4
+            and doc.header["$MEASUREMENT"] == 1, "Expected R2000 DXF in mm")
     audit = doc.audit()
     require(not audit.errors and not audit.fixes, "DXF requires repair")
+    scale = sheet["scale"]
+    style = f"AGENTSCAD_{scale['numerator']}_{scale['denominator']}"
+    require(style in doc.dimstyles, "Missing dimension style")
+    factor = doc.dimstyles.get(style).dxf.dimlfac
+    require(abs(factor-scale["denominator"]/scale["numerator"]) <= 1e-9, "Dimension scale mismatch")
+    blocks, native = check_native(doc, sheet, measured, style, factor)
+    ids = {d["id"] for d in native}
     layers = {"VISIBLE", "BORDER", "HIDDEN", "CENTER", "DIMS", "HATCH", "TEXT", "BRANDING"}
     require(all(name in doc.layers for name in layers), "Missing DXF layer")
     model = doc.modelspace()
     counts = Counter(e.dxf.layer for e in model)
     types = Counter(e.dxftype() for e in model)
-    require(set(types) <= {"LINE", "CIRCLE", "ARC", "LWPOLYLINE", "TEXT"}, "Unexpected DXF entity")
+    require(set(types) <= {"LINE", "CIRCLE", "ARC", "LWPOLYLINE", "TEXT", "DIMENSION"}, "Unexpected DXF entity")
     # Frame, title grid, projection cone, two end circles and two centerlines.
     expected = Counter(BORDER=9, VISIBLE=3, CENTER=2)
     expected_types = Counter(LWPOLYLINE=2, CIRCLE=2, LINE=10)
@@ -316,6 +394,8 @@ def verify_dxf(path, sheet):
         expected["BORDER"] += 1+2*len(datums)+sum(3+len(c.get("datumRefs", [])) for c in controls)
         expected_types["LWPOLYLINE"] += 1
         expected_types["LINE"] += expected["BORDER"]-10
+    expected["DIMS"] += len(native)
+    expected_types["DIMENSION"] = len(native)
     labels = []
     for view in sheet["views"] + ([sheet["section"]] if sheet.get("section") else []):
         expected.update(p["layer"].upper() for p in view["primitives"])
@@ -323,7 +403,8 @@ def verify_dxf(path, sheet):
         for p in view["primitives"]:
             expected_types[("LWPOLYLINE" if len(p["points"]) > 2 else "LINE")
                            if p["kind"] == "polyline" else p["kind"].upper()] += 1
-        ann = view["annotations"]
+        ann = {key: [item for item in view["annotations"][key] if item.get("dimensionId") not in ids]
+               for key in ("lines", "arrows", "labels")}
         expected_types["LINE"] += len(ann["lines"])+len(view.get("hatch", []))
         expected_types["LWPOLYLINE"] += len(ann["arrows"])
         expected.update("CENTER" if l["style"] == "center" else "DIMS" for l in ann["lines"])
@@ -352,7 +433,12 @@ def verify_dxf(path, sheet):
     if expected["BRANDING"]:
         require(any(e.dxf.layer == "BRANDING" and decode_dxf_unicode(e.dxf.text) == sheet["branding"]["text"]
                     for e in model.query("TEXT")), "DXF attribution missing")
-    return dict(layers=dict(counts), entities=dict(types), total=len(model), ezdxf=ezdxf.__version__)
+    return dict(layers=dict(counts), entities=dict(types), total=len(model), ezdxf=ezdxf.__version__,
+                dimstyles={style: dict(dimlfac=factor)}, dimensionBlocks=blocks,
+                nativeDimensions=dict(count=len(native), byKind=dict(Counter(d["kind"] for d in native))),
+                unsupportedDimensions=[dict(id=d["id"], kind=d["kind"], reason="Angular leader only")
+                                       for d in sheet.get("dimensions") or [] if d["kind"] == "angle"],
+                associativeDimensions=False, autocadValidated=False)
 
 
 if __name__ == "__main__":
@@ -361,11 +447,12 @@ if __name__ == "__main__":
         step, sheet_path, *extra = sys.argv[1:]
         data = Path(sheet_path).read_bytes()
         sheet = json.loads(data)
-        report = verify_geometry(step, sheet)
+        measured = {}
+        report = verify_geometry(step, sheet, measured)
         report["sheetSha256"] = hashlib.sha256(data).hexdigest()
         if extra:
             stage = "export-dxf"
-            report["dxf"] = verify_dxf(extra[0], sheet)
+            report["dxf"] = verify_dxf(extra[0], sheet, measured)
             report["dxfSha256"] = hashlib.sha256(Path(extra[0]).read_bytes()).hexdigest()
         print(json.dumps(report, allow_nan=False))
     except ImportError:

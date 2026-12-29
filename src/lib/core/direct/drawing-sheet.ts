@@ -1,3 +1,4 @@
+import { preferredScales as standards, resolveDrawingProfile, evaluateDrawingStandards } from "./drawing-standards";
 import { AgentScadError, type EvidenceEntry } from "../contracts";
 import { annotate, withTolerances, type Box } from "./drawing-annotations";
 import { attribution, draftingBlock } from "./drawing-vector";
@@ -15,9 +16,6 @@ const titleWidth = 142;
 const titleHeight = 32;
 const gap = 6;
 const labelHeight = 8;
-const standards = Object.freeze([[5, 1], [2, 1], [1, 1], [1, 2], [1, 5], [1, 10], [1, 20], [1, 50], [1, 100]]
-  .map(([numerator, denominator]) => Object.freeze({ numerator, denominator })));
-
 // All transforms and checks are Y-up. Only the SVG writer flips the sheet.
 function projectedBounds(primitives: Primitive[]): Box {
   const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -53,7 +51,8 @@ function separated(a: Box, b: Box) {
   return Math.max(b.minX - a.maxX, a.minX - b.maxX, b.minY - a.maxY, a.minY - b.maxY) >= gap;
 }
 
-function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3", scale: Scale) {
+function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3", scale: Scale,
+  orientation: "landscape" | "portrait", diagnose: (failure: Record<string, unknown>) => void) {
   const views: DrawingView[] = [...projection.views];
   const s = scale.numerator / scale.denominator;
   if (projection.section) {
@@ -64,7 +63,7 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
     views.push({ ...cut, name: "section", hatch, hatchPitchMm: cut.hatchPitchMm*stride });
   }
   const [long, short] = size === "A4" ? [297, 210] : [420, 297];
-  const [widthMm, heightMm] = spec.sheet.orientation === "landscape" ? [long, short] : [short, long];
+  const [widthMm, heightMm] = orientation === "landscape" ? [long, short] : [short, long];
   const v2 = spec.schemaVersion === "drawing-spec/2" ? spec : undefined;
   const title = { minX: widthMm - frame - titleWidth, maxX: widthMm - frame,
     minY: frame, maxY: frame + (v2 ? 36 : titleHeight) };
@@ -84,7 +83,7 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
   const cells = views.map(view => {
     const bounds = projectedBounds(view.primitives);
     const { minX, minY, maxX, maxY } = bounds;
-    const annotations = spec.schemaVersion === "drawing-spec/2" ? annotate(view, bounds, s, projection) : undefined;
+    const annotations = spec.schemaVersion === "drawing-spec/2" ? annotate(view, bounds, s, projection, diagnose) : undefined;
     const b = annotations?.extent;
     const centerX = (minX + maxX) / 2;
     const halfWidth = Math.max(8, (maxX - minX) * s / 2 + 0.2);
@@ -144,21 +143,25 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
     && separated(b, title) && (!notes || separated(b, notes))
     && boxes.slice(0, i).every(other => separated(b, other)))) return null;
   const section = placed.find(v => v.name === "section");
-  return { sheet: { ...spec.sheet, size, widthMm, heightMm, frameMm: frame, titleBlockMm: title, notesBlockMm: notes },
+  return { sheet: { ...spec.sheet, size, orientation, widthMm, heightMm, frameMm: frame, titleBlockMm: title, notesBlockMm: notes },
     scale: { numerator: scale.numerator, denominator: scale.denominator }, views: placed.filter(v => v.name !== "section"), section };
 }
 
-export function layoutViews(spec: Spec, projection: DrawingProjectionResult, specSha256: string) {
+function layoutBase(spec: Spec, projection: DrawingProjectionResult, specSha256: string) {
   const v2 = spec.schemaVersion === "drawing-spec/2" ? spec : undefined;
   projection = withTolerances(projection, v2?.manufacturingIntent);
   const sizes = spec.sheet.size === "auto" ? ["A4", "A3"] as const : [spec.sheet.size];
   const scales = spec.scale === "auto" ? (v2 ? standards.slice(1, -1) : standards) : [spec.scale];
-  for (const size of sizes) for (const scale of scales) {
-    const layout = place(spec, projection, size, scale);
+  const orientations = spec.sheet.orientation === "auto" ? ["landscape", "portrait"] as const : [spec.sheet.orientation];
+  let lastFailure: Record<string, unknown> = {};
+  for (const size of sizes) for (const scale of scales) for (const orientation of orientations) {
+    lastFailure = { reason: "Sheet clearance or section hatch unavailable" };
+    const layout = place(spec, projection, size, scale, orientation, failure => { lastFailure = failure; });
     if (layout) return {
       schemaVersion: v2 ? "drawing-sheet/2" : "drawing-sheet/1",
       branding: { ...(spec.branding ?? defaultDrawingBranding) }, dimensioning: v2?.dimensioning,
       manufacturingIntent: v2?.manufacturingIntent,
+      ...(projection.layoutHints ? { layoutHints: projection.layoutHints } : {}),
       features: projection.features, dimensions: projection.dimensions, centers: projection.centers,
       sourceSha256: spec.sourceSha256, specSha256,
       unit: spec.unit, projectionConvention: spec.projectionConvention, metadata: spec.metadata,
@@ -166,10 +169,24 @@ export function layoutViews(spec: Spec, projection: DrawingProjectionResult, spe
     };
   }
   throw new AgentScadError({ stage: "drawing", code: "GEOMETRY_VALIDATION_FAILED",
+    details: { drawingCheck: "layout", reasonCode: "LAYOUT_OVERFLOW",
+      overflow: { attemptedSizes: sizes, attemptedOrientations: orientations, attemptedScales: scales, lastFailure } },
     message: "Views and labels do not fit at the requested scale with 6 mm clearance.", recoverable: true });
 }
 
-export type Sheet = ReturnType<typeof layoutViews>;
+export type Sheet = ReturnType<typeof layoutBase> & {
+  standardsProfile?: ReturnType<typeof resolveDrawingProfile>;
+  standardsReport?: ReturnType<typeof evaluateDrawingStandards>;
+};
+
+export function layoutViews(spec: Spec, projection: DrawingProjectionResult, specSha256: string): Sheet {
+  const sheet: Sheet = layoutBase(spec, projection, specSha256);
+  if (spec.schemaVersion === "drawing-spec/2") {
+    sheet.standardsProfile = resolveDrawingProfile(spec.standard, spec.projectionConvention, spec.unit);
+    sheet.standardsReport = evaluateDrawingStandards(sheet);
+  }
+  return sheet;
+}
 const fmt = (n: number) => Number(n.toFixed(4)).toString();
 const escapeXml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
@@ -335,10 +352,15 @@ export function buildDrawingEvidence(sheet: Sheet, projection: DrawingProjection
       scope: "PDF 1.4 vector strokes, physical MediaBox, searchable WinAnsi text, no raster images and SHA-256 readback." });
     if (hashes.sheetDxfSha256) evidence.push({ id: "drawing:export-dxf", details: readback?.dxf,
       status: verified && readback?.dxfSha256 === hashes.sheetDxfSha256 ? "PASS" : "NOT_RUN",
-      scope: "R2000 mm DXF, ezdxf audit, entity and layer counts, readable text and SHA-256 readback. "
+      scope: "R2000 mm DXF, ezdxf audit, entity and layer counts, native dimensions checked against STEP, readable text and SHA-256 readback. associativeDimensions: false, autocadValidated: false. "
         + (sheet.branding.enabled ? "Attribution text (" + sheet.branding.text + ") on layer BRANDING." : "Branding disabled.") });
+    const report = sheet.standardsReport ?? evaluateDrawingStandards(sheet);
+    evidence.push({ id: "drawing:standard-profile",
+      status: report.profileStatus === "REVIEW_REQUIRED" ? "NOT_RUN" : report.summary.fail ? "FAIL" : "PASS",
+      scope: report.conflicts.map(c => c.message).join(" ") || `Drafting checks for ${report.profile}. Formal compliance unverified.` });
   }
   return { schemaVersion: v2 ? "drawing-evidence/2" : "drawing-evidence/1", checkerVersion: v2 ? "drawing-generate/d3-v1" : "drawing-generate/d1-v1",
     sourceSha256: sheet.sourceSha256, specSha256: sheet.specSha256, ...hashes,
+    ...(v2 ? { standardsProfile: sheet.standardsProfile, standardsReport: sheet.standardsReport } : {}),
     runtime: projection.runtime, evidence };
 }
