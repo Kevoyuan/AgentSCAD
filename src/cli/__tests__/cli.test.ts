@@ -84,6 +84,30 @@ describe("agentscad CLI", () => {
       expect(jsonOf(strict)).toMatchObject({ success: true });
     }, 90_000);
 
+  test.skipIf(!process.env.AGENTSCAD_CAD_PYTHON && !existsSync(resolveCadPython()))(
+    "drawing generate resolves selected dimensions and rejects missing bores without output", async () => {
+      const step = path.join(workspace, "selected.step");
+      execFileSync(resolveCadPython(), [resolveStepRuntimeScript("test_drawing_generate.py"), "--plate", step]);
+      const args = ["drawing", "generate", "selected.step", "--spec", "selected.json", "--out", "selected", "--json"];
+      for (const diameterMm of [11, 12]) {
+        await fs.writeFile(path.join(workspace, "selected.json"), JSON.stringify({
+          schemaVersion: "drawing-spec/2", unit: "mm", sourceSha256: sha256Of(await fs.readFile(step)),
+          sheet: { size: "auto" }, frontViewDirection: [0, -1, 0], upDirection: [0, 0, 1],
+          projectionConvention: "first-angle", requestedViews: ["front", "top"], scale: "auto",
+          dimensioning: { mode: "selected", selectors: [{ kind: "bore", axis: "z", id: "hole", diameterMm }] },
+        }));
+        const result = runCli([...args, "--strict"]);
+        if (diameterMm === 11) {
+          expect(jsonOf(result)).toMatchObject({ success: false, evidence: [{ id: "drawing:dimensions", status: "FAIL" }] });
+          expect(existsSync(path.join(workspace, "selected"))).toBe(false);
+        } else {
+          expect(result.code).toBe(6);
+          const sheet = JSON.parse(await fs.readFile(path.join(workspace, "selected", "sheet.json"), "utf8"));
+          expect(sheet.dimensions).toMatchObject([{ id: "hole", label: "Ø12 THRU", source: "brep_nominal" }]);
+        }
+      }
+    }, 90_000);
+
   test("--help prints usage on stdout and exits 0", () => {
     const result = runCli(["--help"]);
     expect(result.code).toBe(0);

@@ -139,8 +139,130 @@ class DrawingTests(unittest.TestCase):
                 self.assertTrue(all(p["approximated"] and p["kind"] == "polyline" for p in view["primitives"]))
 
 
+def bored_bracket():
+    from build123d import fillet
+    part = bracket()
+    corner = [edge for edge in part.edges() if abs(edge.center().X-8) < 1e-6
+              and abs(edge.center().Z-6) < 1e-6]
+    return fillet(corner, 6) - Pos(38, 16, 3)*Cylinder(5, 12)
+
+
+def bushing():
+    return Cylinder(12, 36) + Pos(0, 0, -14)*Cylinder(15, 8) - Cylinder(8, 40)
+
+
+SECTION = dict(label="A", planeAxis="y", positionMm=16, keepSide=1, parentView="top")
+
+
+class DimensionTests(unittest.TestCase):
+    def measure(self, part, **config):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"part.step"
+            export_step(part, path)
+            self.solid, self.bounds = drawing.read_single_solid_step(path)
+        self.bases = drawing.build_view_bases(SPEC["frontViewDirection"], SPEC["upDirection"])
+        self.features = drawing.extract_brep_features(self.solid, self.bounds)
+        spec = dict(SPEC, dimensioning={"mode": "auto", **config})
+        return drawing.select_dimensions(self.features, spec, self.bases, "0"*64,
+                                         drawing.project_views(self.solid, spec))
+
+    def test_plate(self):
+        dims = self.measure(mounting_plate())
+        self.assertEqual({d["id"]: d["nominalValue"] for d in dims},
+                         dict(overall_x=80, overall_y=46, overall_z=12,
+                              step_width=18, step_depth=13, step_height=6, bore=12,
+                              bore_location_x=21, bore_location_y=17))
+        bore, = [d for d in dims if d["kind"] == "bore"]
+        self.assertEqual(bore["label"], "Ø12 THRU")
+        self.assertTrue(bore["anchor"]["passageVerified"])
+        self.assertTrue(all(d["anchor"]["datumMode"] == "part-min-corner" for d in dims))
+
+    def test_blind(self):
+        part = Box(50, 36, 20) - Pos(0, 0, 7)*Cylinder(5, 10) - Pos(22, 0, 9)*Box(10, 40, 8)
+        bore, = [d for d in self.measure(part) if d["kind"] == "bore"]
+        self.assertEqual(bore["label"], "Ø10 ↧8")
+        self.assertFalse(bore["anchor"]["passageVerified"])
+        self.assertEqual(bore["anchor"]["blindDepthMm"], 8)
+
+    def test_section(self):
+        self.assertIn("R6", [d["label"] for d in self.measure(bored_bracket())])
+        section = drawing.project_section_view(self.solid, self.bounds, SECTION, self.bases)
+        self.assertEqual(len(section["loops"]), 2)
+        for loop in section["loops"]:
+            self.assertEqual(loop["points"][0], loop["points"][-1])
+        self.assertTrue(section["hatch"])
+        self.assertTrue(section["primitives"])
+        classifier = drawing.BRepClass3d_SolidClassifier(self.solid)
+        for line in section["hatch"]:
+            self.assertAlmostEqual(line["x2"]-line["x1"], line["y2"]-line["y1"])
+            for i in range(21):
+                x, z = [line[k+"1"]+(line[k+"2"]-line[k+"1"])*i/20 for k in "xy"]
+                self.assertGreater(abs(x-38), 5)
+                classifier.Perform(gp_Pnt(x, 16, z), 1e-7)
+                self.assertEqual(classifier.State(), drawing.TopAbs_IN)
+
+    def test_bushing(self):
+        dims = self.measure(bushing())
+        self.assertTrue({"Ø30", "Ø24", "Ø16 THRU"} <= {d["label"] for d in dims})
+        self.assertIn(("step_height", 8), [(d["id"], d["nominalValue"]) for d in dims])
+        centers = drawing.center_features(self.features, self.bases)
+        self.assertTrue(any(c["kind"] == "centerline" and c["view"] == "front" for c in centers))
+        self.assertTrue(any(c["kind"] == "mark" and c["view"] == "top" for c in centers))
+        cut = dict(SECTION, planeAxis="z", positionMm=0, parentView="front")
+        section = drawing.project_section_view(self.solid, self.bounds, cut, self.bases)
+        self.assertEqual(sorted(x["kind"] for x in section["loops"]), ["material", "void"])
+        for line in section["hatch"]:
+            for i in range(51):
+                r = math.hypot(*(line[k+"1"]+(line[k+"2"]-line[k+"1"])*i/50 for k in "xy"))
+                self.assertTrue(8 < r < 12)
+
+    def test_missed_section(self):
+        self.measure(mounting_plate())
+        for y in (-10, 0, 46, 60):
+            with self.assertRaisesRegex(ValueError, "outside"):
+                drawing.project_section_view(self.solid, self.bounds, dict(SECTION, positionMm=y), self.bases)
+
+    def test_counterbore_is_not_through_at_large_diameter(self):
+        part = Box(50, 36, 20) - Cylinder(3, 25) - Pos(0, 0, 9)*Cylinder(6, 8)
+        bores = {d["label"] for d in self.measure(part) if d["kind"] == "bore"}
+        self.assertEqual(bores, {"Ø6 THRU", "Ø12"})
+
+    def test_unique_bevel(self):
+        from build123d import chamfer
+        part = Box(30, 20, 12)
+        edge, = [e for e in part.edges() if e.center().X > 14 and e.center().Z > 5]
+        dims = self.measure(chamfer(edge, 3))
+        angle, = [d for d in dims if d["kind"] == "angle"]
+        self.assertAlmostEqual(angle["nominalValue"], 45)
+        self.assertEqual(angle["preferredView"], "front")
+
+    def test_datum_limits_and_selected_step(self):
+        dims = self.measure(mounting_plate(), datumOriginMm=[1, 2, 0], excludeIds=["overall_z"], maxDimensions=5)
+        self.assertEqual([d["nominalValue"] for d in dims], [80, 46, 12, 20, 15])
+        self.assertTrue(all(d["anchor"]["datumMode"] == "declared" for d in dims))
+        selector = dict(id="shoulder", kind="step", axis="x", fromMm=0, toMm=62.01, toleranceMm=0.02)
+        step, = self.measure(mounting_plate(), mode="selected", selectors=[selector])
+        self.assertEqual(step["nominalValue"], 62)
+        with self.assertRaisesRegex(ValueError, "matched 0"):
+            self.measure(mounting_plate(), mode="selected", selectors=[dict(selector, fromMm=4)])
+
+    def test_selectors(self):
+        part = mounting_plate() - Pos(45, 17, 6)*Cylinder(6, 20)
+        selector = dict(id="hole", kind="bore", axis="z")
+        for dia, count in [(15, 0), (12, 2)]:
+            with self.assertRaisesRegex(ValueError, f"matched {count}"):
+                self.measure(part, mode="selected", selectors=[dict(selector, diameterMm=dia)])
+        dims = self.measure(part, mode="selected", selectors=[dict(selector, centerMm=[45, 17, 0])])
+        self.assertEqual([d["id"] for d in dims], ["hole"])
+        self.assertEqual(dims[0]["anchor"]["centerMm"], [45, 17, 6])
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--plate":
         export_step(mounting_plate(), sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--bracket":
+        export_step(bored_bracket(), sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--bushing":
+        export_step(bushing(), sys.argv[2])
     else:
         unittest.main()

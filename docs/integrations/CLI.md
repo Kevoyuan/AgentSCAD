@@ -47,7 +47,7 @@ Help runs locally without reading the input or starting a model call.
 |---|---|
 | Check the installation | `agentscad doctor --help` |
 | Compare drawing views with a STEP or STL model | `agentscad drawing diff --help` |
-| Project a STEP solid onto a draft sheet | `agentscad drawing generate --help` |
+| Project a STEP solid with optional nominal dimensions and section | `agentscad drawing generate --help` |
 | Identify a drawing format offline | `agentscad drawing inspect --help` |
 | Validate or generate drawing observations | `agentscad drawing interpret --help` |
 | Build from a drawing and optional source | `agentscad drawing build --help` |
@@ -95,6 +95,32 @@ Help runs locally without reading the input or starting a model call.
 ### Drawing and STEP input
 
 The user installer includes the Python runtime. For development from source, install the [Composer dependencies](../../README.md#import-a-drawing-or-edit-a-step-file) or set `AGENTSCAD_CAD_PYTHON`. Use `--workspace <directory>` to select a different root for relative file paths.
+
+#### Nominal STEP drafts
+
+Run `agentscad drawing generate part.step --spec drawing.json --out draft --preview-png --json` with a new output directory. Set `sourceSha256` to the lowercase SHA-256 digest of the input file. This example assumes that the material crosses Y = 16 mm.
+
+```json
+{
+  "schemaVersion": "drawing-spec/2",
+  "sourceSha256": "<64 lowercase hex characters>",
+  "unit": "mm",
+  "sheet": { "size": "auto" },
+  "projectionConvention": "third-angle",
+  "frontViewDirection": [0, -1, 0],
+  "upDirection": [0, 0, 1],
+  "requestedViews": ["front", "top", "right"],
+  "scale": "auto",
+  "dimensioning": { "mode": "auto", "maxDimensions": 24 },
+  "sectionView": { "planeAxis": "y", "positionMm": 16, "keepSide": 1, "parentView": "top" }
+}
+```
+
+Omit `sectionView` for standard views. The parent must show the cutting plane edge-on. The section uses exact HLR of the retained half. The loop coordinates in `sheet.json` sample curved boundaries at 0.02 mm deflection. Hatch endpoints come from intersections with the solid.
+
+Automatic dimensions reference the minimum XYZ corner of the part bounds unless you set `datumOriginMm`. This is a geometric reference only. Use `excludeIds` with IDs from `sheet.json`, or specify `"dimensioning": {"mode":"selected","selectors":[{"kind":"bore","axis":"z","diameterMm":12,"id":"mount"}]}` for a single matching bore. Ambiguous, absent or unprojectable selections fail. Selector tolerances apply only to matching. The draft supplies no manufacturing tolerances, independent readback or standards certification. Strict mode exits 6 on incomplete evidence.
+
+`drawing-spec/1` remains undimensioned. Both versions default to a separate attribution strip. Set `branding.enabled` to false to omit it or `branding.text` to change the attribution.
 
 #### Host supplied inputs
 

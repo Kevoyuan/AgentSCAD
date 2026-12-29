@@ -1208,7 +1208,7 @@ const meta: Record<OperationName, Meta> = {
     group: "drawing", interfaces: LOCAL_MCP, summary: "Apply a verified typed STEP edit plan or parse an English instruction.", limitations:["Typed plans are offline. For English only, vision=true permits sending views on ambiguous matches."]},
   "drawing.generate": {
     group: "drawing", interfaces: LOCAL_ONLY,
-    summary: "Project one millimetre STEP solid into an undimensioned SVG draft offline.",
+    summary: "Project one millimetre STEP solid into an SVG draft with optional nominal dimensions and section offline.",
     limitations: ["Requires CAD Python with OCCT HLR. PNG requires sharp. Dimensions and standards compliance are unverified."],
   },
   "drawing.diff": { group: "drawing", summary: "Compare a raster drawing with projected STEP or STL edges offline." },
