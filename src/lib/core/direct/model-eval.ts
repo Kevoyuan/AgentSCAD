@@ -27,16 +27,18 @@ import {
 import type { OperationOutcome } from "@/lib/core/handler";
 import { probeMeshValidator } from "@/lib/core/runtime/probe";
 import { compareStepToMesh, parseStl, parseStep, weldMesh, writeStepFromStl } from "@/lib/core/step";
-import { workspaceRelative } from "@/lib/core/workspace/paths";
+import { isInside, resolveWorkspace, workspaceRelative } from "@/lib/core/workspace/paths";
 import { usesOpenScadWasm } from "@/lib/tools/openscad-backend";
 import { writeScadParameters } from "@/lib/tools/scad-parameter-writer";
 import { renderBinaryStlPreview } from "@/lib/tools/stl-preview";
 import { checkBoundingBox } from "@/lib/validation/bbox-check";
+import { checkCompile } from "@/lib/validation/compile-check";
 import { checkComponents } from "@/lib/validation/component-check";
 import { checkDegenerateGeometry } from "@/lib/validation/degeneracy-check";
 import { getValidationEvidenceStatus } from "@/lib/validation/evidence-status";
 import { checkHoleCount } from "@/lib/validation/hole-check";
 import {
+  boundedDiagnostics,
   currentBackend,
   loadSource,
   renderPreviewPng,
@@ -216,7 +218,11 @@ export async function modelEvalHandler(
   const basename = input.basename ?? defaultBasename(loaded.filePath);
   const compactStep = process.env.AGENTSCAD_COMPACT_STEP === "1";
   const constraints = input.constraints ?? {};
-  const deps = await resolveScadDependencies(effectiveSource, loaded.filePath, ctx.workspace);
+  const deps = await resolveScadDependencies(effectiveSource, loaded.filePath, ctx.workspace, {
+    strict: true,
+    backend,
+    env: process.env,
+  });
   const runtimeIdentity = await resolveRuntimeIdentity(backend, process.env);
   const libraryEnvHash = sha256Of(
     JSON.stringify({
@@ -321,9 +327,24 @@ export async function modelEvalHandler(
     }
   }
 
-  // Isolated staging evaluation: single render reused for all checks & exports.
+  // Isolated staging evaluation: mirror workspace-relative directory layout so
+  // nested include/use directives resolve against the exact hashed bytes (zero TOCTOU).
   const staging = await createStagingDir(ctx.workspace);
-  const stagedScad = path.join(staging.dir, `${basename}.scad`);
+  const stageSrcRoot = path.join(staging.dir, "src");
+  const { realRoot: wsRealRoot } = await resolveWorkspace(ctx.workspace);
+  const rootRel = loaded.filePath
+    ? path.relative(wsRealRoot, loaded.filePath)
+    : `${basename}.scad`;
+  const stagedScad = path.resolve(stageSrcRoot, rootRel);
+  if (!isInside(stageSrcRoot, stagedScad)) {
+    await cleanupStagingDir(staging.dir);
+    throw new AgentScadError({
+      code: "PATH_OUTSIDE_WORKSPACE",
+      stage: "input",
+      message: "Staged source path escapes staging workspace.",
+      recoverable: false,
+    });
+  }
   const stagedStl = path.join(staging.dir, `${basename}.stl`);
   const warnings: string[] = [...cacheWarnings];
   const checks: ModelEvalCheckSummary[] = [];
@@ -335,22 +356,50 @@ export async function modelEvalHandler(
 
   try {
     throwIfAborted(ctx);
+    await fs.mkdir(path.dirname(stagedScad), { recursive: true });
+    for (const dep of deps.stagedFiles) {
+      const depDest = path.resolve(stageSrcRoot, dep.relPath);
+      if (!isInside(stageSrcRoot, depDest)) {
+        throw new AgentScadError({
+          code: "PATH_OUTSIDE_WORKSPACE",
+          stage: "input",
+          message: `Staged dependency path escapes staging workspace: ${dep.relPath}`,
+          recoverable: false,
+        });
+      }
+      await fs.mkdir(path.dirname(depDest), { recursive: true });
+      await fs.writeFile(depDest, dep.content);
+    }
     await fs.writeFile(stagedScad, effectiveSource, "utf8");
 
+    const renderStartedAt = Date.now();
     const rendered = await renderScadToStl(ctx, "model.eval", stagedScad, stagedStl, undefined);
     warnings.push(...rendered.warnings);
     const stlBuffer = await fs.readFile(stagedStl);
     meshSha256 = sha256Of(stlBuffer);
 
+    // Fail closed on missing includes, unknown modules/functions, and ERROR lines
+    // even when OpenSCAD exits 0 with fallback geometry (reusing checkCompile).
+    const diagnosticWarnings = boundedDiagnostics(rendered.output).filter((line) =>
+      /can't (?:open|find) (?:include file|library)|ignoring unknown (?:module|function)|unknown (?:module|function|variable)|^error:/i.test(line),
+    );
+    const allCompileWarnings = [...new Set([...rendered.warnings, ...diagnosticWarnings])];
+    const compileCheckResult = checkCompile({
+      openscad_version: backend,
+      render_time_ms: Date.now() - renderStartedAt,
+      stl_triangles: rendered.triangles,
+      stl_vertices: 0,
+      png_resolution: null,
+      warnings: allCompileWarnings,
+    });
+    const compileStatus = getValidationEvidenceStatus(compileCheckResult);
     checks.push({
       id: "C001",
       category: "structural",
-      status: rendered.triangles > 0 ? "PASS" : "FAIL",
+      status: compileStatus,
       required: true,
-      reason: rendered.triangles > 0
-        ? `Compiled and rendered ${rendered.triangles} triangle(s).`
-        : "Rendered mesh contains 0 triangles.",
-      scope: "OpenSCAD compilation and single STL render in isolated staging.",
+      reason: compileCheckResult.message,
+      scope: "OpenSCAD compilation, staged dependency resolution, and single STL render.",
       measurement: { triangles: rendered.triangles },
     });
 
@@ -693,6 +742,7 @@ export async function modelEvalHandler(
         },
         sourceText: effectiveSource,
         stagedArtifacts,
+        stagedDependencies: deps.stagedFiles,
         ...(cacheAllowed ? { cacheDigest: contentDigest } : {}),
       });
       committed = true;

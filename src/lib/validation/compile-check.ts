@@ -49,8 +49,10 @@ export function checkCompile(renderLog: {
   // every module from that library, and renders whatever primitives remain. The
   // result looks "rendered" while large parts of the requested model are missing,
   // so treat it as a hard failure instead of a benign warning.
+  // Match both historical ("Can't open include file") and OpenSCAD 2026
+  // ("Can't find include file") wording, plus unknown modules/functions and ERROR lines.
   const unresolvedLibraryWarnings = renderLog.warnings.filter((warning) =>
-    /can't open include file|ignoring unknown module|unknown module/i.test(warning)
+    /can't (?:open|find) (?:include file|library)|ignoring unknown (?:module|function)|unknown (?:module|function|variable)|^error:/i.test(warning)
   );
   if (unresolvedLibraryWarnings.length > 0) {
     return {

@@ -17,6 +17,7 @@ const MAX_HASH_BINARY_BYTES = 16 * 1024 * 1024;
 const MAX_DEP_DEPTH = 8;
 const MAX_DEP_FILES = 64;
 const MAX_DEP_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_DEP_BYTES = 16 * 1024 * 1024;
 
 // Mask comments and string literals without changing newlines, so commented
 // include/use text cannot trigger dependency errors or disable caching.
@@ -24,6 +25,10 @@ const SCAD_MASK = /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\[\s\S]|[^"\\])*"/g;
 
 function maskCommentsAndStrings(source: string): string {
   return source.replace(SCAD_MASK, (match) => match.replace(/[^\r\n]/g, " "));
+}
+
+function toPosix(rel: string): string {
+  return rel.split(path.sep).join("/");
 }
 
 async function resolveExecutablePath(command: string, env: NodeJS.ProcessEnv): Promise<string | null> {
@@ -198,32 +203,93 @@ export async function resolveRuntimeIdentity(
   };
 }
 
+export interface StagedDependencyFile {
+  /** Workspace-relative lexical POSIX path where OpenSCAD expects the file. */
+  relPath: string;
+  /** SHA-256 of the exact bytes read once (zero TOCTOU). */
+  sha256: string;
+  /** Exact dependency bytes written into staging and committed revision deps/. */
+  content: Buffer;
+}
+
 export interface DependencyScanResult {
   dependencies: ModelDependencyDigest[];
+  stagedFiles: StagedDependencyFile[];
   unresolvedDependencies: string[];
   cacheable: boolean;
   warnings: string[];
 }
 
+export interface ResolveDependenciesOptions {
+  /**
+   * When true (used by model.eval), fail closed BEFORE rendering on missing,
+   * non-literal, external-unresolvable, or over-limit include/use dependencies.
+   */
+  strict?: boolean;
+  backend?: Exclude<ExecutionBackend, "none">;
+  env?: NodeJS.ProcessEnv;
+}
+
+function configuredLibraryRoots(env: NodeJS.ProcessEnv): string[] {
+  const roots: string[] = [];
+  for (const key of ["OPENSCADPATH", "OPENSCAD_LIBRARY_PATHS"] as const) {
+    const raw = env[key]?.trim();
+    if (!raw) continue;
+    for (const part of raw.split(path.delimiter)) {
+      const trimmed = part.trim();
+      if (trimmed) roots.push(path.resolve(trimmed));
+    }
+  }
+  return roots;
+}
+
+async function existsInLibraryRoots(target: string, roots: string[]): Promise<boolean> {
+  if (path.isAbsolute(target) || target.split(/[\\/]/).includes("..")) return false;
+  for (const root of roots) {
+    const candidate = path.resolve(root, target);
+    if (!isInside(root, candidate)) continue;
+    try {
+      const real = await fs.realpath(candidate);
+      if (!isInside(root, real)) continue;
+      const stat = await fs.stat(real);
+      if (stat.isFile()) return true;
+    } catch {
+      // keep checking next root
+    }
+  }
+  return false;
+}
+
 /**
- * Scan and SHA-256 hash workspace-local SCAD `include`/`use` dependencies.
+ * Scan, verify, and snapshot workspace-local SCAD `include`/`use` dependencies.
+ * - Reads each dependency ONCE into `stagedFiles` so staging and hashing share
+ *   the exact same bytes (no TOCTOU window).
+ * - Preserves workspace-relative lexical paths so nested includes and symlinks
+ *   pointing inside the workspace resolve identically inside isolated staging.
  * - Rejects traversal/symlink escapes outside the workspace (`PATH_OUTSIDE_WORKSPACE`).
- * - Disables cache reuse (`cacheable: false`) on unresolved/external dependencies
- *   or when scan bounds are exceeded, so stale cached PASS verdicts cannot occur.
+ * - In `strict` mode, rejects non-literal directives, missing/unavailable
+ *   dependencies, WASM local includes, and cap overflows BEFORE rendering.
  */
 export async function resolveScadDependencies(
   sourceText: string,
   sourceFilePath: string | null,
   workspace: string,
+  options: ResolveDependenciesOptions = {},
 ): Promise<DependencyScanResult> {
   const { realRoot } = await resolveWorkspace(workspace);
   const rootDir = sourceFilePath ? path.dirname(sourceFilePath) : realRoot;
-  const resolvedMap = new Map<string, string>();
+  const strict = options.strict ?? false;
+  const env = options.env ?? process.env;
+  const libRoots = configuredLibraryRoots(env);
+
+  const stagedByRelPath = new Map<string, StagedDependencyFile>();
   const unresolved = new Set<string>();
   const warnings: string[] = [];
   let cacheable = true;
+  let totalBytes = 0;
 
-  const seenPaths = new Set<string>(sourceFilePath ? [sourceFilePath] : []);
+  const rootRel = sourceFilePath ? toPosix(path.relative(realRoot, sourceFilePath)) : null;
+  const seenLexical = new Set<string>(rootRel ? [rootRel] : []);
   let frontier: Array<{ dir: string; text: string; depth: number }> = [
     { dir: rootDir, text: sourceText, depth: 0 },
   ];
@@ -233,13 +299,25 @@ export async function resolveScadDependencies(
     for (const item of frontier) {
       const masked = maskCommentsAndStrings(item.text);
       const targets = declaredIncludes(masked);
-      // Detect non-angle-bracket or dynamic include/use statements.
+
+      // Detect non-angle-bracket or dynamic include/use statements (including after ';').
       for (const line of masked.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (/^(?:include|use)\b/.test(trimmed) && !/^(?:include|use)\s*<[^>]+>/.test(trimmed)) {
-          cacheable = false;
-          unresolved.add(trimmed.slice(0, 120));
-          warnings.push(`Cache disabled: non-literal include/use directive detected (${trimmed.slice(0, 80)}).`);
+        const segments = line.split(";").map((s) => s.trim()).filter(Boolean);
+        for (const trimmed of segments) {
+          if (/^(?:include|use)\b/.test(trimmed) && !/^(?:include|use)\s*<[^>]+>/.test(trimmed)) {
+            if (strict) {
+              throw new AgentScadError({
+                code: "INVALID_INPUT",
+                stage: "input",
+                message: `Non-literal or dynamic SCAD include/use directive is not supported: ${trimmed.slice(0, 120)}`,
+                recoverable: true,
+                suggestions: ["Replace dynamic include/use with a literal workspace-relative path."],
+              });
+            }
+            cacheable = false;
+            unresolved.add(trimmed.slice(0, 120));
+            warnings.push(`Cache disabled: non-literal include/use directive detected (${trimmed.slice(0, 80)}).`);
+          }
         }
       }
 
@@ -253,11 +331,16 @@ export async function resolveScadDependencies(
           });
         }
 
+        // Preserve existing WASM stdlib support.
+        if (options.backend === "wasm" && target === "agentscad_std.scad") {
+          continue;
+        }
+
         const candidate = path.isAbsolute(target)
           ? path.resolve(target)
           : path.resolve(item.dir, target);
 
-        // Explicitly reject explicit parent traversal or absolute path escaping workspace.
+        // Explicitly reject parent traversal or absolute path escaping workspace.
         if (!isInside(realRoot, candidate)) {
           throw new AgentScadError({
             code: "PATH_OUTSIDE_WORKSPACE",
@@ -272,7 +355,25 @@ export async function resolveScadDependencies(
         try {
           realTarget = await fs.realpath(candidate);
         } catch {
-          // May be an external library (e.g. MCAD) or missing file: fail closed for caching.
+          if (options.backend !== "wasm" && await existsInLibraryRoots(target, libRoots)) {
+            // Resolved externally via OPENSCADPATH/OPENSCAD_LIBRARY_PATHS: do not cache.
+            cacheable = false;
+            unresolved.add(target);
+            warnings.push(`Cache disabled: external library dependency "${target}" resolved outside workspace.`);
+            continue;
+          }
+          if (strict) {
+            throw new AgentScadError({
+              code: "COMPILE_FAILED",
+              stage: "compile",
+              message: `Unresolved SCAD include/use dependency: ${target}`,
+              recoverable: true,
+              details: { target },
+              suggestions: [
+                "Ensure the included file exists inside the workspace (or configure OPENSCADPATH for native OpenSCAD libraries).",
+              ],
+            });
+          }
           cacheable = false;
           unresolved.add(target);
           warnings.push(`Cache disabled: include/use dependency "${target}" could not be resolved inside workspace.`);
@@ -289,45 +390,108 @@ export async function resolveScadDependencies(
           });
         }
 
-        if (seenPaths.has(realTarget)) continue;
-        if (resolvedMap.size >= MAX_DEP_FILES) {
+        // WASM cannot load workspace-local include/use files at runtime.
+        if (strict && options.backend === "wasm") {
+          throw new AgentScadError({
+            code: "CAPABILITY_UNAVAILABLE",
+            stage: "runtime",
+            message: `OpenSCAD WASM cannot resolve workspace-local include/use dependency: ${target}`,
+            recoverable: true,
+            details: { target },
+            suggestions: ["Use --backend native or inline the included source for WASM."],
+          });
+        }
+
+        const lexicalRel = toPosix(path.relative(realRoot, candidate));
+        if (!lexicalRel || lexicalRel === "." || lexicalRel.startsWith("..")) {
+          throw new AgentScadError({
+            code: "PATH_OUTSIDE_WORKSPACE",
+            stage: "input",
+            message: `Invalid workspace-relative dependency path: ${target}`,
+            recoverable: true,
+          });
+        }
+        if (seenLexical.has(lexicalRel)) continue;
+
+        if (stagedByRelPath.size >= MAX_DEP_FILES) {
+          if (strict) {
+            throw new AgentScadError({
+              code: "INVALID_INPUT",
+              stage: "input",
+              message: `SCAD dependency count exceeded limit (${MAX_DEP_FILES}).`,
+              recoverable: true,
+            });
+          }
           cacheable = false;
           warnings.push(`Cache disabled: SCAD dependency count exceeded limit (${MAX_DEP_FILES}).`);
           continue;
         }
-        seenPaths.add(realTarget);
+        seenLexical.add(lexicalRel);
 
         const stat = await fs.stat(realTarget).catch(() => null);
         if (!stat || !stat.isFile() || stat.size > MAX_DEP_BYTES) {
+          if (strict) {
+            throw new AgentScadError({
+              code: "INVALID_INPUT",
+              stage: "input",
+              message: `SCAD dependency "${target}" is unreadable or exceeds ${MAX_DEP_BYTES} bytes.`,
+              recoverable: true,
+            });
+          }
           cacheable = false;
           unresolved.add(target);
           warnings.push(`Cache disabled: dependency "${target}" is unreadable or exceeds ${MAX_DEP_BYTES} bytes.`);
           continue;
         }
 
-        const depText = await fs.readFile(realTarget, "utf8");
-        const rel = path.relative(realRoot, realTarget).split(path.sep).join("/");
-        resolvedMap.set(rel, sha256Of(depText));
+        // Read exact bytes ONCE (zero TOCTOU between hash and staged copy).
+        const content = await fs.readFile(realTarget);
+        totalBytes += content.length;
+        if (totalBytes > MAX_TOTAL_DEP_BYTES) {
+          if (strict) {
+            throw new AgentScadError({
+              code: "INVALID_INPUT",
+              stage: "input",
+              message: `Total SCAD dependency size exceeded limit (${MAX_TOTAL_DEP_BYTES} bytes).`,
+              recoverable: true,
+            });
+          }
+          cacheable = false;
+          warnings.push(`Cache disabled: total SCAD dependency size exceeded limit (${MAX_TOTAL_DEP_BYTES} bytes).`);
+          continue;
+        }
 
+        const digest = sha256Of(content);
+        stagedByRelPath.set(lexicalRel, { relPath: lexicalRel, sha256: digest, content });
+
+        const depText = content.toString("utf8");
         if (item.depth + 1 >= MAX_DEP_DEPTH) {
           if (declaredIncludes(maskCommentsAndStrings(depText)).length > 0) {
+            if (strict) {
+              throw new AgentScadError({
+                code: "INVALID_INPUT",
+                stage: "input",
+                message: `SCAD include/use nesting depth exceeded limit (${MAX_DEP_DEPTH}).`,
+                recoverable: true,
+              });
+            }
             cacheable = false;
             warnings.push(`Cache disabled: SCAD include depth exceeded limit (${MAX_DEP_DEPTH}).`);
           }
           continue;
         }
-        next.push({ dir: path.dirname(realTarget), text: depText, depth: item.depth + 1 });
+        next.push({ dir: path.dirname(candidate), text: depText, depth: item.depth + 1 });
       }
     }
     frontier = next;
   }
 
-  const dependencies: ModelDependencyDigest[] = [...resolvedMap.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([depPath, sha256]) => ({ path: depPath, sha256 }));
+  const stagedFiles = [...stagedByRelPath.values()].sort((a, b) => a.relPath.localeCompare(b.relPath));
+  const dependencies: ModelDependencyDigest[] = stagedFiles.map((f) => ({ path: f.relPath, sha256: f.sha256 }));
 
   return {
     dependencies,
+    stagedFiles,
     unresolvedDependencies: [...unresolved].sort(),
     cacheable,
     warnings,

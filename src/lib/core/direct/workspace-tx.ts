@@ -493,6 +493,30 @@ export async function verifyRevisionIntegrity(
       errors.push(`Missing artifact file: ${artifact.path}`);
     }
   }
+
+  // Verify immutable dependency snapshots when present.
+  for (const dep of loaded.manifest.dependencies ?? []) {
+    const depsRoot = path.join(loaded.revisionPath, "deps");
+    const abs = path.resolve(depsRoot, dep.path);
+    if (!isInside(depsRoot, abs)) {
+      errors.push(`Dependency path escapes revision deps directory: ${dep.path}`);
+      continue;
+    }
+    try {
+      const real = await fs.realpath(abs);
+      if (!isInside(depsRoot, real)) {
+        errors.push(`Dependency symlink escapes revision deps directory: ${dep.path}`);
+        continue;
+      }
+      const bytes = await fs.readFile(real);
+      const actualSha = sha256Of(bytes);
+      if (actualSha !== dep.sha256) {
+        errors.push(`Dependency SHA-256 mismatch for ${dep.path}: expected ${dep.sha256}, got ${actualSha}`);
+      }
+    } catch {
+      errors.push(`Missing committed dependency snapshot: ${dep.path}`);
+    }
+  }
   return { ok: errors.length === 0, errors };
 }
 
@@ -615,12 +639,19 @@ export interface StagedArtifactInput {
   role: ModelArtifactRecord["role"];
 }
 
+export interface StagedDependencyCommitInput {
+  relPath: string;
+  content: Buffer;
+  sha256: string;
+}
+
 export async function commitRevision(options: {
   workspace: string;
   expectedParentRevision?: string | null;
   manifest: Omit<ModelEvidenceManifest, "revisionId" | "parentRevisionId" | "createdAt" | "artifacts">;
   sourceText: string;
   stagedArtifacts: StagedArtifactInput[];
+  stagedDependencies?: StagedDependencyCommitInput[];
   cacheDigest?: string;
 }): Promise<{ manifest: ModelEvidenceManifest; manifestSha256: string; artifacts: ModelArtifactRecord[] }> {
   const { realRoot } = await resolveWorkspace(options.workspace);
@@ -677,6 +708,33 @@ export async function commitRevision(options: {
           sha256: verified.sha256,
           role: staged.role,
         });
+      }
+
+      // Store immutable snapshots of exact hashed dependency bytes.
+      if (options.stagedDependencies && options.stagedDependencies.length > 0) {
+        const depsRoot = path.join(revPath, "deps");
+        await ensureDirectory(depsRoot);
+        for (const dep of options.stagedDependencies) {
+          const dest = path.resolve(depsRoot, dep.relPath);
+          if (!isInside(depsRoot, dest)) {
+            throw new AgentScadError({
+              code: "PATH_OUTSIDE_WORKSPACE",
+              stage: "version",
+              message: `Dependency snapshot escapes revision deps directory: ${dep.relPath}`,
+              recoverable: false,
+            });
+          }
+          await writeFileAtomic(dest, dep.content);
+          const readBack = await fs.readFile(dest);
+          if (sha256Of(readBack) !== dep.sha256) {
+            throw new AgentScadError({
+              code: "IO_ERROR",
+              stage: "version",
+              message: `Integrity check failed while storing dependency ${dep.relPath}.`,
+              recoverable: true,
+            });
+          }
+        }
       }
 
       const fullManifest: ModelEvidenceManifest = {
