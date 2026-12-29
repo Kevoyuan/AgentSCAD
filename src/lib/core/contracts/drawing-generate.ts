@@ -120,15 +120,28 @@ export const drawingGenerationSpec = z.discriminatedUnion("schemaVersion", [
 export type DrawingGenerationSpecV2 = z.infer<typeof drawingGenerationSpecV2>;
 export type DrawingGenerationSpec = z.infer<typeof drawingGenerationSpec>;
 
+export const drawingGenerateAutoOptions = z.object({
+  formats: z.array(z.enum(["svg", "png", "pdf", "dxf"])).min(1).max(4).optional(),
+  projectionConvention: z.enum(["first-angle", "third-angle"]).optional(),
+  sheetSize: z.enum(["A4", "A3", "auto"]).optional(),
+  sheetOrientation: z.enum(["landscape", "portrait"]).optional(),
+  brandingEnabled: z.boolean().optional(),
+}).strict();
+
 export const drawingGenerateInput = z.object({
   path: filePath.regex(/\.(step|stp)$/i),
   specPath: filePath.regex(/\.json$/i).optional(),
   spec: drawingGenerationSpec.optional(),
+  auto: z.literal(true).optional(),
+  autoOptions: drawingGenerateAutoOptions.optional(),
   outputDirectory: filePath,
   previewPng: z.boolean().optional(),
   timeoutMs: z.number().int().min(1000).max(3_000_000).optional(),
-}).strict().refine(i => (i.spec === undefined) !== (i.specPath === undefined),
-  "Supply exactly one of spec or specPath.");
+}).strict().refine(
+  i => Number(i.spec !== undefined) + Number(i.specPath !== undefined) + Number(i.auto === true) === 1
+    && (i.autoOptions === undefined || i.auto === true),
+  "Supply exactly one of spec, specPath, or auto: true; autoOptions requires auto: true.",
+);
 
 const edge = {
   layer: z.enum(["visible", "hidden"]),

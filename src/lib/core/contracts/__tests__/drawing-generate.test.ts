@@ -10,10 +10,11 @@ const spec = {
 
 test("drawing generation is local, offline and strict", () => {
   expect(OPERATIONS["drawing.generate"]).toMatchObject({
-    interfaces: { cli: true, sdk: true, http: false, mcp: false }, requiresLLM: false, requiresNetwork: false,
+    interfaces: { cli: true, sdk: true, http: false, mcp: true }, requiresLLM: false, requiresNetwork: false,
   });
   expect(OPERATION_SCOPES["drawing.generate"]).toEqual(["cad:read", "cad:write"]);
   expect(jsonSchemaForOperation("drawing.generate")).toHaveProperty("properties.spec");
+  expect(jsonSchemaForOperation("drawing.generate")).toHaveProperty("properties.auto");
   expect(drawingGenerationSpecV1.parse(spec)).toMatchObject({
     sheet: { orientation: "landscape" }, selectedFeatures: [], includeHiddenLines: true,
     allowDiscretizedFallback: false, formats: ["svg"],
@@ -21,7 +22,13 @@ test("drawing generation is local, offline and strict", () => {
   const base = { path: "part.stp", outputDirectory: "new" };
   expect(drawingGenerateInput.safeParse({ ...base, spec }).success).toBe(true);
   expect(drawingGenerateInput.safeParse({ ...base, specPath: "file.json" }).success).toBe(true);
-  for (const fields of [{}, { spec, specPath: "file.json" }, { spec, overwrite: true },
+  expect(drawingGenerateInput.safeParse({ ...base, auto: true }).success).toBe(true);
+  expect(drawingGenerateInput.safeParse({
+    ...base, auto: true,
+    autoOptions: { formats: ["svg", "png", "pdf", "dxf"], projectionConvention: "first-angle", sheetSize: "A3", brandingEnabled: false },
+  }).success).toBe(true);
+  for (const fields of [{}, { spec, specPath: "file.json" }, { spec, auto: true }, { specPath: "file.json", auto: true },
+    { spec, autoOptions: { sheetSize: "A4" } }, { spec, overwrite: true },
     { spec, path: "part.stl" }, { specPath: "file.txt" }]) {
     expect(drawingGenerateInput.safeParse({ ...base, ...fields }).success).toBe(false);
   }

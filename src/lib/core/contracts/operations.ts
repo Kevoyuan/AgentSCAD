@@ -1207,9 +1207,12 @@ const meta: Record<OperationName, Meta> = {
     modelWhen: "vision=true and local matching is ambiguous",
     group: "drawing", interfaces: LOCAL_MCP, summary: "Apply a verified typed STEP edit plan or parse an English instruction.", limitations:["Typed plans are offline. For English only, vision=true permits sending views on ambiguous matches."]},
   "drawing.generate": {
-    group: "drawing", interfaces: LOCAL_ONLY,
-    summary: "Project one millimetre STEP solid into an SVG draft with optional nominal dimensions and section offline.",
-    limitations: ["Requires CAD Python with OCCT HLR. PNG requires sharp. Dimensions and standards compliance are unverified."],
+    group: "drawing", interfaces: LOCAL_MCP,
+    summary: "Project one millimetre STEP solid into an SVG draft (and optional PNG/PDF/DXF) with optional nominal dimensions and section offline.",
+    limitations: [
+      "Requires CAD Python with OCCT HLR. PNG requires sharp. Dimensions and standards compliance remain NOT_RUN.",
+      "DXF exports AC1015 mm editable vector entities (LINE/CIRCLE/ARC/LWPOLYLINE/TEXT, ezdxf audit 0); associative DIMENSION entities and native DWG are not supported.",
+    ],
   },
   "drawing.diff": { group: "drawing", summary: "Compare a raster drawing with projected STEP or STL edges offline." },
   "drawing.inspect": { group: "drawing", summary: "Identify a drawing file and report what can be read from it." },

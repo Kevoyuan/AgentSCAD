@@ -6,7 +6,8 @@ import {
   type AgentScadErrorCode, type ArtifactRef, type OperationContext, type OperationInput,
 } from "../contracts";
 import {
-  drawingGenerationSpec, drawingProjectionResult, type DrawingGenerateResult, type DrawingGenerationSpec,
+  defaultDrawingBranding, drawingGenerationSpec, drawingGenerationSpecV2, drawingProjectionResult,
+  type DrawingGenerateResult, type DrawingGenerationSpec,
 } from "../contracts/drawing-generate";
 import type { OperationOutcome } from "../handler";
 import { sha256Of } from "../workspace/files";
@@ -173,7 +174,31 @@ export async function drawingGenerateHandler(
     const output = await checkedPath(ctx, input.outputDirectory, true);
     const source = await snapshot(ctx, input.path, "step");
     const specFile = input.specPath ? await snapshot(ctx, input.specPath, "json") : undefined;
-    const spec = specFile ? parseSpec(specFile.data) : drawingGenerationSpec.parse(input.spec);
+    const autoOptions = input.autoOptions;
+    const spec = specFile
+      ? parseSpec(specFile.data)
+      : input.auto === true
+        ? drawingGenerationSpecV2.parse({
+          schemaVersion: "drawing-spec/2",
+          sourceSha256: source.hash,
+          unit: "mm",
+          sheet: {
+            size: autoOptions?.sheetSize ?? "auto",
+            orientation: autoOptions?.sheetOrientation ?? "landscape",
+          },
+          projectionConvention: autoOptions?.projectionConvention ?? "third-angle",
+          frontViewDirection: [0, -1, 0],
+          upDirection: [0, 0, 1],
+          requestedViews: ["front", "top", "right", "iso"],
+          scale: "auto",
+          dimensioning: { mode: "auto" },
+          branding: {
+            enabled: autoOptions?.brandingEnabled ?? true,
+            text: defaultDrawingBranding.text,
+          },
+          formats: autoOptions?.formats ?? ["svg"],
+        })
+        : drawingGenerationSpec.parse(input.spec);
     const json = JSON.stringify(spec);
     const specSha256 = specFile?.hash ?? sha256Of(json);
     if (spec.sourceSha256 !== source.hash) refuse("Spec sourceSha256 does not match the input STEP SHA-256.");
@@ -221,6 +246,7 @@ export async function drawingGenerateHandler(
     phase = "geometry-dimensions";
     const readback = v2 ? await verifyDrawing(stage, hashes, ctx) : undefined;
     const report = buildDrawingEvidence(sheet, projection, hashes, readback);
+    if (input.auto === true) files.set("spec.json", Buffer.from(json));
     files.set("evidence.json", Buffer.from(JSON.stringify(report, null, 2) + "\n"));
     phase = "input";
     const unchanged = (a: typeof source, b: typeof source) =>
