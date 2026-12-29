@@ -107,7 +107,10 @@ export const drawingGenerationSpecV2 = z.object({
     generalTolerance: text(40).optional(), standardReference: text(64).optional(),
   }).optional(),
   manufacturingIntent: manufacturingIntent.optional(),
-  sheet: drawingGenerationSpecV1.shape.sheet.extend({ size: z.enum(["A4", "A3", "auto"]) }),
+  sheet: drawingGenerationSpecV1.shape.sheet.extend({
+    size: z.enum(["A4", "A3", "auto"]),
+    orientation: z.enum(["landscape", "portrait", "auto"]).default("landscape"),
+  }),
   dimensioning: dimensioning.default({ mode: "none", maxDimensions: 24 }),
   sectionView: sectionView.optional(),
   branding: branding.default(defaultDrawingBranding),
@@ -124,7 +127,10 @@ export const drawingGenerateAutoOptions = z.object({
   formats: z.array(z.enum(["svg", "png", "pdf", "dxf"])).min(1).max(4).optional(),
   projectionConvention: z.enum(["first-angle", "third-angle"]).optional(),
   sheetSize: z.enum(["A4", "A3", "auto"]).optional(),
-  sheetOrientation: z.enum(["landscape", "portrait"]).optional(),
+  sheetOrientation: z.enum(["landscape", "portrait", "auto"]).optional(),
+  autoOrientation: z.boolean().optional(),
+  autoViews: z.boolean().optional(),
+  autoSection: z.boolean().optional(),
   brandingEnabled: z.boolean().optional(),
 }).strict();
 
@@ -234,7 +240,20 @@ export type MeasuredDimension = z.infer<typeof measuredDimension>;
 export type CenterFeature = z.infer<typeof centerFeature>;
 export type SectionProjection = z.infer<typeof sectionProjection>;
 
+const unitDirection = vector.refine(v => Math.abs(Math.hypot(...v) - 1) < 1e-8);
+export const drawingLayoutHints = z.object({
+  recommendedFrontDirection: unitDirection,
+  recommendedUpDirection: unitDirection,
+  recommendedViews: z.array(viewName).min(1).max(5)
+    .refine(v => v.includes("front") && new Set(v).size === v.length),
+  recommendedSection: sectionView.optional(),
+  deduplicated: z.array(z.object({ featureId: id, kind: z.enum(["radius", "location"]), reason: text(160) }).strict()),
+  rationale: z.array(text(256)).max(12),
+}).strict().refine(h => orthogonal({ frontViewDirection: h.recommendedFrontDirection, upDirection: h.recommendedUpDirection })
+  && (!h.recommendedSection || h.recommendedViews.includes(h.recommendedSection.parentView)));
+
 export const drawingProjectionResult = z.object({
+  layoutHints: drawingLayoutHints.optional(),
   sourceSha256: digest,
   runtime: drawingRuntime,
   modelBoundsMm: z.object({ min: vector, max: vector }).strict().refine(b => b.min.every((x, i) => x < b.max[i])),

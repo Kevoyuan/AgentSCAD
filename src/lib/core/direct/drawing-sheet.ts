@@ -53,7 +53,8 @@ function separated(a: Box, b: Box) {
   return Math.max(b.minX - a.maxX, a.minX - b.maxX, b.minY - a.maxY, a.minY - b.maxY) >= gap;
 }
 
-function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3", scale: Scale) {
+function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3", scale: Scale,
+  orientation: "landscape" | "portrait", diagnose: (failure: Record<string, unknown>) => void) {
   const views: DrawingView[] = [...projection.views];
   const s = scale.numerator / scale.denominator;
   if (projection.section) {
@@ -64,7 +65,7 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
     views.push({ ...cut, name: "section", hatch, hatchPitchMm: cut.hatchPitchMm*stride });
   }
   const [long, short] = size === "A4" ? [297, 210] : [420, 297];
-  const [widthMm, heightMm] = spec.sheet.orientation === "landscape" ? [long, short] : [short, long];
+  const [widthMm, heightMm] = orientation === "landscape" ? [long, short] : [short, long];
   const v2 = spec.schemaVersion === "drawing-spec/2" ? spec : undefined;
   const title = { minX: widthMm - frame - titleWidth, maxX: widthMm - frame,
     minY: frame, maxY: frame + (v2 ? 36 : titleHeight) };
@@ -84,7 +85,7 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
   const cells = views.map(view => {
     const bounds = projectedBounds(view.primitives);
     const { minX, minY, maxX, maxY } = bounds;
-    const annotations = spec.schemaVersion === "drawing-spec/2" ? annotate(view, bounds, s, projection) : undefined;
+    const annotations = spec.schemaVersion === "drawing-spec/2" ? annotate(view, bounds, s, projection, diagnose) : undefined;
     const b = annotations?.extent;
     const centerX = (minX + maxX) / 2;
     const halfWidth = Math.max(8, (maxX - minX) * s / 2 + 0.2);
@@ -144,7 +145,7 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
     && separated(b, title) && (!notes || separated(b, notes))
     && boxes.slice(0, i).every(other => separated(b, other)))) return null;
   const section = placed.find(v => v.name === "section");
-  return { sheet: { ...spec.sheet, size, widthMm, heightMm, frameMm: frame, titleBlockMm: title, notesBlockMm: notes },
+  return { sheet: { ...spec.sheet, size, orientation, widthMm, heightMm, frameMm: frame, titleBlockMm: title, notesBlockMm: notes },
     scale: { numerator: scale.numerator, denominator: scale.denominator }, views: placed.filter(v => v.name !== "section"), section };
 }
 
@@ -153,12 +154,16 @@ export function layoutViews(spec: Spec, projection: DrawingProjectionResult, spe
   projection = withTolerances(projection, v2?.manufacturingIntent);
   const sizes = spec.sheet.size === "auto" ? ["A4", "A3"] as const : [spec.sheet.size];
   const scales = spec.scale === "auto" ? (v2 ? standards.slice(1, -1) : standards) : [spec.scale];
-  for (const size of sizes) for (const scale of scales) {
-    const layout = place(spec, projection, size, scale);
+  const orientations = spec.sheet.orientation === "auto" ? ["landscape", "portrait"] as const : [spec.sheet.orientation];
+  let lastFailure: Record<string, unknown> = {};
+  for (const size of sizes) for (const scale of scales) for (const orientation of orientations) {
+    lastFailure = { reason: "Sheet clearance or section hatch unavailable" };
+    const layout = place(spec, projection, size, scale, orientation, failure => { lastFailure = failure; });
     if (layout) return {
       schemaVersion: v2 ? "drawing-sheet/2" : "drawing-sheet/1",
       branding: { ...(spec.branding ?? defaultDrawingBranding) }, dimensioning: v2?.dimensioning,
       manufacturingIntent: v2?.manufacturingIntent,
+      ...(projection.layoutHints ? { layoutHints: projection.layoutHints } : {}),
       features: projection.features, dimensions: projection.dimensions, centers: projection.centers,
       sourceSha256: spec.sourceSha256, specSha256,
       unit: spec.unit, projectionConvention: spec.projectionConvention, metadata: spec.metadata,
@@ -166,6 +171,8 @@ export function layoutViews(spec: Spec, projection: DrawingProjectionResult, spe
     };
   }
   throw new AgentScadError({ stage: "drawing", code: "GEOMETRY_VALIDATION_FAILED",
+    details: { drawingCheck: "layout", reasonCode: "LAYOUT_OVERFLOW",
+      overflow: { attemptedSizes: sizes, attemptedOrientations: orientations, attemptedScales: scales, lastFailure } },
     message: "Views and labels do not fit at the requested scale with 6 mm clearance.", recoverable: true });
 }
 

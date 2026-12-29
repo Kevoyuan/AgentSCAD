@@ -1,3 +1,4 @@
+import { annotate } from "../direct/drawing-annotations";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -336,4 +337,55 @@ test.skipIf(!native)("SDK generateDrawing auto mode emits spec.json and honors b
   });
   const svg = await fs.readFile(file("sdk-auto/sheet.svg"), "utf8");
   expect(svg).not.toContain("layer-branding");
+}, 90_000);
+
+test("a longer offset whose extension crosses the first label switches sides", () => {
+  const dimensions: DrawingProjectionResult["dimensions"] = [10, 30].map((n, i) => ({
+    id: "offset" + i, nominalValue: n, label: String(n), preferredView: "front", kind: "location",
+    source: "brep_nominal", unit: "mm", anchor: {
+      sourceSha256: spec.sourceSha256, featureId: "hole" + i, entityType: "location", axis: [1, 0, 0],
+      centerMm: [5*i+n, 0, 0], pointsMm: [[5*i, 0, 0], [5*i+n, 0, 0]],
+      datumMode: "declared", datumOriginMm: [5*i, 0, 0],
+    },
+  }));
+  const result = annotate(fixture.views[0], { minX: 0, minY: 0, maxX: 80, maxY: 10 }, 1,
+    { ...fixture, dimensions });
+  expect(result?.labels[0].center[1]).toBeLessThan(0);
+  expect(result?.labels[1].center[1]).toBeGreaterThan(10);
+});
+
+test("automatic orientation fits tall views in portrait and reports impossible scales", () => {
+  const tall = structuredClone(fixture);
+  const line = tall.views[0].primitives[0];
+  if (line.kind !== "line") throw new Error("Missing test line");
+  line.y2 = 190;
+  const build = (numerator: number) => layoutViews(drawingGenerationSpecV2.parse({
+    ...d2, sheet: { size: "auto", orientation: "auto" }, scale: { numerator, denominator: 1 },
+  }), tall, "0".repeat(64));
+  expect(build(1).sheet).toMatchObject({ size: "A4", orientation: "portrait" });
+  try {
+    build(100);
+    throw new Error("Expected overflow");
+  } catch (error) {
+    expect(error).toMatchObject({ code: "GEOMETRY_VALIDATION_FAILED", stage: "drawing",
+      details: { drawingCheck: "layout", reasonCode: "LAYOUT_OVERFLOW", overflow: {
+        attemptedSizes: ["A4", "A3"], attemptedOrientations: ["landscape", "portrait"],
+        attemptedScales: [{ numerator: 100, denominator: 1 }], lastFailure: { reason: expect.any(String) },
+      } } });
+  }
+});
+
+test.skipIf(!native)("recommended plate axes and section survive independent STEP readback", async () => {
+  execFileSync(python, [cad.resolveStepRuntimeScript("test_drawing_generate.py"), "--plate", file(input.path)]);
+  const response = await createAgentSCAD({ workspace }).generateDrawing({
+    path: input.path, auto: true, outputDirectory: "recommended",
+    autoOptions: { autoOrientation: true, autoViews: true, autoSection: true, sheetOrientation: "auto" },
+  });
+  expect(response.errors).toEqual([]);
+  expect(response.evidence).toContainEqual(expect.objectContaining({ id: "drawing:geometry-dimensions", status: "PASS" }));
+  const resolved = JSON.parse(await fs.readFile(file("recommended/spec.json"), "utf8"));
+  expect(resolved).toMatchObject({ frontViewDirection: [0, 0, 1], upDirection: [0, 1, 0],
+    requestedViews: ["front", "top", "right", "iso"], sectionView: { parentView: "front", planeAxis: "x" } });
+  const sheet = JSON.parse(await fs.readFile(file("recommended/sheet.json"), "utf8"));
+  expect(["landscape", "portrait"]).toContain(sheet.sheet.orientation);
 }, 90_000);

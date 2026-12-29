@@ -1,3 +1,4 @@
+import { drawingLayoutHints } from "../contracts/drawing-generate";
 import fs from "node:fs/promises";
 import type { Stats } from "node:fs";
 import path from "node:path";
@@ -175,7 +176,7 @@ export async function drawingGenerateHandler(
     const source = await snapshot(ctx, input.path, "step");
     const specFile = input.specPath ? await snapshot(ctx, input.specPath, "json") : undefined;
     const autoOptions = input.autoOptions;
-    const spec = specFile
+    const initial = specFile
       ? parseSpec(specFile.data)
       : input.auto === true
         ? drawingGenerationSpecV2.parse({
@@ -199,9 +200,7 @@ export async function drawingGenerateHandler(
           formats: autoOptions?.formats ?? ["svg"],
         })
         : drawingGenerationSpec.parse(input.spec);
-    const json = JSON.stringify(spec);
-    const specSha256 = specFile?.hash ?? sha256Of(json);
-    if (spec.sourceSha256 !== source.hash) refuse("Spec sourceSha256 does not match the input STEP SHA-256.");
+    if (initial.sourceSha256 !== source.hash) refuse("Spec sourceSha256 does not match the input STEP SHA-256.");
     const parent = path.dirname(output);
     await fs.mkdir(parent, { recursive: true });
     await checkedPath(ctx, input.outputDirectory, true);
@@ -210,6 +209,23 @@ export async function drawingGenerateHandler(
     const stepPath = path.join(stage, "source.step");
     const specPath = path.join(stage, "spec.json");
     await fs.writeFile(stepPath, source.data, { flag: "wx" });
+    let resolved = initial;
+    if (input.auto && (autoOptions?.autoOrientation || autoOptions?.autoViews || autoOptions?.autoSection)) {
+      phase = "projection";
+      const args = ["--recommend", stepPath];
+      if (!autoOptions.autoOrientation) args.push("--fixed");
+      const hints = drawingLayoutHints.parse(await runDrawingWorker(args, ctx));
+      resolved = drawingGenerationSpecV2.parse({
+        ...initial,
+        frontViewDirection: hints.recommendedFrontDirection,
+        upDirection: hints.recommendedUpDirection,
+        requestedViews: autoOptions.autoViews ? hints.recommendedViews : initial.requestedViews,
+        sectionView: autoOptions.autoSection ? hints.recommendedSection : undefined,
+      });
+    }
+    const spec = resolved;
+    const json = JSON.stringify(spec);
+    const specSha256 = specFile?.hash ?? sha256Of(json);
     await fs.writeFile(specPath, json, { flag: "wx" });
     phase = "projection";
     const raw = await runDrawingWorker([stepPath, specPath], ctx);

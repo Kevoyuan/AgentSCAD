@@ -163,8 +163,35 @@ class DimensionTests(unittest.TestCase):
         self.bases = drawing.build_view_bases(SPEC["frontViewDirection"], SPEC["upDirection"])
         self.features = drawing.extract_brep_features(self.solid, self.bounds)
         spec = dict(SPEC, dimensioning={"mode": "auto", **config})
+        self.suppressed = []
         return drawing.select_dimensions(self.features, spec, self.bases, "0"*64,
-                                         drawing.project_views(self.solid, spec))
+                                         drawing.project_views(self.solid, spec), self.suppressed)
+
+    def test_layout(self):
+        for part, axis in [(mounting_plate(), 2), (bushing(), 2), (bracket(), 1)]:
+            self.measure(part)
+            hints = drawing.recommend_layout(self.solid, self.bounds, self.features)
+            front, up = hints["recommendedFrontDirection"], hints["recommendedUpDirection"]
+            self.assertEqual(abs(front[axis]), 1)
+            self.assertEqual(math.hypot(*front), 1)
+            self.assertEqual(math.hypot(*up), 1)
+            self.assertEqual(drawing._dot(front, up), 0)
+            if axis == 2:
+                cut = hints["recommendedSection"]
+                self.assertEqual(cut["parentView"], "front")
+                self.assertNotEqual(cut["planeAxis"], "z")
+            else:
+                self.assertNotIn("recommendedSection", hints)
+        self.measure(bushing())
+        hints = drawing.recommend_layout(self.solid, self.bounds, self.features)
+        self.assertNotIn("right", hints["recommendedViews"])
+        self.assertEqual([d["kind"] for d in self.suppressed], ["location", "location"])
+
+    def test_repeated_radii(self):
+        from build123d import Axis, fillet
+        block = Box(50, 30, 8)
+        self.measure(fillet(block.edges().filter_by(Axis.Z), 3))
+        self.assertEqual(sum(d["kind"] == "radius" for d in self.suppressed), 3)
 
     def test_plate(self):
         dims = self.measure(mounting_plate())
