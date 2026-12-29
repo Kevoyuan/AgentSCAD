@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -13,6 +13,7 @@ import {
   STEP_ACCEPT_VERSION,
   type StepFailureFeedback,
 } from "../step-accept";
+import * as stepVerify from "../step-verify";
 import { specDigest } from "../step-diagnostics";
 
 const python = resolveCadPython();
@@ -84,8 +85,22 @@ describe("step-accept gate and freeze unit tests", () => {
         [{ id: "a", status: "PASS" }, { id: "preservation:coverage", status: "NOT_RUN" }],
         false,
         { requirePermittedEnvelope: false },
-      ).status,
-    ).toBe("PASS");
+      ),
+    ).toMatchObject({
+      status: "PASS",
+      preservationCoverage: "incomplete-declared-checks-only",
+      envelopeOptOut: true,
+    });
+    expect(
+      evaluatePromotionGate(
+        [{ id: "a", status: "PASS" }, { id: "req:opt", status: "SKIP" }],
+        false,
+      ),
+    ).toMatchObject({
+      status: "NOT_RUN",
+      nonRetryable: true,
+      blockingChecks: [expect.objectContaining({ checkId: "req:opt", reasonCode: "SKIPPED_REQUIRED_CHECK" })],
+    });
     expect(
       evaluatePromotionGate(
         [{ id: "req:t", status: "NOT_RUN", details: { reasonCode: "UNSUPPORTED_REQUIREMENT" } }],
@@ -177,6 +192,81 @@ describe("step-accept gate and freeze unit tests", () => {
       expect(mutated.blockingChecks[0]?.reasonCode).toBe("CONFIRMED_SPEC_MUTATED");
       expect(existsSync(path.join(ws, "accepted.step"))).toBe(false);
     } finally {
+      await fs.rm(ws, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects provenance mismatch and pre-promotion AbortSignal cancellation without promoting", async () => {
+    const ws = await makeWorkspace();
+    const src = path.join(ws, "source.step");
+    const cand = path.join(ws, "candidate.step");
+    await fs.writeFile(src, "SOURCE_BYTES", "utf8");
+    await fs.writeFile(cand, "CANDIDATE_BYTES", "utf8");
+    const srcSha = sha256Of(await fs.readFile(src));
+    const candSha = sha256Of(await fs.readFile(cand));
+    const spec = {
+      version: 1,
+      units: "mm",
+      frame: "native",
+      changeRequired: true,
+      permittedChangeBoxesMm: [[[0, 0, 0], [10, 10, 10]]],
+      requirements: [{ id: "b1", kind: "bore", selector: { axis: "Z" }, expectedDiameterMm: 12 }],
+    };
+    const spy = spyOn(stepVerify, "stepVerifyHandler");
+    try {
+      // Provenance mismatch: artifactSha256 disagrees with staged candidate.
+      spy.mockResolvedValueOnce({
+        status: "COMPLETED",
+        result: { sourceSha256: srcSha, candidateSha256: "f".repeat(64), specSha256: specDigest({ ...spec, sourceSha256: srcSha }) },
+        evidence: [
+          { id: "preservation:permittedEnvelope", status: "PASS", provenance: { checker: "step_compare", checkerVersion: "step-verify/1", backend: "native", sourceSha256: srcSha, artifactSha256: "f".repeat(64) } },
+          { id: "req:b1", status: "PASS" },
+        ],
+        warnings: [],
+        backend: "native",
+        llmCalls: 0,
+      });
+      const badProv = await runStepVerifyAcceptLoop({
+        workspace: ws,
+        sourcePath: "source.step",
+        promoteTo: "accepted.step",
+        includeCompare: false,
+        spec,
+        produceCandidate: async () => ({ candidatePath: "candidate.step" }),
+      });
+      expect(badProv.promoted).toBe(false);
+      expect(badProv.blockingChecks[0]?.reasonCode).toBe("PROVENANCE_MISMATCH");
+      expect(existsSync(path.join(ws, "accepted.step"))).toBe(false);
+
+      // Cancellation triggered during verification before promotion.
+      const controller = new AbortController();
+      spy.mockImplementationOnce(async () => {
+        controller.abort();
+        return {
+          status: "COMPLETED",
+          result: { sourceSha256: srcSha, candidateSha256: candSha, specSha256: specDigest({ ...spec, sourceSha256: srcSha }) },
+          evidence: [
+            { id: "preservation:permittedEnvelope", status: "PASS", provenance: { checker: "step_compare", checkerVersion: "step-verify/1", backend: "native", sourceSha256: srcSha, artifactSha256: candSha } },
+            { id: "req:b1", status: "PASS" },
+          ],
+          warnings: [],
+          backend: "native",
+          llmCalls: 0,
+        };
+      });
+      await expect(runStepVerifyAcceptLoop({
+        workspace: ws,
+        sourcePath: "source.step",
+        promoteTo: "accepted_abort.step",
+        includeCompare: false,
+        signal: controller.signal,
+        spec,
+        produceCandidate: async () => ({ candidatePath: "candidate.step" }),
+      })).rejects.toThrow();
+      expect(existsSync(path.join(ws, "accepted_abort.step"))).toBe(false);
+      expect(sha256Of(await fs.readFile(src))).toBe(srcSha);
+    } finally {
+      spy.mockRestore();
       await fs.rm(ws, { recursive: true, force: true });
     }
   });
@@ -435,6 +525,160 @@ describe.skipIf(!hasNativeCadPython)("step-accept native OCCT verify-before-acce
       expect(bracketRes.nominalGeometryStatus).toBe("PASS");
       expect(bracketRes.manufacturingCertification).toBe("NOT_RUN");
       expect(bracketRes.physicalFunctionCertification).toBe("NOT_RUN");
+    } finally {
+      await fs.rm(ws, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("mounting plate backup-alias regression: rejects self/case/hardlink/existing/candidate aliases and preserves original on valid independent backup", async () => {
+    const ws = await makeWorkspace();
+    try {
+      const src = path.join(ws, "source.step");
+      const cand = path.join(ws, "candidate.step");
+      const hardlink = path.join(ws, "hardlink.step");
+      const existingBackup = path.join(ws, "existing.backup.step");
+      const validBackup = path.join(ws, "source.backup.step");
+
+      makeMountingPlate(src, [[-20, 0, 8], [20, 0, 6]]);
+      makeMountingPlate(cand, [[-20, 0, 12], [20, 0, 6]]);
+      await fs.link(src, hardlink);
+      await fs.writeFile(existingBackup, "EXISTING_BACKUP_DO_NOT_OVERWRITE", "utf8");
+
+      const origSha = sha256Of(await fs.readFile(src));
+      const candSha = sha256Of(await fs.readFile(cand));
+      const existingBackupSha = sha256Of(await fs.readFile(existingBackup));
+
+      const spec = {
+        version: 1,
+        units: "mm",
+        frame: "native",
+        changeRequired: true,
+        expectedSolidCount: 1,
+        permittedChangeBoxesMm: [[[-28, -8, -1], [-12, 8, 11]]],
+        permittedChangeDirection: "remove",
+        requirements: [
+          { id: "target-left", kind: "bore", selector: { axis: "Z", coordinateMm: { X: -20 } }, expectedDiameterMm: 12 },
+          { id: "keep-right", kind: "protectedFeature", featureType: "bore", selector: { axis: "Z", coordinateMm: { X: 20 } } },
+        ],
+      };
+
+      // 1. Exact backup alias to source (reproduces the ce91831 data-loss defect): rejected BEFORE producer runs.
+      let producerCalls = 0;
+      await expect(runStepVerifyAcceptLoop({
+        workspace: ws,
+        sourcePath: "source.step",
+        promoteTo: "source.step",
+        backupTargetPath: "source.step",
+        allowOverwriteSource: true,
+        overwriteTarget: true,
+        maxAttempts: 1,
+        spec,
+        produceCandidate: async () => {
+          producerCalls += 1;
+          return { candidatePath: "candidate.step" };
+        },
+      })).rejects.toThrow("aliases");
+      expect(producerCalls).toBe(0);
+      expect(sha256Of(await fs.readFile(src))).toBe(origSha);
+
+      // 2. Case-variant alias on Windows (SOURCE.STEP / ./source.step): rejected BEFORE producer runs.
+      for (const alias of ["./source.step", ...(process.platform === "win32" ? ["SOURCE.STEP"] : [])]) {
+        await expect(runStepVerifyAcceptLoop({
+          workspace: ws,
+          sourcePath: "source.step",
+          promoteTo: "source.step",
+          backupTargetPath: alias,
+          allowOverwriteSource: true,
+          overwriteTarget: true,
+          maxAttempts: 1,
+          spec,
+          produceCandidate: async () => {
+            producerCalls += 1;
+            return { candidatePath: "candidate.step" };
+          },
+        })).rejects.toThrow("aliases");
+      }
+      expect(producerCalls).toBe(0);
+      expect(sha256Of(await fs.readFile(src))).toBe(origSha);
+
+      // 3. Hardlink alias to source: rejected BEFORE producer runs.
+      await expect(runStepVerifyAcceptLoop({
+        workspace: ws,
+        sourcePath: "source.step",
+        promoteTo: "source.step",
+        backupTargetPath: "hardlink.step",
+        allowOverwriteSource: true,
+        overwriteTarget: true,
+        maxAttempts: 1,
+        spec,
+        produceCandidate: async () => {
+          producerCalls += 1;
+          return { candidatePath: "candidate.step" };
+        },
+      })).rejects.toThrow("aliases");
+      expect(producerCalls).toBe(0);
+      expect(sha256Of(await fs.readFile(src))).toBe(origSha);
+
+      // 4. Pre-existing backup file: rejected BEFORE producer runs; neither backup nor source touched.
+      await expect(runStepVerifyAcceptLoop({
+        workspace: ws,
+        sourcePath: "source.step",
+        promoteTo: "source.step",
+        backupTargetPath: "existing.backup.step",
+        allowOverwriteSource: true,
+        overwriteTarget: true,
+        maxAttempts: 1,
+        spec,
+        produceCandidate: async () => {
+          producerCalls += 1;
+          return { candidatePath: "candidate.step" };
+        },
+      })).rejects.toThrow("existing backupTargetPath");
+      expect(producerCalls).toBe(0);
+      expect(sha256Of(await fs.readFile(existingBackup))).toBe(existingBackupSha);
+      expect(sha256Of(await fs.readFile(src))).toBe(origSha);
+
+      // 5. Candidate alias to backupTargetPath (backupTargetPath does not exist yet? test when candidate IS distinct name alias via existing file already caught; also test symlink/junction refusal).
+      const linkDir = path.join(ws, "linkdir");
+      await fs.symlink(ws, linkDir, "junction");
+      await expect(runStepVerifyAcceptLoop({
+        workspace: ws,
+        sourcePath: "source.step",
+        promoteTo: "source.step",
+        backupTargetPath: "linkdir/new-backup.step",
+        allowOverwriteSource: true,
+        overwriteTarget: true,
+        maxAttempts: 1,
+        spec,
+        produceCandidate: async () => {
+          producerCalls += 1;
+          return { candidatePath: "candidate.step" };
+        },
+      })).rejects.toThrow("symlink/junction");
+      expect(producerCalls).toBe(0);
+      expect(sha256Of(await fs.readFile(src))).toBe(origSha);
+
+      // 6. Positive independent backup: promotes candidate to source.step, preserves exact original in source.backup.step on distinct inode.
+      const ok = await runStepVerifyAcceptLoop({
+        workspace: ws,
+        sourcePath: "source.step",
+        promoteTo: "source.step",
+        backupTargetPath: "source.backup.step",
+        allowOverwriteSource: true,
+        overwriteTarget: true,
+        maxAttempts: 1,
+        spec,
+        produceCandidate: async () => ({ candidatePath: "candidate.step" }),
+      });
+      expect(ok.status).toBe("ACCEPTED");
+      expect(ok.promoted).toBe(true);
+      expect(ok.acceptedOriginalPreserved).toBe(true);
+      expect(ok.backupPath).toBe("source.backup.step");
+      expect(ok.preservationCoverage).toBe("full-envelope-checked");
+      expect(sha256Of(await fs.readFile(validBackup))).toBe(origSha);
+      expect(sha256Of(await fs.readFile(src))).toBe(candSha);
+      const [srcStat, backupStat] = await Promise.all([fs.lstat(src), fs.lstat(validBackup)]);
+      expect(srcStat.ino === backupStat.ino && srcStat.dev === backupStat.dev).toBe(false);
     } finally {
       await fs.rm(ws, { recursive: true, force: true });
     }

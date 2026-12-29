@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -124,6 +125,9 @@ export interface StepVerifyAcceptResult {
   sourceSha256: string;
   confirmedSpecSha256: string;
   nominalGeometryStatus: "PASS" | "FAIL" | "NOT_RUN" | "ERROR";
+  preservationCoverage: "full-envelope-checked" | "incomplete-declared-checks-only";
+  envelopeOptOut?: boolean;
+  warnings?: string[];
   manufacturingCertification: "NOT_RUN";
   physicalFunctionCertification: "NOT_RUN";
   reviewRequired: boolean;
@@ -137,22 +141,136 @@ function sha256Buffer(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function readRegularFileHash(resolvedPath: string): Promise<{ bytes: Buffer; sha256: string }> {
+function canonicalPathKey(filePath: string): string {
+  const normalized = path.normalize(path.resolve(filePath));
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+function sameFileStats(a: Stats | null, b: Stats | null): boolean {
+  if (!a || !b) return false;
+  return a.dev === b.dev && a.ino === b.ino && a.ino !== 0;
+}
+
+async function lstatOrNull(filePath: string): Promise<Stats | null> {
+  return fs.lstat(filePath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+}
+
+async function assertNoSymlinkInPath(workspaceRoot: string, rawTarget: string, label: string): Promise<void> {
+  const normalizedRoot = path.resolve(workspaceRoot);
+  const resolved = path.resolve(normalizedRoot, rawTarget);
+  if (!isInside(normalizedRoot, resolved)) {
+    throw new Error(`${label} escapes workspace: ${rawTarget}`);
+  }
+  const rel = path.relative(normalizedRoot, resolved);
+  if (!rel) return;
+  let current = normalizedRoot;
+  for (const part of rel.split(path.sep)) {
+    current = path.join(current, part);
+    const stat = await lstatOrNull(current);
+    if (stat?.isSymbolicLink()) {
+      throw new Error(`${label} must not traverse or target a symlink/junction: ${rawTarget}`);
+    }
+  }
+}
+
+async function canonicalRealPath(filePath: string): Promise<string> {
+  const existing = await lstatOrNull(filePath);
+  if (existing) {
+    return canonicalPathKey(await fs.realpath(filePath));
+  }
+  // Walk up to the nearest existing ancestor so aliases via symlinked or differently-cased dirs resolve identically.
+  const parts: string[] = [];
+  let current = path.resolve(filePath);
+  while (true) {
+    const stat = await lstatOrNull(current);
+    if (stat) {
+      const realBase = await fs.realpath(current);
+      return canonicalPathKey(path.join(realBase, ...parts.reverse()));
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return canonicalPathKey(filePath);
+    parts.push(path.basename(current));
+    current = parent;
+  }
+}
+
+async function pathsAlias(a: string, b: string): Promise<boolean> {
+  if (canonicalPathKey(a) === canonicalPathKey(b)) return true;
+  if (await canonicalRealPath(a) === await canonicalRealPath(b)) return true;
+  const [statA, statB] = await Promise.all([lstatOrNull(a), lstatOrNull(b)]);
+  return sameFileStats(statA, statB);
+}
+
+async function readRegularFileHash(resolvedPath: string): Promise<{ bytes: Buffer; sha256: string; stat: Stats }> {
   const stat = await fs.lstat(resolvedPath);
   if (!stat.isFile() || stat.isSymbolicLink()) {
     throw new Error(`Expected a regular non-symlink file: ${resolvedPath}`);
   }
   const bytes = await fs.readFile(resolvedPath);
-  return { bytes, sha256: sha256Buffer(bytes) };
+  return { bytes, sha256: sha256Buffer(bytes), stat };
 }
 
-async function ensureInsideWorkspace(ctx: OperationContext, rawPath: string): Promise<string> {
+async function ensureInsideWorkspace(ctx: OperationContext, rawPath: string, label: string): Promise<string> {
+  await assertNoSymlinkInPath(ctx.workspace, rawPath, label);
   const resolved = await resolveWorkspacePath(ctx, rawPath);
   const { realRoot } = await resolveWorkspace(ctx.workspace);
   if (!isInside(realRoot, resolved)) {
-    throw new Error(`Path escapes workspace: ${rawPath}`);
+    throw new Error(`${label} escapes workspace: ${rawPath}`);
   }
+  await assertNoSymlinkInPath(realRoot, path.relative(realRoot, resolved), label);
   return resolved;
+}
+
+function checkVerifyProvenance(
+  verifyOutcome: { result?: unknown; evidence?: readonly EvidenceEntry[] },
+  expected: { sourceSha256: string; candidateSha256: string; specSha256: string },
+): string | null {
+  const result = (verifyOutcome.result ?? {}) as Record<string, unknown>;
+  if (result.sourceSha256 !== expected.sourceSha256) {
+    return `Verifier result sourceSha256 mismatch: expected ${expected.sourceSha256}, observed ${String(result.sourceSha256)}.`;
+  }
+  if (result.candidateSha256 !== expected.candidateSha256) {
+    return `Verifier result candidateSha256 mismatch: expected ${expected.candidateSha256}, observed ${String(result.candidateSha256)}.`;
+  }
+  if (result.specSha256 !== expected.specSha256) {
+    return `Verifier result specSha256 mismatch: expected ${expected.specSha256}, observed ${String(result.specSha256)}.`;
+  }
+  for (const entry of verifyOutcome.evidence ?? []) {
+    const prov = entry.provenance;
+    if (!prov) continue;
+    if (prov.sourceSha256 !== expected.sourceSha256) {
+      return `Evidence '${entry.id}' provenance sourceSha256 mismatch.`;
+    }
+    if (prov.artifactSha256 !== expected.candidateSha256) {
+      return `Evidence '${entry.id}' provenance artifactSha256 mismatch.`;
+    }
+    if (prov.specSha256 !== undefined && prov.specSha256 !== expected.specSha256) {
+      return `Evidence '${entry.id}' provenance specSha256 mismatch.`;
+    }
+  }
+  return null;
+}
+
+async function verifyOriginalOnDisk(
+  originalPath: string,
+  expectedSha256: string,
+  distinctFromPath?: string,
+): Promise<boolean> {
+  try {
+    const current = await readRegularFileHash(originalPath);
+    if (current.sha256 !== expectedSha256) return false;
+    if (distinctFromPath) {
+      const otherStat = await lstatOrNull(distinctFromPath);
+      if (otherStat && sameFileStats(current.stat, otherStat)) return false;
+      if (await pathsAlias(originalPath, distinctFromPath)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function checkFeedbackFromEntry(entry: EvidenceEntry): StepFailureFeedback {
@@ -269,11 +387,20 @@ export function evaluatePromotionGate(
 ): {
   status: "PASS" | "FAIL" | "NOT_RUN" | "ERROR" | "CLARIFICATION_REQUIRED";
   nominalGeometryStatus: "PASS" | "FAIL" | "NOT_RUN" | "ERROR";
+  preservationCoverage: "full-envelope-checked" | "incomplete-declared-checks-only";
+  envelopeOptOut: boolean;
   blockingChecks: StepFailureFeedback[];
   nonRetryable: boolean;
 } {
   const requireEnvelope = options.requirePermittedEnvelope !== false;
   const blockingChecks: StepFailureFeedback[] = [];
+  let envelopeOptOut = false;
+
+  const hasFullEnvelopePass = evidence.some(
+    (entry) => entry.id === "preservation:permittedEnvelope" && entry.status === "PASS",
+  );
+  const preservationCoverage: "full-envelope-checked" | "incomplete-declared-checks-only" =
+    hasFullEnvelopePass ? "full-envelope-checked" : "incomplete-declared-checks-only";
 
   if (evidence.length === 0) {
     blockingChecks.push(
@@ -288,6 +415,8 @@ export function evaluatePromotionGate(
     return {
       status: "ERROR",
       nominalGeometryStatus: "ERROR",
+      preservationCoverage: "incomplete-declared-checks-only",
+      envelopeOptOut: false,
       blockingChecks,
       nonRetryable: true,
     };
@@ -295,13 +424,25 @@ export function evaluatePromotionGate(
 
   for (const entry of evidence) {
     if (entry.status === "PASS") continue;
-    if (entry.status === "SKIP") continue;
-    // Allow missing permittedChangeBoxesMm ONLY if caller explicitly opted out of global envelope requirement.
+    // Allow missing permittedChangeBoxesMm ONLY if caller explicitly opted out; keep preservationCoverage incomplete.
     if (
       !requireEnvelope
       && entry.id === "preservation:coverage"
       && entry.status === "NOT_RUN"
     ) {
+      envelopeOptOut = true;
+      continue;
+    }
+    if (entry.status === "SKIP") {
+      blockingChecks.push(
+        syntheticFeedback(
+          entry.id,
+          "NOT_RUN",
+          "SKIPPED_REQUIRED_CHECK",
+          `Required check '${entry.id}' reported SKIP; refusing to promote without PASS.`,
+          false,
+        ),
+      );
       continue;
     }
     blockingChecks.push(checkFeedbackFromEntry(entry));
@@ -311,6 +452,8 @@ export function evaluatePromotionGate(
     return {
       status: "PASS",
       nominalGeometryStatus: "PASS",
+      preservationCoverage,
+      envelopeOptOut,
       blockingChecks: [],
       nonRetryable: false,
     };
@@ -338,6 +481,8 @@ export function evaluatePromotionGate(
   return {
     status,
     nominalGeometryStatus,
+    preservationCoverage,
+    envelopeOptOut,
     blockingChecks,
     nonRetryable,
   };
@@ -346,14 +491,28 @@ export function evaluatePromotionGate(
 async function atomicWriteFile(
   targetPath: string,
   bytes: Buffer,
-  options: { overwrite: boolean; expectedTargetSha256?: string; backupPath?: string },
-): Promise<{ backupPath?: string }> {
+  options: {
+    overwrite: boolean;
+    expectedTargetSha256?: string;
+    backupPath?: string;
+    signal?: AbortSignal;
+  },
+): Promise<{ backupPath?: string; backupSha256?: string }> {
   const dir = path.dirname(targetPath);
   await fs.mkdir(dir, { recursive: true });
 
   let createdBackupPath: string | undefined;
+  let createdBackupSha256: string | undefined;
   if (options.backupPath) {
-    const targetExists = await fs.lstat(targetPath).then(() => true, () => false);
+    options.signal?.throwIfAborted();
+    if (await pathsAlias(options.backupPath, targetPath)) {
+      throw new Error("Refusing backup: backupTargetPath aliases promotion target.");
+    }
+    const existingBackup = await lstatOrNull(options.backupPath);
+    if (existingBackup) {
+      throw new Error(`Refusing to overwrite existing backup path: ${options.backupPath}`);
+    }
+    const targetExists = await lstatOrNull(targetPath);
     if (targetExists) {
       const existing = await readRegularFileHash(targetPath);
       if (options.expectedTargetSha256 && existing.sha256 !== options.expectedTargetSha256) {
@@ -361,20 +520,37 @@ async function atomicWriteFile(
           `Target changed before backup: expected ${options.expectedTargetSha256}, observed ${existing.sha256}.`,
         );
       }
-      const backupTmp = path.join(path.dirname(options.backupPath), `.agentscad-backup-${process.pid}-${Date.now()}.tmp`);
-      await fs.mkdir(path.dirname(options.backupPath), { recursive: true });
+      const backupDir = path.dirname(options.backupPath);
+      await fs.mkdir(backupDir, { recursive: true });
+      const backupTmp = path.join(backupDir, `.agentscad-backup-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`);
       const bh = await fs.open(backupTmp, "wx");
       try {
         await bh.writeFile(existing.bytes);
         await bh.sync();
-      } finally {
-        await bh.close();
+      } catch (error) {
+        await bh.close().catch(() => undefined);
+        await fs.unlink(backupTmp).catch(() => undefined);
+        throw error;
       }
-      await fs.rename(backupTmp, options.backupPath);
+      await bh.close();
+      try {
+        // Exclusive hard link ensures backup creation can NEVER overwrite an existing file or target.
+        await fs.link(backupTmp, options.backupPath);
+        await fs.unlink(backupTmp);
+      } catch (error) {
+        await fs.unlink(backupTmp).catch(() => undefined);
+        throw error;
+      }
+      const verifiedBackup = await readRegularFileHash(options.backupPath);
+      if (verifiedBackup.sha256 !== existing.sha256 || sameFileStats(verifiedBackup.stat, existing.stat)) {
+        throw new Error("Backup verification failed: backup digest or inode does not prove a separate copy.");
+      }
       createdBackupPath = options.backupPath;
+      createdBackupSha256 = verifiedBackup.sha256;
     }
   }
 
+  options.signal?.throwIfAborted();
   const stageFile = path.join(dir, `.agentscad-promote-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`);
   const handle = await fs.open(stageFile, "wx");
   try {
@@ -393,6 +569,7 @@ async function atomicWriteFile(
     if (writtenSha !== expectedSha) {
       throw new Error("Staged promotion file digest mismatch after write.");
     }
+    options.signal?.throwIfAborted();
     if (options.overwrite) {
       await fs.rename(stageFile, targetPath);
     } else {
@@ -400,7 +577,10 @@ async function atomicWriteFile(
       await fs.link(stageFile, targetPath);
       await fs.unlink(stageFile);
     }
-    return { ...(createdBackupPath ? { backupPath: createdBackupPath } : {}) };
+    return {
+      ...(createdBackupPath ? { backupPath: createdBackupPath } : {}),
+      ...(createdBackupSha256 ? { backupSha256: createdBackupSha256 } : {}),
+    };
   } catch (error) {
     await fs.unlink(stageFile).catch(() => undefined);
     throw error;
@@ -431,19 +611,39 @@ export async function runStepVerifyAcceptLoop(
   };
 
   // Validate paths and freeze source constraints BEFORE candidate generation.
-  const resolvedSource = await resolveWorkspacePath(ctx, options.sourcePath, { mustExist: true });
-  const resolvedPromoteTo = await ensureInsideWorkspace(ctx, options.promoteTo);
+  const resolvedSource = await ensureInsideWorkspace(ctx, options.sourcePath, "sourcePath");
+  await readRegularFileHash(resolvedSource);
+  const resolvedPromoteTo = await ensureInsideWorkspace(ctx, options.promoteTo, "promoteTo");
   const resolvedBackup = options.backupTargetPath
-    ? await ensureInsideWorkspace(ctx, options.backupTargetPath)
+    ? await ensureInsideWorkspace(ctx, options.backupTargetPath, "backupTargetPath")
     : undefined;
 
-  if (resolvedPromoteTo === resolvedSource && (!options.allowOverwriteSource || !resolvedBackup)) {
+  const promoteAliasesSource = await pathsAlias(resolvedPromoteTo, resolvedSource);
+  if (resolvedBackup) {
+    if (await pathsAlias(resolvedBackup, resolvedSource)) {
+      throw new Error(
+        `Refusing unsafe backupTargetPath: '${options.backupTargetPath}' aliases original sourcePath '${options.sourcePath}'.`,
+      );
+    }
+    if (await pathsAlias(resolvedBackup, resolvedPromoteTo)) {
+      throw new Error(
+        `Refusing unsafe backupTargetPath: '${options.backupTargetPath}' aliases promotion target '${options.promoteTo}'.`,
+      );
+    }
+    if (await lstatOrNull(resolvedBackup)) {
+      throw new Error(
+        `Refusing to overwrite existing backupTargetPath: '${options.backupTargetPath}'. Choose a new backup path.`,
+      );
+    }
+  }
+
+  if (promoteAliasesSource && (!options.allowOverwriteSource || !options.overwriteTarget || !resolvedBackup)) {
     throw new Error(
-      "Refusing to overwrite original sourcePath without explicit allowOverwriteSource: true and backupTargetPath.",
+      "Refusing to overwrite original sourcePath without explicit allowOverwriteSource: true, overwriteTarget: true, and a distinct non-existing backupTargetPath.",
     );
   }
-  if (!options.overwriteTarget) {
-    const exists = await fs.lstat(resolvedPromoteTo).then(() => true, () => false);
+  if (!promoteAliasesSource && !options.overwriteTarget) {
+    const exists = await lstatOrNull(resolvedPromoteTo);
     if (exists) {
       throw new Error(`Promotion target already exists: ${options.promoteTo}. Pass overwriteTarget: true or choose a new path.`);
     }
@@ -514,7 +714,31 @@ export async function runStepVerifyAcceptLoop(
 
       // Snapshot candidate into an immutable staging copy inside the workspace so
       // verification and promotion operate on the exact same verified bytes.
-      const resolvedCandidate = await resolveWorkspacePath(ctx, proposal.candidatePath, { mustExist: true });
+      const resolvedCandidate = await ensureInsideWorkspace(ctx, proposal.candidatePath, "candidatePath");
+      if (resolvedBackup && await pathsAlias(resolvedBackup, resolvedCandidate)) {
+        const fb = syntheticFeedback(
+          "binding:backupTargetPath",
+          "FAIL",
+          "UNSAFE_BACKUP_PATH",
+          `Refusing candidate: backupTargetPath '${options.backupTargetPath}' aliases candidatePath '${proposal.candidatePath}'.`,
+          false,
+        );
+        attempts.push({
+          attempt,
+          candidatePath: proposal.candidatePath,
+          candidateSha256: "",
+          verifyStatus: "REFUSED",
+          evidence: [],
+          blockingChecks: [fb],
+          nonRetryable: true,
+          stopReason: fb.reason,
+          promoted: false,
+          llmCalls: 0,
+        });
+        lastFeedback = [fb];
+        finalStopReason = fb.reason;
+        break;
+      }
       const { bytes: candidateBytes, sha256: candidateSha256 } = await readRegularFileHash(resolvedCandidate);
       const stagedRelative = path.join(path.basename(wsStageDir), `attempt-${attempt}.step`);
       const stagedPath = path.join(workspace, stagedRelative);
@@ -523,6 +747,9 @@ export async function runStepVerifyAcceptLoop(
       // Copy a private backup in temp dir solely for double-checking digest on promote.
       const backupCopy = path.join(stagingDir, `attempt-${attempt}.step`);
       await fs.writeFile(backupCopy, candidateBytes, { flag: "wx" });
+      if (resolvedBackup && (await pathsAlias(resolvedBackup, stagedPath) || await pathsAlias(resolvedBackup, backupCopy))) {
+        throw new Error("Refusing backup: backupTargetPath aliases staging path.");
+      }
 
       const lineage = checkRetryLineage(
         {
@@ -598,6 +825,37 @@ export async function runStepVerifyAcceptLoop(
       };
       const verifyOutcome = await stepVerifyHandler(verifyInput, ctx);
 
+      // Fail closed if staged candidate or private copy mutated during verification.
+      const [stagedAfter, backupCopyAfter] = await Promise.all([
+        readRegularFileHash(stagedPath),
+        readRegularFileHash(backupCopy),
+      ]);
+      if (stagedAfter.sha256 !== candidateSha256 || backupCopyAfter.sha256 !== candidateSha256) {
+        const fb = syntheticFeedback(
+          "binding:stagedCandidate",
+          "ERROR",
+          "CANDIDATE_HASH_MISMATCH",
+          "Staged candidate STEP mutated during verification; refusing to promote.",
+          false,
+        );
+        attempts.push({
+          attempt,
+          candidatePath: proposal.candidatePath,
+          candidateSha256,
+          compareSummary,
+          verifyStatus: "REFUSED",
+          evidence: verifyOutcome.evidence ?? [],
+          blockingChecks: [fb],
+          nonRetryable: true,
+          stopReason: fb.reason,
+          promoted: false,
+          llmCalls: 0,
+        });
+        lastFeedback = [fb];
+        finalStopReason = fb.reason;
+        break;
+      }
+
       if (verifyOutcome.status === "FAILED") {
         const firstErr = verifyOutcome.errors?.[0];
         const reasonCode = typeof firstErr?.details?.reasonCode === "string"
@@ -628,6 +886,37 @@ export async function runStepVerifyAcceptLoop(
         break;
       }
 
+      const provenanceError = checkVerifyProvenance(verifyOutcome, {
+        sourceSha256: frozen.sourceSha256,
+        candidateSha256,
+        specSha256: frozen.confirmedSpecSha256,
+      });
+      if (provenanceError) {
+        const fb = syntheticFeedback(
+          "binding:provenance",
+          "ERROR",
+          "PROVENANCE_MISMATCH",
+          provenanceError,
+          false,
+        );
+        attempts.push({
+          attempt,
+          candidatePath: proposal.candidatePath,
+          candidateSha256,
+          compareSummary,
+          verifyStatus: "REFUSED",
+          evidence: verifyOutcome.evidence ?? [],
+          blockingChecks: [fb],
+          nonRetryable: true,
+          stopReason: fb.reason,
+          promoted: false,
+          llmCalls: 0,
+        });
+        lastFeedback = [fb];
+        finalStopReason = fb.reason;
+        break;
+      }
+
       const gate = evaluatePromotionGate(
         verifyOutcome.evidence ?? [],
         verifyOutcome.status === "CLARIFICATION_REQUIRED",
@@ -635,6 +924,7 @@ export async function runStepVerifyAcceptLoop(
       );
 
       if (gate.status === "PASS") {
+        options.signal?.throwIfAborted();
         // Re-verify immutable source AND staged candidate bytes immediately before promotion.
         const currentSource = await readRegularFileHash(resolvedSource);
         if (currentSource.sha256 !== frozen.sourceSha256) {
@@ -668,6 +958,7 @@ export async function runStepVerifyAcceptLoop(
             sourceSha256: frozen.sourceSha256,
             confirmedSpecSha256: frozen.confirmedSpecSha256,
             nominalGeometryStatus: "ERROR",
+            preservationCoverage: gate.preservationCoverage,
             manufacturingCertification: "NOT_RUN",
             physicalFunctionCertification: "NOT_RUN",
             reviewRequired: true,
@@ -678,16 +969,54 @@ export async function runStepVerifyAcceptLoop(
           };
         }
 
+        const verifiedStaged = await readRegularFileHash(stagedPath);
         const verifiedBytes = await readRegularFileHash(backupCopy);
-        if (verifiedBytes.sha256 !== candidateSha256) {
+        if (verifiedStaged.sha256 !== candidateSha256 || verifiedBytes.sha256 !== candidateSha256) {
           throw new Error("Staged candidate bytes changed prior to atomic promotion.");
         }
 
-        const promotedInfo = await atomicWriteFile(resolvedPromoteTo, verifiedBytes.bytes, {
+        const promotedInfo = await atomicWriteFile(resolvedPromoteTo, verifiedStaged.bytes, {
           overwrite: Boolean(options.overwriteTarget),
-          expectedTargetSha256: resolvedPromoteTo === resolvedSource ? frozen.sourceSha256 : undefined,
+          expectedTargetSha256: promoteAliasesSource ? frozen.sourceSha256 : undefined,
           backupPath: resolvedBackup,
+          signal: options.signal,
         });
+
+        // Prove promoted target AND original preservation directly from disk after promotion.
+        const promotedOnDisk = await readRegularFileHash(resolvedPromoteTo);
+        if (promotedOnDisk.sha256 !== candidateSha256) {
+          throw new Error(
+            `Post-promotion target digest mismatch: expected ${candidateSha256}, observed ${promotedOnDisk.sha256}.`,
+          );
+        }
+        if (promotedInfo.backupPath && promotedInfo.backupSha256) {
+          const backupOk = await verifyOriginalOnDisk(
+            promotedInfo.backupPath,
+            promotedInfo.backupSha256,
+            resolvedPromoteTo,
+          );
+          if (!backupOk) {
+            throw new Error(
+              "Post-promotion backup verification failed: backup digest or inode mismatch.",
+            );
+          }
+        }
+        const preservedPath = promoteAliasesSource ? promotedInfo.backupPath : resolvedSource;
+        const originalPreserved = Boolean(
+          preservedPath && await verifyOriginalOnDisk(preservedPath, frozen.sourceSha256, resolvedPromoteTo),
+        );
+        if (!originalPreserved) {
+          throw new Error(
+            "Post-promotion original preservation check failed: backup or source digest/inode mismatch.",
+          );
+        }
+
+        const warnings: string[] = [];
+        if (gate.envelopeOptOut || gate.preservationCoverage !== "full-envelope-checked") {
+          warnings.push(
+            "Global non-target material preservation was NOT verified (incomplete-declared-checks-only).",
+          );
+        }
 
         attempts.push({
           attempt,
@@ -712,11 +1041,14 @@ export async function runStepVerifyAcceptLoop(
           ...(promotedInfo.backupPath
             ? { backupPath: await workspaceRelative(ctx, promotedInfo.backupPath) }
             : {}),
-          acceptedOriginalPreserved: resolvedPromoteTo !== resolvedSource || Boolean(promotedInfo.backupPath),
+          acceptedOriginalPreserved: originalPreserved,
           sourcePath: frozen.sourcePath,
           sourceSha256: frozen.sourceSha256,
           confirmedSpecSha256: frozen.confirmedSpecSha256,
           nominalGeometryStatus: "PASS",
+          preservationCoverage: gate.preservationCoverage,
+          ...(gate.envelopeOptOut ? { envelopeOptOut: true } : {}),
+          ...(warnings.length ? { warnings } : {}),
           manufacturingCertification: "NOT_RUN",
           physicalFunctionCertification: "NOT_RUN",
           reviewRequired: false,
@@ -770,16 +1102,19 @@ export async function runStepVerifyAcceptLoop(
         ? "ERROR"
         : "NOT_RUN";
 
+    const sourceStillPreserved = await verifyOriginalOnDisk(resolvedSource, frozen.sourceSha256);
+
     return {
       version: STEP_ACCEPT_VERSION,
       checkerVersion: STEP_CHECKER_VERSION,
       status,
       promoted: false,
-      acceptedOriginalPreserved: true,
+      acceptedOriginalPreserved: sourceStillPreserved,
       sourcePath: frozen.sourcePath,
       sourceSha256: frozen.sourceSha256,
       confirmedSpecSha256: frozen.confirmedSpecSha256,
       nominalGeometryStatus,
+      preservationCoverage: "incomplete-declared-checks-only",
       manufacturingCertification: "NOT_RUN",
       physicalFunctionCertification: "NOT_RUN",
       reviewRequired: true,
