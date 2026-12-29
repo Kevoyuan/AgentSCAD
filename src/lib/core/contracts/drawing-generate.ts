@@ -84,9 +84,29 @@ const sectionView = z.object({
   planeAxis: axis, positionMm: finite, keepSide: z.union([z.literal(-1), z.literal(1)]),
   parentView: z.enum(["front", "top", "right", "left"]),
 }).strict();
+const datumLabel = z.string().regex(/^[A-Z]$/);
+const manufacturingIntent = z.object({
+  dimensionTolerances: z.array(z.object({
+    dimensionId: id, upperMm: finite, lowerMm: finite,
+  }).strict().refine(t => t.upperMm >= t.lowerMm, "Inverted tolerance limits."))
+    .max(64).refine(rows => new Set(rows.map(t => t.dimensionId)).size === rows.length).optional(),
+  datums: z.array(z.object({ label: datumLabel, description: text(64) }).strict())
+    .max(8).refine(rows => new Set(rows.map(d => d.label)).size === rows.length).optional(),
+  gdtCallouts: z.array(z.object({
+    symbol: z.enum(["flatness", "perpendicularity", "parallelism", "position", "concentricity", "runout"]),
+    toleranceMm: finite.positive(), datumRefs: z.array(datumLabel).max(3).optional(), target: text(48).optional(),
+  }).strict()).max(12).optional(),
+}).strict();
 export const drawingGenerationSpecV2 = z.object({
   ...drawingGenerationSpecV1.shape,
   schemaVersion: z.literal("drawing-spec/2"),
+  formats: z.array(z.enum(["svg", "png", "pdf", "dxf"])).min(1).max(4).optional().default(["svg"]),
+  metadata: drawingGenerationSpecV1.shape.metadata.unwrap().extend({
+    drawingNumber: text(32).optional(), sheetNumber: text(16).optional(),
+    material: text(40).optional(), surfaceFinish: text(40).optional(),
+    generalTolerance: text(40).optional(), standardReference: text(64).optional(),
+  }).optional(),
+  manufacturingIntent: manufacturingIntent.optional(),
   sheet: drawingGenerationSpecV1.shape.sheet.extend({ size: z.enum(["A4", "A3", "auto"]) }),
   dimensioning: dimensioning.default({ mode: "none", maxDimensions: 24 }),
   sectionView: sectionView.optional(),

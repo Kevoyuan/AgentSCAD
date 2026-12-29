@@ -1,6 +1,9 @@
 import { AgentScadError, type EvidenceEntry } from "../contracts";
-import { annotate, type Box } from "./drawing-annotations";
-import { defaultDrawingBranding, type DrawingGenerationSpec, type DrawingProjectionResult, type SectionProjection } from "../contracts/drawing-generate";
+import { annotate, withTolerances, type Box } from "./drawing-annotations";
+import { attribution, draftingBlock } from "./drawing-vector";
+import type { DrawingHashes, DrawingReadback } from "./drawing-verify";
+import { defaultDrawingBranding, type DrawingGenerationSpec, type DrawingGenerationSpecV2,
+  type DrawingProjectionResult, type SectionProjection } from "../contracts/drawing-generate";
 
 type Spec = DrawingGenerationSpec;
 type View = DrawingProjectionResult["views"][number];
@@ -62,8 +65,15 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
   }
   const [long, short] = size === "A4" ? [297, 210] : [420, 297];
   const [widthMm, heightMm] = spec.sheet.orientation === "landscape" ? [long, short] : [short, long];
+  const v2 = spec.schemaVersion === "drawing-spec/2" ? spec : undefined;
   const title = { minX: widthMm - frame - titleWidth, maxX: widthMm - frame,
-    minY: frame, maxY: frame + titleHeight };
+    minY: frame, maxY: frame + (v2 ? 36 : titleHeight) };
+  const intent = v2?.manufacturingIntent;
+  const rows = (intent?.datums?.length ?? 0) + (intent?.gdtCallouts?.length ?? 0);
+  const beside = title.minX - frame >= 102;
+  const notesY = beside ? frame + 14 : title.maxY + 2;
+  const notes = rows ? { minX: frame + 2, maxX: beside ? title.minX - 3 : widthMm - frame - 2,
+    minY: notesY, maxY: notesY + 6*(rows+1) } : undefined;
   const third = spec.projectionConvention === "third-angle";
   const right = third ? 1 : -1;
   const iso = spec.requestedViews.includes("iso");
@@ -115,7 +125,7 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
   }
 
   const xs = origins("x", frame + 1, widthMm - frame - 1);
-  const ys = origins("y", title.maxY + gap, heightMm - frame - 1);
+  const ys = origins("y", Math.max(title.maxY, notes?.maxY ?? 0) + gap, heightMm - frame - 1);
   const placed = cells.map(({ view, x, y, annotations }, i) => {
     const originX = xs.get(i)!;
     const originY = ys.get(i)!;
@@ -131,14 +141,16 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
   const boxes = placed.map(v => v.sheetBoundsMm);
   if (!boxes.every((b, i) => Object.values(b).every(Number.isFinite)
     && b.minX > frame && b.maxX < widthMm - frame && b.minY > frame && b.maxY < heightMm - frame
-    && separated(b, title) && boxes.slice(0, i).every(other => separated(b, other)))) return null;
+    && separated(b, title) && (!notes || separated(b, notes))
+    && boxes.slice(0, i).every(other => separated(b, other)))) return null;
   const section = placed.find(v => v.name === "section");
-  return { sheet: { ...spec.sheet, size, widthMm, heightMm, frameMm: frame, titleBlockMm: title },
+  return { sheet: { ...spec.sheet, size, widthMm, heightMm, frameMm: frame, titleBlockMm: title, notesBlockMm: notes },
     scale, views: placed.filter(v => v.name !== "section"), section };
 }
 
 export function layoutViews(spec: Spec, projection: DrawingProjectionResult, specSha256: string) {
   const v2 = spec.schemaVersion === "drawing-spec/2" ? spec : undefined;
+  projection = withTolerances(projection, v2?.manufacturingIntent);
   const sizes = spec.sheet.size === "auto" ? ["A4", "A3"] as const : [spec.sheet.size];
   const scales = spec.scale === "auto" ? (v2 ? standards.slice(1, -1) : standards) : [spec.scale];
   for (const size of sizes) for (const scale of scales) {
@@ -146,6 +158,7 @@ export function layoutViews(spec: Spec, projection: DrawingProjectionResult, spe
     if (layout) return {
       schemaVersion: v2 ? "drawing-sheet/2" : "drawing-sheet/1",
       branding: spec.branding ?? defaultDrawingBranding, dimensioning: v2?.dimensioning,
+      manufacturingIntent: v2?.manufacturingIntent,
       features: projection.features, dimensions: projection.dimensions, centers: projection.centers,
       sourceSha256: spec.sourceSha256, specSha256,
       unit: spec.unit, projectionConvention: spec.projectionConvention, metadata: spec.metadata,
@@ -156,7 +169,7 @@ export function layoutViews(spec: Spec, projection: DrawingProjectionResult, spe
     message: "Views and labels do not fit at the requested scale with 6 mm clearance.", recoverable: true });
 }
 
-type Sheet = ReturnType<typeof layoutViews>;
+export type Sheet = ReturnType<typeof layoutViews>;
 const fmt = (n: number) => Number(n.toFixed(4)).toString();
 const escapeXml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
@@ -172,6 +185,19 @@ export function renderProjectionSymbol(convention: Spec["projectionConvention"])
 }
 
 export function renderTitleBlock(sheet: Sheet) {
+  if (sheet.schemaVersion === "drawing-sheet/2") {
+    const h = sheet.sheet.heightMm;
+    const { paths, texts } = draftingBlock(sheet);
+    return `<g id="title-block" xml:space="preserve">
+${paths.map(p => {
+    const cls = `class="${p.style}"`;
+    if (p.kind === "circle") return `<circle ${cls} cx="${p.x}" cy="${h-p.y}" r="${p.r}"/>`;
+    if (p.kind !== "polyline") throw new Error("Unexpected drafting path.");
+    return `<polyline ${cls} points="${p.points.map(([x, y]) => fmt(x) + "," + fmt(h-y)).join(" ")}"/>`;
+  }).join("\n")}
+${texts.map(t => `<text x="${fmt(t.x)}" y="${fmt(h-t.y)}" font-size="${fmt(t.size)}"${t.bold ? ' font-weight="bold"' : ""}>${escapeXml(t.text)}</text>`).join("\n")}
+</g>`;
+  }
   const { minX, maxY } = sheet.sheet.titleBlockMm;
   const { title, partNumber, revision, drawnBy, notes } = sheet.metadata ?? {};
   const identity = [partNumber && "PART " + partNumber, revision && "REV " + revision,
@@ -233,19 +259,8 @@ ${markup}
 
 function renderBranding(sheet: Sheet) {
   if (!sheet.branding.enabled) return "";
-  // Static paths from public/logo.svg. Even portrait A4 leaves 48 mm to
-  // the left of the title block, below the reserved view area.
-  const width = sheet.sheet.titleBlockMm.minX - 23;
-  const size = sheet.branding.text === defaultDrawingBranding.text
-    ? Math.min(2.8, width / 14) : Math.min(2.8, width / sheet.branding.text.length);
-  return `<g id="layer-branding" data-non-geometric="true" transform="translate(12 ${sheet.sheet.heightMm-20})">
-<g transform="scale(0.25)">
-<path fill="#2D2D2D" stroke="#fff" stroke-width="0.6317" d="M24.51,28.51H5.49c-2.21,0-4-1.79-4-4V5.49c0-2.21,1.79-4,4-4h19.03c2.21,0,4,1.79,4,4v19.03 C28.51,26.72,26.72,28.51,24.51,28.51z"/>
-<g fill="#fff">
-<path d="M15.47,7.1l-1.3,1.85c-0.2,0.29-0.54,0.47-0.9,0.47h-7.1V7.09C6.16,7.1,15.47,7.1,15.47,7.1z"/>
-<polygon points="24.3,7.1 13.14,22.91 5.7,22.91 16.86,7.1"/>
-<path d="M14.53,22.91l1.31-1.86c0.2-0.29,0.54-0.47,0.9-0.47h7.09v2.33H14.53z"/>
-</g></g><text x="9" y="4.65" font-size="${fmt(size)}">${escapeXml(sheet.branding.text)}</text></g>`;
+  const t = attribution(sheet);
+  return `<g id="layer-branding" data-non-geometric="true"><text x="${t.x}" y="${fmt(sheet.sheet.heightMm-t.y)}" font-size="${fmt(t.size)}" xml:space="preserve">${escapeXml(t.text)}</text></g>`;
 }
 
 export function renderDrawingSvg(sheet: Sheet) {
@@ -253,7 +268,7 @@ export function renderDrawingSvg(sheet: Sheet) {
   // One viewBox unit is one mm, including stroke widths and dash lengths.
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}">
 <style>
-.thin,.heavy,.cut,.hatch{fill:none;stroke:#111;stroke-width:0.18}
+.thin,.grid,.heavy,.cut,.hatch{fill:none;stroke:#111;stroke-width:0.18}
 .heavy{stroke-width:0.65}.cut{stroke-width:0.25;stroke-dasharray:8 1 1 1}.hatch{stroke-width:0.13}
 .border,.visible,.hidden,.center{fill:none;stroke:#111;stroke-linejoin:round}
 .border{stroke-width:0.5}.visible{stroke-width:0.35}
@@ -279,7 +294,7 @@ export async function renderReviewPng(svg: string) {
 }
 
 export function buildDrawingEvidence(sheet: Sheet, projection: DrawingProjectionResult,
-  hashes: { sheetJsonSha256: string; sheetSvgSha256: string; sheetPngSha256?: string }) {
+  hashes: DrawingHashes, readback?: DrawingReadback) {
   const exact = sheet.views.every(v => v.projectionMethod === "exact_hlr");
   const v2 = sheet.schemaVersion === "drawing-sheet/2";
   const evidence: EvidenceEntry[] = [
@@ -290,11 +305,40 @@ export function buildDrawingEvidence(sheet: Sheet, projection: DrawingProjection
     { id: "drawing:layout", status: "PASS", scope: "View and label bounds inside the frame with 6 mm view and title clearance." },
     sheet.dimensions ? { id: "drawing:dimensions", status: "PASS",
       measurement: { value: sheet.dimensions.length, unit: "dimensions" },
-      scope: "Nominal B-rep dimensions extracted from verified STEP geometry; independent STEP readback verification (D3) and user manufacturing tolerances remain NOT_RUN." }
-      : { id: "drawing:dimensions", status: "NOT_RUN", scope: v2 ? "Dimensioning disabled." : "D1 emits an undimensioned projection draft only." },
-    { id: "drawing:standard-compliance", status: "NOT_RUN", scope: "Draft sheet. Formal ISO/ASME compliance and human review unverified." },
+      scope: "Nominal B-rep dimensions extracted from STEP. Physical measurements and manufacturing acceptance remain NOT_RUN." }
+      : { id: v2 ? "drawing:dimensions" : "drawing:geometry-dimensions", status: "NOT_RUN",
+        scope: v2 ? "Dimensioning disabled." : "D1 emits an undimensioned projection draft only." },
+    { id: "drawing:standard-compliance", status: "NOT_RUN",
+      scope: "Draft engineering drawing referencing ISO 128-3 / ASME Y14.3 conventions; formal standards compliance and human engineering sign-off required." },
   ];
-  return { schemaVersion: "drawing-evidence/1", checkerVersion: v2 ? "drawing-generate/d2-v1" : "drawing-generate/d1-v1",
+  if (v2) {
+    const m: NonNullable<DrawingGenerationSpecV2["metadata"]> = sheet.metadata ?? {};
+    const intent = sheet.manufacturingIntent;
+    const supplied = m.material || m.generalTolerance || m.surfaceFinish
+      || intent?.dimensionTolerances?.length || intent?.gdtCallouts?.length;
+    const verified = !!readback && readback.sourceSha256 === sheet.sourceSha256
+      && readback.sheetSha256 === hashes.sheetJsonSha256 && readback.dimensions === (sheet.dimensions?.length ?? 0);
+    evidence.push({
+      id: "drawing:geometry-dimensions", status: !sheet.dimensions || !readback ? "NOT_RUN" : verified ? "PASS" : "FAIL",
+      scope: sheet.dimensions ? "Fresh STEP nominal dimensions within 0.001 mm or 0.01 deg. THRU uses axial intersection probes."
+        : "Dimensioning disabled.",
+      details: readback && { count: readback.dimensions, maxError: readback.maxError },
+    }, {
+      id: "drawing:manufacturing-intent", status: supplied && verified ? "PASS" : "NOT_RUN",
+      scope: supplied ? "User-supplied manufacturing intent rendered verbatim; physical manufacturability unverified"
+        : "Manufacturing intent (material, tolerances, finish, GD&T) not provided by user.",
+    });
+    if (sheet.section) evidence.push({ id: "drawing:section", status: verified ? "PASS" : "NOT_RUN",
+      scope: "Fresh STEP plane intersection and hatch material classification with boundary crossing checks.",
+      measurement: { value: readback?.hatchSegments ?? 0, unit: "segments" } });
+    if (hashes.sheetPdfSha256) evidence.push({ id: "drawing:export-pdf", status: verified ? "PASS" : "NOT_RUN",
+      scope: "PDF 1.4 vector strokes, physical MediaBox, searchable WinAnsi text, no raster images and SHA-256 readback." });
+    if (hashes.sheetDxfSha256) evidence.push({ id: "drawing:export-dxf", details: readback?.dxf,
+      status: verified && readback?.dxfSha256 === hashes.sheetDxfSha256 ? "PASS" : "NOT_RUN",
+      scope: "R2000 mm DXF, ezdxf audit, entity and layer counts, readable text and SHA-256 readback. "
+        + (sheet.branding.enabled ? "Attribution text (" + sheet.branding.text + ") on layer BRANDING." : "Branding disabled.") });
+  }
+  return { schemaVersion: v2 ? "drawing-evidence/2" : "drawing-evidence/1", checkerVersion: v2 ? "drawing-generate/d3-v1" : "drawing-generate/d1-v1",
     sourceSha256: sheet.sourceSha256, specSha256: sheet.specSha256, ...hashes,
     runtime: projection.runtime, evidence };
 }

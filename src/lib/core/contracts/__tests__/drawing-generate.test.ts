@@ -62,9 +62,35 @@ test("drawing-spec/2 defaults to an attributed undimensioned draft and strictly 
     { dimensioning: { mode: "selected", selectors: [...selectors, selectors[0]] } },
     { dimensioning: { mode: "auto", maxDimensions: 65 } }, { dimensioning: { mode: "auto", datumOriginMm: [0, NaN, 0] } },
     { sectionView: { ...cut, parentView: "left" } }, { sectionView: { ...cut, keepSide: 0 } },
-    { sectionView: { ...cut, label: "ABC" } }, { sectionView: { ...cut, extra: true } }, { formats: ["pdf"] },
-    { formats: ["dxf"] }, { branding: { text: "\u0000" } }, { upDirection: [0, 1, 0] }]) {
+    { sectionView: { ...cut, label: "ABC" } }, { sectionView: { ...cut, extra: true } }, { formats: ["dwg"] },
+    { formats: ["pdf", "dxf", "eps"] }, { branding: { text: "\u0000" } }, { upDirection: [0, 1, 0] }]) {
     expect(drawingGenerationSpec.safeParse({ ...v2, ...bad }).success).toBe(false);
   }
   expect(drawingGenerationSpecV1.safeParse({ ...spec, dimensioning: { mode: "none" } }).success).toBe(false);
+});
+
+test("v2 accepts bounded drafting fields and vector formats while v1 rejects each extension", () => {
+  const v2 = { ...spec, schemaVersion: "drawing-spec/2" };
+  for (const formats of [["pdf"], ["dxf"], ["svg", "png", "pdf", "dxf"]] as const) {
+    expect(drawingGenerationSpec.parse({ ...v2, formats }).formats).toEqual([...formats]);
+    expect(drawingGenerationSpec.safeParse({ ...spec, formats }).success).toBe(false);
+  }
+  const datum = { label: "A", description: "Base" };
+  const gdt = { symbol: "parallelism", toleranceMm: 0.1, datumRefs: ["A"], target: "Top" };
+  const tolerance = { dimensionId: "bore", upperMm: 0.1, lowerMm: -0.05 };
+  const manufacturingIntent = { dimensionTolerances: [tolerance], datums: [datum], gdtCallouts: [gdt] };
+  const metadata = { material: "Al", generalTolerance: "ISO 2768-mK", surfaceFinish: "Ra 1.6",
+    drawingNumber: "123", sheetNumber: "1 OF 1", standardReference: "ASME Y14.3" };
+  expect(drawingGenerationSpec.parse({ ...v2, metadata, manufacturingIntent })).toMatchObject({ metadata, manufacturingIntent });
+  for (const bad of [{ metadata }, { manufacturingIntent }]) {
+    expect(drawingGenerationSpec.safeParse({ ...spec, ...bad }).success).toBe(false);
+  }
+  for (const bad of [{ unknown: true }, { datums: [{ ...datum, label: "AB" }] },
+    { datums: Array.from("ABCDEFGHI", label => ({ ...datum, label })) }, { gdtCallouts: Array(13).fill(gdt) },
+    { gdtCallouts: [{ ...gdt, datumRefs: ["A","B","C","D"] }] }, { gdtCallouts: [{ ...gdt, toleranceMm: 0 }] },
+    { gdtCallouts: [{ ...gdt, symbol: "unsupported" }] }, { dimensionTolerances: [tolerance, tolerance] },
+    { dimensionTolerances: [{ ...tolerance, lowerMm: 0.2 }] }]) {
+    expect(drawingGenerationSpec.safeParse({ ...v2, manufacturingIntent: bad }).success).toBe(false);
+  }
+  expect(drawingGenerationSpec.safeParse({ ...v2, metadata: { material: "x".repeat(1000) } }).success).toBe(false);
 });

@@ -12,6 +12,9 @@ import type { OperationOutcome } from "../handler";
 import { sha256Of } from "../workspace/files";
 import { isInside, resolveWorkspace, resolveWorkspacePath, workspaceRelative } from "../workspace/paths";
 import { runDrawingWorker } from "./cad-python";
+import { renderDrawingDxf } from "./drawing-dxf";
+import { renderDrawingPdf } from "./drawing-pdf";
+import { verifyDrawing, type DrawingHashes } from "./drawing-verify";
 import { buildDrawingEvidence, layoutViews, renderDrawingSvg, renderReviewPng } from "./drawing-sheet";
 
 function refuse(message: string, code: AgentScadErrorCode = "INVALID_INPUT"): never {
@@ -124,11 +127,14 @@ async function sameDirectory(ctx: OperationContext, dir: string, original: Stats
 async function publish(ctx: OperationContext, stage: string, output: string, files: Map<string, Buffer>) {
   const artifacts: ArtifactRef[] = [];
   for (const [name, bytes] of files) {
-    await fs.writeFile(path.join(stage, name), bytes, { flag: "wx" });
+    const staged = path.join(stage, name);
+    if (name === "evidence.json") await fs.writeFile(staged, bytes, { flag: "wx" });
+    else if (!(await fs.readFile(staged)).equals(bytes)) refuse("Drawing artifact changed.", "CONFLICT");
     artifacts.push({
       type: name, path: await workspaceRelative(ctx, path.join(output, name)),
       bytes: bytes.length, sha256: sha256Of(bytes),
-      contentType: name.endsWith(".json") ? "application/json" : name.endsWith(".svg") ? "image/svg+xml" : "image/png",
+      contentType: name.endsWith(".json") ? "application/json" : name.endsWith(".svg") ? "image/svg+xml"
+        : name.endsWith(".pdf") ? "application/pdf" : name.endsWith(".dxf") ? "image/vnd.dxf" : "image/png",
     });
   }
   throwIfAborted(ctx);
@@ -158,7 +164,8 @@ async function publish(ctx: OperationContext, stage: string, output: string, fil
 export async function drawingGenerateHandler(
   input: OperationInput<"drawing.generate">, ctx: OperationContext,
 ): Promise<OperationOutcome<DrawingGenerateResult | null>> {
-  let phase: "input" | "projection" | "dimensions" | "layout" | "output" = "input";
+  let phase: "input" | "projection" | "dimensions" | "layout" | "output"
+    | "geometry-dimensions" | "export-pdf" | "export-dxf" = "input";
   let stage: string | undefined;
   let stageStat: Stats | undefined;
   try {
@@ -192,10 +199,28 @@ export async function drawingGenerateHandler(
     const files = new Map<string, Buffer>([["sheet.svg", Buffer.from(svg)], ["sheet.json", Buffer.from(sheetJson)]]);
     const png = input.previewPng || spec.formats.includes("png") ? await renderReviewPng(svg) : undefined;
     if (png) files.set("sheet.png", png);
-    const report = buildDrawingEvidence(sheet, projection, {
+    const hashes: DrawingHashes = {
       sheetSvgSha256: sha256Of(svg), sheetJsonSha256: sha256Of(sheetJson),
       ...(png ? { sheetPngSha256: sha256Of(png) } : {}),
-    });
+    };
+    const v2 = spec.schemaVersion === "drawing-spec/2";
+    if (v2 && spec.formats.includes("pdf")) {
+      phase = "export-pdf";
+      const pdf = renderDrawingPdf(sheet);
+      files.set("sheet.pdf", pdf);
+      hashes.sheetPdfSha256 = sha256Of(pdf);
+    }
+    if (v2 && spec.formats.includes("dxf")) {
+      phase = "export-dxf";
+      const dxf = renderDrawingDxf(sheet);
+      files.set("sheet.dxf", dxf);
+      hashes.sheetDxfSha256 = sha256Of(dxf);
+    }
+    phase = "output";
+    for (const [name, bytes] of files) await fs.writeFile(path.join(stage, name), bytes, { flag: "wx" });
+    phase = "geometry-dimensions";
+    const readback = v2 ? await verifyDrawing(stage, hashes, ctx) : undefined;
+    const report = buildDrawingEvidence(sheet, projection, hashes, readback);
     files.set("evidence.json", Buffer.from(JSON.stringify(report, null, 2) + "\n"));
     phase = "input";
     const unchanged = (a: typeof source, b: typeof source) =>
@@ -220,7 +245,7 @@ export async function drawingGenerateHandler(
     if (["MISSING_DEPENDENCY", "TIMEOUT", "CANCELLED"].includes(failure.code)) throw failure;
     return {
       result: null, errors: [failure.toShape()], llmCalls: 0,
-      evidence: [{ id: "drawing:" + phase, status: failure.code === "CHECKER_FAILED" ? "ERROR" : "FAIL",
+      evidence: [{ id: "drawing:" + (failure.details?.drawingCheck ?? phase), status: failure.code === "CHECKER_FAILED" ? "ERROR" : "FAIL",
         scope: failure.message }],
     };
   } finally {

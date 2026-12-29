@@ -1,4 +1,29 @@
-import type { DrawingProjectionResult, SectionProjection } from "../contracts/drawing-generate";
+import { AgentScadError } from "../contracts";
+import type { DrawingGenerationSpecV2, DrawingProjectionResult, SectionProjection } from "../contracts/drawing-generate";
+
+// Keep the full input precision, including small offsets that would round to zero at two places.
+function decimals(n: number) {
+  const [base, exponent] = Math.abs(n).toString().split("e");
+  return (base.split(".")[1]?.length ?? 0) - Number(exponent ?? 0);
+}
+
+export function withTolerances(projection: DrawingProjectionResult, intent?: DrawingGenerationSpecV2["manufacturingIntent"]) {
+  const rows = intent?.dimensionTolerances;
+  if (!rows?.length) return projection;
+  const dimensions = projection.dimensions?.map(d => ({ ...d })) ?? [];
+  for (const { dimensionId, upperMm: u, lowerMm: l } of rows) {
+    const d = dimensions.find(d => d.id === dimensionId);
+    const digits = Math.max(2, decimals(u), decimals(l));
+    if (!d || d.unit !== "mm" || digits > 100 || Math.max(Math.abs(u), Math.abs(l)) >= 1e21) {
+      throw new AgentScadError({ stage: "drawing", code: "INVALID_INPUT",
+        message: "Expected a representable tolerance for a measured mm dimension: " + dimensionId });
+    }
+    const upper = (u < 0 ? "-" : "+") + Math.abs(u).toFixed(digits);
+    const lower = (l <= 0 ? "-" : "+") + Math.abs(l).toFixed(digits);
+    d.label += u === -l ? " ±" + Math.abs(u).toFixed(digits) : " " + upper + "/" + lower;
+  }
+  return { ...projection, dimensions };
+}
 
 type Point = [number, number];
 export type Box = { minX: number; minY: number; maxX: number; maxY: number };
@@ -30,7 +55,7 @@ function crosses({ a, b }: Line, box: Box) {
 
 function label(text: string, center: Point, vertical = false, id?: string): Label {
   // Conservative ink envelope for the 3.2 mm numeric and uppercase alphabet.
-  const length = 1 + [...text].reduce((n, c) => n + (/[0-9. ]/.test(c) ? 2 : 2.85), 0);
+  const length = 1 + [...text.replaceAll("↧", "DEPTH ")].reduce((n, c) => n + (/[0-9. ]/.test(c) ? 2 : 2.85), 0);
   const w = vertical ? 4.4 : length, h = vertical ? length : 4.4;
   return { text, center, vertical, id, box: { minX: center[0] - w/2, maxX: center[0] + w/2,
     minY: center[1] - h/2, maxY: center[1] + h/2 } };
