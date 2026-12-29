@@ -76,6 +76,7 @@ describe("step diagnostics and retry lineage", () => {
 
     expect(guidanceForReason("AMBIGUOUS_TARGET").retryAllowed).toBe(false);
     expect(guidanceForReason("UNSUPPORTED_REQUIREMENT").retryAllowed).toBe(false);
+    expect(guidanceForReason("PRESERVATION_COVERAGE_INCOMPLETE").retryAllowed).toBe(false);
     expect(guidanceForReason("BOOLEAN_INCONCLUSIVE").retryAllowed).toBe(false);
     expect(guidanceForReason("NO_OP_CANDIDATE").retryAllowed).toBe(true);
     expect(guidanceForReason("PROTECTED_REGION_CHANGED").retryAllowed).toBe(true);

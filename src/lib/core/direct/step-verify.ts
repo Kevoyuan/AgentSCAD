@@ -86,11 +86,15 @@ function mapEvidenceEntry(
   },
 ): EvidenceEntry {
   const status = evidenceStatusFromValidation(raw.status);
-  const reasonCode = typeof raw.reasonCode === "string" ? raw.reasonCode : undefined;
   const reason = typeof raw.reason === "string" ? raw.reason : undefined;
   const rawDetails = (raw.details && typeof raw.details === "object" && !Array.isArray(raw.details))
     ? (raw.details as Record<string, unknown>)
     : {};
+  const reasonCode = typeof raw.reasonCode === "string"
+    ? raw.reasonCode
+    : typeof rawDetails.reasonCode === "string"
+      ? rawDetails.reasonCode
+      : undefined;
   const needsDiagnostic = status === "FAIL" || status === "ERROR" || status === "NOT_RUN";
   const guidanceInfo = needsDiagnostic ? guidanceForReason(reasonCode ?? reason) : undefined;
   const details: Record<string, unknown> = {
