@@ -165,3 +165,22 @@ client at the installed launcher:
 The launcher accepts the same `--workspace` and `--profile` options as
 `src/mcp/server.ts`. The package is built for Node.js and unpublished; managed job tools
 return `CAPABILITY_UNAVAILABLE` there because no Prisma client is generated.
+
+## Drawing profiles
+
+New `drawing generate --auto` drawings accept `--standard din-iso|third-angle|custom` (MCP and SDK `autoOptions.standard`). The default `din-iso` uses first-angle projection and mm. The `third-angle` profile uses third-angle and mm. The `custom` profile defaults to first-angle and permits either convention. Explicit `--convention` wins. A conflicting prescription produces `REVIEW_REQUIRED` and records both values. Choose `custom` for an intentional override. Saved specs without a profile retain their explicit convention. Only v2 accepts a `standard` field and emits `standardsProfile` and `standardsReport` in sheet and evidence JSON.
+
+The report checks selected drafting conventions. Formal ISO/DIN compliance and tolerance-zone interpretation remain `NOT_RUN`. No certification, ASME conformity, native DWG support or AutoCAD validation is claimed. Manufacturing intent must come from the user.
+
+Official references for the drafting checks
+
+- [ISO 128-1](https://www.iso.org/standard/65296.html)
+- [ISO 128-2](https://www.iso.org/standard/83355.html)
+- [ISO 128-3](https://www.iso.org/standard/83356.html)
+- [ISO 129-1](https://www.iso.org/standard/64007.html)
+- [DIN EN ISO 129-1](https://www.dinmedia.de/de/norm/din-en-iso-129-1/333197796)
+- [ISO 5455](https://www.iso.org/standard/11500.html)
+- [ISO 5456-2](https://www.iso.org/obp/ui?_escaped_fragment_=iso%3Astd%3Aiso%3A5456%3A-2%3Aed-1%3Av1%3Aen)
+- [ISO 5457](https://www.iso.org/standard/29017.html)
+- [ISO 7200](https://www.iso.org/standard/35446.html)
+- [DIN EN ISO 1101](https://www.dinmedia.de/de/norm/din-en-iso-1101/258479779)

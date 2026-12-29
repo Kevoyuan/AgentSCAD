@@ -1,3 +1,4 @@
+import { preferredScales as standards, resolveDrawingProfile, evaluateDrawingStandards } from "./drawing-standards";
 import { AgentScadError, type EvidenceEntry } from "../contracts";
 import { annotate, withTolerances, type Box } from "./drawing-annotations";
 import { attribution, draftingBlock } from "./drawing-vector";
@@ -15,9 +16,6 @@ const titleWidth = 142;
 const titleHeight = 32;
 const gap = 6;
 const labelHeight = 8;
-const standards = Object.freeze([[5, 1], [2, 1], [1, 1], [1, 2], [1, 5], [1, 10], [1, 20], [1, 50], [1, 100]]
-  .map(([numerator, denominator]) => Object.freeze({ numerator, denominator })));
-
 // All transforms and checks are Y-up. Only the SVG writer flips the sheet.
 function projectedBounds(primitives: Primitive[]): Box {
   const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -149,7 +147,7 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
     scale: { numerator: scale.numerator, denominator: scale.denominator }, views: placed.filter(v => v.name !== "section"), section };
 }
 
-export function layoutViews(spec: Spec, projection: DrawingProjectionResult, specSha256: string) {
+function layoutBase(spec: Spec, projection: DrawingProjectionResult, specSha256: string) {
   const v2 = spec.schemaVersion === "drawing-spec/2" ? spec : undefined;
   projection = withTolerances(projection, v2?.manufacturingIntent);
   const sizes = spec.sheet.size === "auto" ? ["A4", "A3"] as const : [spec.sheet.size];
@@ -176,7 +174,19 @@ export function layoutViews(spec: Spec, projection: DrawingProjectionResult, spe
     message: "Views and labels do not fit at the requested scale with 6 mm clearance.", recoverable: true });
 }
 
-export type Sheet = ReturnType<typeof layoutViews>;
+export type Sheet = ReturnType<typeof layoutBase> & {
+  standardsProfile?: ReturnType<typeof resolveDrawingProfile>;
+  standardsReport?: ReturnType<typeof evaluateDrawingStandards>;
+};
+
+export function layoutViews(spec: Spec, projection: DrawingProjectionResult, specSha256: string): Sheet {
+  const sheet: Sheet = layoutBase(spec, projection, specSha256);
+  if (spec.schemaVersion === "drawing-spec/2") {
+    sheet.standardsProfile = resolveDrawingProfile(spec.standard, spec.projectionConvention, spec.unit);
+    sheet.standardsReport = evaluateDrawingStandards(sheet);
+  }
+  return sheet;
+}
 const fmt = (n: number) => Number(n.toFixed(4)).toString();
 const escapeXml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
@@ -344,8 +354,13 @@ export function buildDrawingEvidence(sheet: Sheet, projection: DrawingProjection
       status: verified && readback?.dxfSha256 === hashes.sheetDxfSha256 ? "PASS" : "NOT_RUN",
       scope: "R2000 mm DXF, ezdxf audit, entity and layer counts, native dimensions checked against STEP, readable text and SHA-256 readback. associativeDimensions: false, autocadValidated: false. "
         + (sheet.branding.enabled ? "Attribution text (" + sheet.branding.text + ") on layer BRANDING." : "Branding disabled.") });
+    const report = sheet.standardsReport ?? evaluateDrawingStandards(sheet);
+    evidence.push({ id: "drawing:standard-profile",
+      status: report.profileStatus === "REVIEW_REQUIRED" ? "NOT_RUN" : report.summary.fail ? "FAIL" : "PASS",
+      scope: report.conflicts.map(c => c.message).join(" ") || `Drafting checks for ${report.profile}. Formal compliance unverified.` });
   }
   return { schemaVersion: v2 ? "drawing-evidence/2" : "drawing-evidence/1", checkerVersion: v2 ? "drawing-generate/d3-v1" : "drawing-generate/d1-v1",
     sourceSha256: sheet.sourceSha256, specSha256: sheet.specSha256, ...hashes,
+    ...(v2 ? { standardsProfile: sheet.standardsProfile, standardsReport: sheet.standardsReport } : {}),
     runtime: projection.runtime, evidence };
 }

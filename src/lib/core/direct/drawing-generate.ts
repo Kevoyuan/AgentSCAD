@@ -1,3 +1,4 @@
+import { resolveDrawingProfile } from "./drawing-standards";
 import { drawingLayoutHints } from "../contracts/drawing-generate";
 import fs from "node:fs/promises";
 import type { Stats } from "node:fs";
@@ -176,18 +177,20 @@ export async function drawingGenerateHandler(
     const source = await snapshot(ctx, input.path, "step");
     const specFile = input.specPath ? await snapshot(ctx, input.specPath, "json") : undefined;
     const autoOptions = input.autoOptions;
+    const profile = resolveDrawingProfile(autoOptions?.standard ?? "din-iso", autoOptions?.projectionConvention);
     const initial = specFile
       ? parseSpec(specFile.data)
       : input.auto === true
         ? drawingGenerationSpecV2.parse({
           schemaVersion: "drawing-spec/2",
           sourceSha256: source.hash,
-          unit: "mm",
+          unit: profile.unit,
+          standard: profile.standard,
           sheet: {
             size: autoOptions?.sheetSize ?? "auto",
             orientation: autoOptions?.sheetOrientation ?? "landscape",
           },
-          projectionConvention: autoOptions?.projectionConvention ?? "third-angle",
+          projectionConvention: profile.projectionConvention,
           frontViewDirection: [0, -1, 0],
           upDirection: [0, 0, 1],
           requestedViews: ["front", "top", "right", "iso"],

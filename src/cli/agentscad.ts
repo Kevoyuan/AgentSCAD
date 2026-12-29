@@ -506,6 +506,10 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           throw new UsageError("Use drawing generate <file.step> (--spec <drawing.json> | --auto) --out <new-dir>.");
         }
         const formatsRaw = flag(args, "formats");
+        const standard = flag(args, "standard");
+        if (has(args, "standard") && (!isAuto || !standard || !["din-iso", "third-angle", "custom"].includes(standard))) {
+          throw new UsageError("--standard requires --auto and expects din-iso, third-angle or custom.");
+        }
         const convention = flag(args, "convention");
         const sheet = flag(args, "sheet");
         const sheetOrientation = flag(args, "sheet-orientation");
@@ -516,6 +520,7 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
         }
         const autoOptions: Record<string, unknown> = {};
         if (isAuto) {
+          if (standard) autoOptions.standard = standard;
           if (formatsRaw !== undefined) {
             const formats = formatsRaw.split(",").map(f => f.trim()).filter(Boolean);
             if (!formats.length || formats.some(f => !["svg", "png", "pdf", "dxf"].includes(f))) {

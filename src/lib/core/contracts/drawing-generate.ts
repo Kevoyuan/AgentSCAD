@@ -97,8 +97,10 @@ const manufacturingIntent = z.object({
     toleranceMm: finite.positive(), datumRefs: z.array(datumLabel).max(3).optional(), target: text(48).optional(),
   }).strict()).max(12).optional(),
 }).strict();
+export const drawingStandardProfile = z.enum(["din-iso", "third-angle", "custom"]);
 export const drawingGenerationSpecV2 = z.object({
   ...drawingGenerationSpecV1.shape,
+  standard: drawingStandardProfile.optional(),
   schemaVersion: z.literal("drawing-spec/2"),
   formats: z.array(z.enum(["svg", "png", "pdf", "dxf"])).min(1).max(4).optional().default(["svg"]),
   metadata: drawingGenerationSpecV1.shape.metadata.unwrap().extend({
@@ -124,6 +126,7 @@ export type DrawingGenerationSpecV2 = z.infer<typeof drawingGenerationSpecV2>;
 export type DrawingGenerationSpec = z.infer<typeof drawingGenerationSpec>;
 
 export const drawingGenerateAutoOptions = z.object({
+  standard: drawingStandardProfile.optional(),
   formats: z.array(z.enum(["svg", "png", "pdf", "dxf"])).min(1).max(4).optional(),
   projectionConvention: z.enum(["first-angle", "third-angle"]).optional(),
   sheetSize: z.enum(["A4", "A3", "auto"]).optional(),
