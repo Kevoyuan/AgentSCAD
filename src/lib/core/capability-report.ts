@@ -79,6 +79,10 @@ export function describeOperation(
   } else if (NEEDS_OPENSCAD.has(name) && !openscadAvailable(runtime)) {
     available = false;
     unavailableReason = selectedBackendReason(runtime);
+  } else if (name === "drawing.generate" && !runtime.drawingProjection?.available) {
+    available = false;
+    unavailableReason = runtime.drawingProjection?.reason ??
+      "CAD Python unprobed. Set AGENTSCAD_PROBE_DRAWING=1 to check OCCT HLR.";
   } else if (name === "preview" && !runtime.imagePreview.available) {
     available = false;
     unavailableReason = runtime.imagePreview.reason;

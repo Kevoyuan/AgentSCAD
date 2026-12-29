@@ -3,6 +3,7 @@ import type { OperationHandler } from "./handler";
 import {
   compileHandler,
   drawingDiffHandler,
+  drawingGenerateHandler,
   drawingExtrudeHandler,
   drawingInspectHandler,
   drawingInterpretHandler,
@@ -46,6 +47,7 @@ const DIRECT_HANDLERS: Partial<Record<OperationName, OperationHandler>> = {
   "drawing.build": localImport("drawing.build"),
   "drawing.inspect": drawingInspectHandler,
   "drawing.diff": drawingDiffHandler,
+  "drawing.generate": drawingGenerateHandler,
   "drawing.extrude": drawingExtrudeHandler,
 };
 

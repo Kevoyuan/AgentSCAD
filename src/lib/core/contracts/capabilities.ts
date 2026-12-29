@@ -68,6 +68,8 @@ export interface RuntimeAvailability {
   daemon: Availability;
   pythonMeshValidator: Availability;
   imagePreview: Availability;
+  /** Opt-in native HLR import probe. Omitted when unprobed. */
+  drawingProjection?: Availability;
   /** The engine's read-only corpus: skills/manifest.json and cad_knowledge/. */
   knowledge: KnowledgeAvailability;
   database: Availability;

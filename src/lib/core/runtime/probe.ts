@@ -3,6 +3,8 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { runDrawingWorker } from "../direct/cad-python";
+import { drawingRuntime } from "../contracts/drawing-generate";
 import { PROVIDER_PRESETS } from "@/lib/provider-catalog";
 import { probeKnowledgeRoot } from "@/lib/core/knowledge/root";
 import { usesOpenScadWasm } from "@/lib/tools/openscad-backend";
@@ -195,6 +197,15 @@ async function probeProviders(env: NodeJS.ProcessEnv): Promise<ProviderAvailabil
   };
 }
 
+async function probeDrawing(env: NodeJS.ProcessEnv): Promise<Availability> {
+  try {
+    drawingRuntime.parse(await runDrawingWorker(["--probe"], { env, timeoutMs: 15_000 }));
+    return { available: true };
+  } catch (error) {
+    return { available: false, reason: messageOf(error) };
+  }
+}
+
 /**
  * Report what the installed runtime can do right now.
  *
@@ -235,6 +246,7 @@ export async function probeRuntime(env: NodeJS.ProcessEnv = process.env): Promis
             " Install it from the application runtime; direct operations do not install dependencies.",
         },
     imagePreview,
+    ...(env.AGENTSCAD_PROBE_DRAWING === "1" ? { drawingProjection: await probeDrawing(env) } : {}),
     knowledge,
     database,
     providers,

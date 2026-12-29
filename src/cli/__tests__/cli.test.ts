@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { resolveCadPython, resolveStepRuntimeScript } from "@/lib/core/direct/cad-python";
+import { sha256Of } from "@/lib/core/workspace/files";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -49,6 +52,38 @@ afterAll(async () => {
 });
 
 describe("agentscad CLI", () => {
+  const generate = ["drawing", "generate", "plate.step", "--spec", "drawing.json", "--out", "draft", "--preview-png", "--json"];
+  test("drawing generate dry-run validates arguments, refuses overwrite and never creates output", () => {
+    const dry = runCli([...generate, "--dry-run"]);
+    expect(dry.code).toBe(0);
+    expect(jsonOf(dry)).toMatchObject({ operation: "drawing.generate", execution: { dryRun: true, llmCalls: 0 },
+      result: { input: { path: "plate.step", specPath: "drawing.json", outputDirectory: "draft", previewPng: true } } });
+    expect(runCli([...generate, "--overwrite"]).code).toBe(2);
+    expect(runCli(["drawing", "generate", "plate.step", "--out", "draft"]).code).toBe(2);
+    expect(existsSync(path.join(workspace, "draft"))).toBe(false);
+  });
+
+  test.skipIf(!process.env.AGENTSCAD_CAD_PYTHON && !existsSync(resolveCadPython()))(
+    "drawing generate produces a local draft, with strict exit 6 and missing Python exit 3", async () => {
+      const step = path.join(workspace, "plate.step");
+      execFileSync(resolveCadPython(), [resolveStepRuntimeScript("test_drawing_generate.py"), "--plate", step]);
+      await fs.writeFile(path.join(workspace, "drawing.json"), JSON.stringify({
+        schemaVersion: "drawing-spec/1", unit: "mm", sourceSha256: sha256Of(await fs.readFile(step)),
+        sheet: { size: "A4", orientation: "portrait" }, frontViewDirection: [0, -1, 0], upDirection: [0, 0, 1],
+        projectionConvention: "first-angle", requestedViews: ["front", "top", "right"], scale: "auto",
+      }));
+      const missing = runCli(generate, { AGENTSCAD_CAD_PYTHON: path.join(workspace, "missing.exe") });
+      expect(missing.code).toBe(3);
+      expect(jsonOf(missing)).toMatchObject({ errors: [{ code: "MISSING_DEPENDENCY" }] });
+      const result = runCli(generate);
+      expect(result.code).toBe(0);
+      expect(jsonOf(result)).toMatchObject({ success: true, execution: { llmCalls: 0 } });
+      expect(existsSync(path.join(workspace, "draft", "sheet.png"))).toBe(true);
+      const strict = runCli([...generate.map(arg => arg === "draft" ? "draft-strict" : arg), "--strict"]);
+      expect(strict.code).toBe(6);
+      expect(jsonOf(strict)).toMatchObject({ success: true });
+    }, 90_000);
+
   test("--help prints usage on stdout and exits 0", () => {
     const result = runCli(["--help"]);
     expect(result.code).toBe(0);

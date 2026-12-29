@@ -22,6 +22,7 @@ export const commands = {
   "step edit": ["step.edit", "<file.step|file.stp> (\"<instruction>\" | --plan <json>) [--features <id[,id]>] [--vision|--no-vision] [--no-preview] [--keep-review] [--out <new-dir>] [--provider <id>] [--model <id>]", "part.step --plan edit.json --out modified", "model.step, model.stl and summary.json in a new directory", "step inspect"],
   "drawing diff": ["drawing.diff", "<drawing> <model> [--view-box x0,y0,x1,y1] [--views <json>] [--section axis=pos[:+1|-1]] [--orientation vx,vy,vz:ux,uy,uz] [--no-hidden] [--out <dir>]", "plate.png plate.step --view-box 0,0,800,600 --out comparison", "Advisory hlr_diff_report.json and per-view diff PNGs", "drawing inspect"],
   "drawing inspect": ["drawing.inspect", "<file>", "plate.png", "File type and supported operations", "drawing interpret"],
+  "drawing generate": ["drawing.generate", "<file.step|file.stp> --spec <drawing.json> --out <new-dir> [--preview-png]", "plate.step --spec drawing.json --out draft --preview-png", "Undimensioned sheet.svg, sheet.json, evidence.json and optional sheet.png", "step inspect"],
   "drawing interpret": ["drawing.interpret", "<image> [--spec <json>] [--draft] [--provider <id>] [--model <id>] [--hint <text>]", "plate.png --spec observations.json", "Structured reading with uncertainties", "drawing build"],
   "drawing extrude": ["drawing.extrude", "<file.dxf|file.svg> --height <mm> [--out <dir>] [--name <base>] [--center] [--scale <n>] [--no-preview] [--overwrite]", "outline.svg --height 5 --out solid", "Extruded geometry and preview by default", "inspect"],
   "verify": ["assembly.verify", "--spec <bundle.json> [--parts-dir <dir>] [--part id=path]... [--source <file>] [--assembly-mesh <stl>] [--out <report.json>] [--overwrite] [--detail summary|full]", "--spec assembly.json --parts-dir parts --out report.json", "Assembly report with per-check evidence", "assembly clearance"],
@@ -87,6 +88,7 @@ const names = Object.keys(commands) as Command[];
 export const tasks: [Command, string, string][] = [
   ["doctor", "Check the installation", "检查运行环境"],
   ["drawing diff", "Compare drawing views with a STEP or STL model", "对比图纸视图与 STEP 或 STL 模型"],
+  ["drawing generate", "Project a STEP solid onto a draft sheet", "将 STEP 实体投影为未标注尺寸的图纸草稿"],
   ["drawing inspect", "Identify a drawing format offline", "离线识别图纸格式"],
   ["drawing interpret", "Validate or generate drawing observations", "校验或生成读图结果"],
   ["drawing build", "Build from a drawing and optional source", "用图纸和可选源码建模"],
@@ -140,6 +142,7 @@ const tips: Partial<Record<Command, string>> = {
   "drawing build": "Use a trusted PNG, JPEG or WebP. Generated OpenSCAD runs locally. Check summary.json for dimensions and reviewRequired. With --source, use --constraints for dimensions in mm and expectedSolidCount for a known body count. Check errors[].details.stepPreflight before revising the source. Without source, --no-repair only skips repair.",
   "drawing interpret": "Check uncertain dimensions before building. Use --spec for host observations or --draft to request model-generated source.",
   "drawing extrude": "Check the outline and units before setting --height in mm.",
+  "drawing generate": "Use drawing-spec/1 with the STEP SHA-256, mm units and perpendicular front and up directions. View directions point toward the viewer. Use a new directory. Dimensions and compliance remain NOT_RUN, so --strict exits 6. Set AGENTSCAD_PROBE_DRAWING=1 for a native capabilities probe.",
   "watch sync": "On conflict, reread the source and recompute its SHA-256 before editing.",
   "help": "Use agentscad help step.edit --json for the input schema.",
   "create": "Use the returned ID in agentscad job run JOB_ID. --no-web disables web research, not model calls.",
