@@ -15,8 +15,8 @@ const titleWidth = 142;
 const titleHeight = 32;
 const gap = 6;
 const labelHeight = 8;
-const standards = [[5, 1], [2, 1], [1, 1], [1, 2], [1, 5], [1, 10], [1, 20], [1, 50], [1, 100]]
-  .map(([numerator, denominator]) => ({ numerator, denominator }));
+const standards = Object.freeze([[5, 1], [2, 1], [1, 1], [1, 2], [1, 5], [1, 10], [1, 20], [1, 50], [1, 100]]
+  .map(([numerator, denominator]) => Object.freeze({ numerator, denominator })));
 
 // All transforms and checks are Y-up. Only the SVG writer flips the sheet.
 function projectedBounds(primitives: Primitive[]): Box {
@@ -145,7 +145,7 @@ function place(spec: Spec, projection: DrawingProjectionResult, size: "A4" | "A3
     && boxes.slice(0, i).every(other => separated(b, other)))) return null;
   const section = placed.find(v => v.name === "section");
   return { sheet: { ...spec.sheet, size, widthMm, heightMm, frameMm: frame, titleBlockMm: title, notesBlockMm: notes },
-    scale, views: placed.filter(v => v.name !== "section"), section };
+    scale: { numerator: scale.numerator, denominator: scale.denominator }, views: placed.filter(v => v.name !== "section"), section };
 }
 
 export function layoutViews(spec: Spec, projection: DrawingProjectionResult, specSha256: string) {
@@ -157,7 +157,7 @@ export function layoutViews(spec: Spec, projection: DrawingProjectionResult, spe
     const layout = place(spec, projection, size, scale);
     if (layout) return {
       schemaVersion: v2 ? "drawing-sheet/2" : "drawing-sheet/1",
-      branding: spec.branding ?? defaultDrawingBranding, dimensioning: v2?.dimensioning,
+      branding: { ...(spec.branding ?? defaultDrawingBranding) }, dimensioning: v2?.dimensioning,
       manufacturingIntent: v2?.manufacturingIntent,
       features: projection.features, dimensions: projection.dimensions, centers: projection.centers,
       sourceSha256: spec.sourceSha256, specSha256,

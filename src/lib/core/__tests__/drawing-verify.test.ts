@@ -59,6 +59,20 @@ test("independent sheet checks reject altered transforms and overlapping or clip
   } }, projection, "a")).toThrow("measured mm dimension");
 });
 
+test("mutating returned sheet scale or branding does not affect subsequent layoutViews calls", () => {
+  const allowedScales = new Set(["5:1", "2:1", "1:1", "1:2", "1:5", "1:10", "1:20", "1:50", "1:100"]);
+  const before = sheet();
+  const baselineSvg = renderDrawingSvg(before);
+  before.scale.numerator++;
+  before.branding.enabled = false;
+  const after = sheet();
+  expect(after.scale).toEqual({ numerator: 2, denominator: 1 });
+  expect(allowedScales.has(`${after.scale.numerator}:${after.scale.denominator}`)).toBe(true);
+  expect(after.branding.enabled).toBe(true);
+  verifyDrawingLayout(after);
+  expect(renderDrawingSvg(after)).toBe(baselineSvg);
+});
+
 test("PDF is deterministic, searchable, physically sized and raster-free with an accurate cubic circle", () => {
   const s = sheet();
   const pdf = renderDrawingPdf(s);
