@@ -19,9 +19,7 @@ let stubExe: string;
  */
 beforeAll(async () => {
   stubDir = await fs.mkdtemp(path.join(os.tmpdir(), "agentscad-dep-stub-"));
-  const stubSrc = path.join(stubDir, "stub.ts");
-  stubExe = path.join(stubDir, process.platform === "win32" ? "dep-openscad.exe" : "dep-openscad");
-  const code = `
+  const stubCode = `
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const args = process.argv.slice(2);
@@ -29,9 +27,9 @@ if (args.includes("--version")) { console.log("OpenSCAD version 2026.10.11-test-
 if (args.includes("--help")) { console.log("--backend"); process.exit(0); }
 const outFile = args[args.indexOf("-o") + 1];
 const inFile = args[args.length - 1];
-const seen = new Set<string>();
+const seen = new Set();
 let missing = false;
-function load(file: string): string {
+function load(file) {
   const real = path.resolve(file);
   if (seen.has(real)) return "";
   seen.add(real);
@@ -65,9 +63,9 @@ const tMatch = all.match(/\\bt\\s*=\\s*([0-9.]+)/);
 const w = wMatch && !missing ? Number(wMatch[1]) : 50;
 const d = dMatch ? Number(dMatch[1]) : 40;
 const t = tMatch ? Number(tMatch[1]) : 5;
-const mkBox = (x1:number,y1:number,z1:number) => {
-  const c=[[0,0,0],[x1,0,0],[x1,y1,0],[0,y1,0],[0,0,z1],[x1,0,z1],[x1,y1,z1],[0,y1,z1]];
-  const q=(p:number[],r:number[],s:number[],u:number[])=>[[c[p],c[r],c[s]],[c[p],c[s],c[u]]];
+const mkBox = (x1, y1, z1) => {
+  const c = [[0,0,0],[x1,0,0],[x1,y1,0],[0,y1,0],[0,0,z1],[x1,0,z1],[x1,y1,z1],[0,y1,z1]];
+  const q = (p, r, s, u) => [[c[p],c[r],c[s]],[c[p],c[s],c[u]]];
   return [...q(0,3,2,1),...q(4,5,6,7),...q(0,1,5,4),...q(1,2,6,5),...q(2,3,7,6),...q(3,0,4,7)];
 };
 const tris = mkBox(w, d, t);
@@ -79,12 +77,20 @@ tris.forEach((tri, idx) => {
 });
 writeFileSync(outFile, buf);
 `;
-  await fs.writeFile(stubSrc, code, "utf8");
-  const built = spawnSync(process.execPath, ["build", "--compile", stubSrc, "--outfile", stubExe], {
-    encoding: "utf8",
-    timeout: 60_000,
-  });
-  if (built.status !== 0) throw new Error(built.stderr + built.stdout);
+  if (process.platform === "win32") {
+    const stubSrc = path.join(stubDir, "stub.mjs");
+    stubExe = path.join(stubDir, "dep-openscad.exe");
+    await fs.writeFile(stubSrc, stubCode, "utf8");
+    const built = spawnSync(process.execPath, ["build", "--compile", stubSrc, "--outfile", stubExe], {
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    if (built.status !== 0) throw new Error(built.stderr + built.stdout);
+  } else {
+    stubExe = path.join(stubDir, "dep-openscad");
+    await fs.writeFile(stubExe, `#!${process.execPath}\n${stubCode}`, { mode: 0o755 });
+    await fs.chmod(stubExe, 0o755);
+  }
 });
 
 afterAll(async () => {
@@ -134,6 +140,11 @@ const ws = ${JSON.stringify(ws)};
 const outside = ${JSON.stringify(outside)};
 const cad = createAgentSCAD({ workspace: ws });
 
+const must = (label: string, res: { result: unknown; errors: unknown[] }) => {
+  if (!res.result) throw new Error(label + " failed: " + JSON.stringify(res.errors));
+  return res.result as any;
+};
+
 // 1. Exact reproduction: NO expectedBbox constraint — must resolve dimensions.scad to [70,40,5]
 const r1 = await cad.evalModel({
   sourcePath: "plate.scad",
@@ -142,7 +153,7 @@ const r1 = await cad.evalModel({
   outputs: ["stl"],
   constraints: { requireWatertight: true, expectedComponentCount: 1 },
 });
-const rev1 = r1.result!.revisionId!;
+const rev1 = must("r1", r1).revisionId!;
 
 // 2. Identical rerun hits verified cache
 const r1Hit = await cad.evalModel({
@@ -152,6 +163,7 @@ const r1Hit = await cad.evalModel({
   outputs: ["stl"],
   constraints: { requireWatertight: true, expectedComponentCount: 1 },
 });
+must("r1Hit", r1Hit);
 
 // 3. Edit dependency w=70 -> w=75: MUST invalidate cache and render [75,40,5]
 writeFileSync(path.join(ws, "dimensions.scad"), "w=75;\\n");
@@ -162,15 +174,18 @@ const r2 = await cad.evalModel({
   outputs: ["stl"],
   constraints: { requireWatertight: true, expectedComponentCount: 1 },
 });
-const rev2 = r2.result!.revisionId!;
+const rev2 = must("r2", r2).revisionId!;
 
 // 4. Warning gate: exit 0 with fallback geometry and NO dimension constraint MUST FAIL and NOT commit
 writeFileSync(path.join(ws, "warn-include.scad"), "EMIT_MISSING_INCLUDE_WARNING = 1;\\ncube([50,40,5]);\\n");
 const rWarnInclude = await cad.evalModel({ sourcePath: "warn-include.scad", units: "mm", backend: "native", outputs: ["stl"] });
+must("rWarnInclude", rWarnInclude);
 writeFileSync(path.join(ws, "warn-module.scad"), "EMIT_UNKNOWN_MODULE_WARNING = 1;\\ncube([50,40,5]);\\n");
 const rWarnModule = await cad.evalModel({ sourcePath: "warn-module.scad", units: "mm", backend: "native", outputs: ["stl"] });
+must("rWarnModule", rWarnModule);
 writeFileSync(path.join(ws, "warn-error.scad"), "EMIT_ERROR_ON_EXIT0 = 1;\\ncube([50,40,5]);\\n");
 const rWarnError = await cad.evalModel({ sourcePath: "warn-error.scad", units: "mm", backend: "native", outputs: ["stl"] });
+must("rWarnError", rWarnError);
 
 // 5. Missing include/use, non-literal directive, and traversal escape fail BEFORE render
 writeFileSync(path.join(ws, "missing.scad"), "include <does-not-exist.scad>\\ncube([50,40,5]);\\n");
@@ -182,9 +197,11 @@ const rEscape = await cad.evalModel({ sourcePath: "escape.scad", units: "mm", ba
 
 // 6. Nested include/use across subdirectories (sub/plate.scad -> ../shared/dims.scad + lib/helpers.scad -> nested/t.scad)
 const rNested = await cad.evalModel({ sourcePath: "sub/plate.scad", units: "mm", backend: "native", outputs: ["stl"] });
+must("rNested", rNested);
 
 // 7. Inline source referencing workspace-local dimensions.scad
 const rInline = await cad.evalModel({ source: "include <dimensions.scad>\\ncube([is_undef(w)?50:w,40,5]);\\n", units: "mm", backend: "native", outputs: ["stl"], commit: false });
+must("rInline", rInline);
 
 const head = await cad.getModelEvidence({});
 console.log(JSON.stringify({
@@ -224,7 +241,7 @@ console.log(JSON.stringify({
           AGENTSCAD_MESH_VALIDATOR_DIR: path.join(ws, "no-validator"),
         },
       });
-      expect(proc.status, proc.stderr).toBe(0);
+      expect(proc.status, proc.stdout + "\n" + proc.stderr).toBe(0);
       const data = JSON.parse(proc.stdout.trim());
 
       expect(data.r1.verdict).toBe("PASS");

@@ -277,7 +277,23 @@ export async function resolveScadDependencies(
   options: ResolveDependenciesOptions = {},
 ): Promise<DependencyScanResult> {
   const { realRoot } = await resolveWorkspace(workspace);
-  const rootDir = sourceFilePath ? path.dirname(sourceFilePath) : realRoot;
+  let canonicalSource: string | null = null;
+  if (sourceFilePath) {
+    try {
+      canonicalSource = await fs.realpath(sourceFilePath);
+    } catch {
+      canonicalSource = path.resolve(sourceFilePath);
+    }
+    if (!isInside(realRoot, canonicalSource)) {
+      throw new AgentScadError({
+        code: "PATH_OUTSIDE_WORKSPACE",
+        stage: "input",
+        message: `Source file escapes workspace: ${sourceFilePath}`,
+        recoverable: true,
+      });
+    }
+  }
+  const rootDir = canonicalSource ? path.dirname(canonicalSource) : realRoot;
   const strict = options.strict ?? false;
   const env = options.env ?? process.env;
   const libRoots = configuredLibraryRoots(env);
@@ -288,7 +304,7 @@ export async function resolveScadDependencies(
   let cacheable = true;
   let totalBytes = 0;
 
-  const rootRel = sourceFilePath ? toPosix(path.relative(realRoot, sourceFilePath)) : null;
+  const rootRel = canonicalSource ? toPosix(path.relative(realRoot, canonicalSource)) : null;
   const seenLexical = new Set<string>(rootRel ? [rootRel] : []);
   let frontier: Array<{ dir: string; text: string; depth: number }> = [
     { dir: rootDir, text: sourceText, depth: 0 },

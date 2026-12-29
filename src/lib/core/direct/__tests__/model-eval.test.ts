@@ -98,11 +98,9 @@ beforeAll(async () => {
   await fs.writeFile(path.join(workspaceA, "bracket.scad"), BRACKET_SCAD);
   await fs.writeFile(path.join(workspaceA, "malformed.scad"), MALFORMED_SCAD);
 
-  // Compile a tiny native test-local stub executable (harness-stubbed renderer;
-  // NOT real OpenSCAD geometry parity) so Windows execFile can spawn it with
-  // shell: false and zero global mock.module leakage.
-  const stubSrc = path.join(fakeOpenScadDir, "stub.ts");
-  fakeOpenScadExe = path.join(fakeOpenScadDir, process.platform === "win32" ? "fake-openscad.exe" : "fake-openscad");
+  // On POSIX (macOS/Linux), run a plain JS executable script with the current
+  // runtime shebang (avoids Gatekeeper/signing and slow 100 MB compile issues).
+  // On Windows, execFile cannot spawn shebangs without a shell, so compile .exe.
   const stubCode = `
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
@@ -120,21 +118,21 @@ if (src.includes("SLEEP_SLOW")) {
   console.error("ERROR: Parser error: syntax error in file " + inFile + ", line 1");
   process.exit(1);
 } else {
-  const mkBox = (min: number[], max: number[]) => {
+  const mkBox = (min, max) => {
     const [x0,y0,z0]=min,[x1,y1,z1]=max;
     const c=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
-    const q=(p:number[],r:number[],s:number[],t:number[])=>[[c[p],c[r],c[s]],[c[p],c[s],c[t]]];
+    const q=(p,r,s,t)=>[[c[p],c[r],c[s]],[c[p],c[s],c[t]]];
     return [...q(0,3,2,1),...q(4,5,6,7),...q(0,1,5,4),...q(1,2,6,5),...q(2,3,7,6),...q(3,0,4,7)];
   };
-  const mkTube = (or:number,ir:number,h:number,seg:number) => {
-    const ring=(r:number,z:number)=>Array.from({length:seg},(_,i)=>{const a=2*Math.PI*i/seg;return [r*Math.cos(a),r*Math.sin(a),z];});
-    const ob=ring(or,0),ot=ring(or,h),ib=ring(ir,0),it=ring(ir,h),tris:number[][][]=[];
+  const mkTube = (or,ir,h,seg) => {
+    const ring=(r,z)=>Array.from({length:seg},(_,i)=>{const a=2*Math.PI*i/seg;return [r*Math.cos(a),r*Math.sin(a),z];});
+    const ob=ring(or,0),ot=ring(or,h),ib=ring(ir,0),it=ring(ir,h),tris=[];
     for(let i=0;i<seg;i++){const j=(i+1)%seg;
       tris.push([ob[i],ob[j],ot[j]],[ob[i],ot[j],ot[i]],[ib[i],it[j],ib[j]],[ib[i],it[i],it[j]],
         [ob[i],ib[j],ob[j]],[ob[i],ib[i],ib[j]],[ot[i],ot[j],it[j]],[ot[i],it[j],it[i]]);}
     return tris;
   };
-  let tris: number[][][];
+  let tris;
   if (src.includes("spacer")) {
     tris = mkTube(10, 5, 8, 24);
   } else if (src.includes("bracket")) {
@@ -157,13 +155,21 @@ if (src.includes("SLEEP_SLOW")) {
   writeFileSync(outFile, buf);
 }
 `;
-  await fs.writeFile(stubSrc, stubCode, "utf8");
-  const built = spawnSync(process.execPath, ["build", "--compile", stubSrc, "--outfile", fakeOpenScadExe], {
-    encoding: "utf8",
-    timeout: 60_000,
-  });
-  if (built.status !== 0) {
-    throw new Error("Failed to compile stub executable: " + built.stderr + built.stdout);
+  if (process.platform === "win32") {
+    const stubSrc = path.join(fakeOpenScadDir, "stub.mjs");
+    fakeOpenScadExe = path.join(fakeOpenScadDir, "fake-openscad.exe");
+    await fs.writeFile(stubSrc, stubCode, "utf8");
+    const built = spawnSync(process.execPath, ["build", "--compile", stubSrc, "--outfile", fakeOpenScadExe], {
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    if (built.status !== 0) {
+      throw new Error("Failed to compile stub executable: " + built.stderr + built.stdout);
+    }
+  } else {
+    fakeOpenScadExe = path.join(fakeOpenScadDir, "fake-openscad");
+    await fs.writeFile(fakeOpenScadExe, `#!${process.execPath}\n${stubCode}`, { mode: 0o755 });
+    await fs.chmod(fakeOpenScadExe, 0o755);
   }
 });
 
@@ -413,28 +419,36 @@ const logPath = ${JSON.stringify(callLog)};
 const calls = () => { try { return readFileSync(logPath, "utf8").trim().split("\\n").filter(Boolean).length; } catch { return 0; } };
 const cad = createAgentSCAD({ workspace: ws });
 
+const must = (label: string, res: { result: unknown; errors: unknown[] }) => {
+  if (!res.result) throw new Error(label + " failed: " + JSON.stringify(res.errors));
+  return res.result as any;
+};
+
 // 1. Initial plate eval + commit (rev1)
 const r1 = await cad.evalModel({ sourcePath: "plate.scad", units: "mm", constraints: { expectedBbox: [60, 40, 5] }, outputs: ["stl"] });
-const rev1 = r1.result!.revisionId!;
+const rev1 = must("r1", r1).revisionId!;
 const callsAfter1 = calls();
 
 // 2. Repeated identical eval -> verified cacheHit, 0 new renders
 const r1Cached = await cad.evalModel({ sourcePath: "plate.scad", units: "mm", constraints: { expectedBbox: [60, 40, 5] }, outputs: ["stl"] });
+must("r1Cached", r1Cached);
 const callsAfterCache = calls();
 
 // 3. Same source, changed constraints -> CANNOT reuse stale PASS
 const rBadConstraint = await cad.evalModel({ sourcePath: "plate.scad", units: "mm", constraints: { expectedBbox: [100, 40, 5] }, outputs: ["stl"] });
+must("rBadConstraint", rBadConstraint);
 
 // 4. Tighter tolerance fails even inside +-3mm
 const rTightTol = await cad.evalModel({ sourcePath: "plate.scad", units: "mm", constraints: { expectedBbox: [61, 40, 5], bboxToleranceMm: 0.5 }, outputs: ["stl"] });
+must("rTightTol", rTightTol);
 
 // 5. Required manufacturing constraint stays NOT_RUN without Python validator (blocks commit)
 const rNotRun = await cad.evalModel({ sourcePath: "plate.scad", units: "mm", constraints: { minWallThicknessMm: 1.5 }, outputs: ["stl"] });
+must("rNotRun", rNotRun);
 
 // 6. Parameter edit width 60 -> 80 (rev2) with exact delta
 const r2 = await cad.evalModel({ sourcePath: "plate.scad", units: "mm", values: { width: 80 }, constraints: { expectedBbox: [80, 40, 5], expectedVolumeMm3: { value: 16000, toleranceMm3: 1 } }, outputs: ["stl", "step"], expectedParentRevision: rev1 });
-if (!r2.result) throw new Error("r2 failed: " + JSON.stringify(r2.errors));
-const rev2 = r2.result.revisionId!;
+const rev2 = must("r2", r2).revisionId!;
 
 // 7. Malformed SCAD fails explicitly, preserves rev2
 const rMalformed = await cad.evalModel({ sourcePath: "malformed.scad", units: "mm" });
@@ -500,7 +514,7 @@ console.log(JSON.stringify({
       },
     });
     try {
-      expect(proc.status, proc.stderr).toBe(0);
+      expect(proc.status, proc.stdout + "\n" + proc.stderr).toBe(0);
       const data = JSON.parse(proc.stdout.trim());
       expect(data.r1.verdict).toBe("PASS");
       expect(data.r1.committed).toBe(true);
@@ -557,7 +571,7 @@ console.log(JSON.stringify({
         AGENTSCAD_OPENSCAD_BACKEND: "native",
       },
     });
-    expect(res.status, res.stderr).toBe(0);
+    expect(res.status, res.stdout + "\n" + res.stderr).toBe(0);
     const parsed = JSON.parse(res.stdout) as { operation: string; result: ModelEvalResult };
     expect(parsed.operation).toBe("model.eval");
     expect(parsed.result.verdict).toBe("PASS");

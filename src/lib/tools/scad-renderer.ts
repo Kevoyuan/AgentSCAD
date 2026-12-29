@@ -60,7 +60,9 @@ export interface ScadExecutionOptions {
 
 
 /** Native OpenSCAD is external; serverless uses the reviewed child-process WASM runtime. */
-const OPENSCAD_BIN = process.env.OPENSCAD_BIN || "openscad";
+function currentOpenScadBin(): string {
+  return process.env.OPENSCAD_BIN?.trim() || "openscad";
+}
 /**
  * A job validates every part and then renders every part, so the working set is
  * the part count, not one file. The old capacity of two thrashed as soon as an
@@ -200,7 +202,7 @@ async function execNativeOpenScad(
   const startedAt = Date.now();
   try {
     options.signal?.throwIfAborted();
-    const pending = execFileAsync(OPENSCAD_BIN, args, {
+    const pending = execFileAsync(currentOpenScadBin(), args, {
       env: await buildOpenScadExecEnv(),
       timeout: timeoutMs,
       signal: options.signal,
@@ -219,37 +221,43 @@ async function execNativeOpenScad(
   }
 }
 
-let nativeCsgSupportValue: boolean | null = null;
-let nativeCsgSupport: Promise<boolean> | null = null;
+const nativeCsgSupportCache = new Map<string, boolean>();
+const nativeCsgSupportPending = new Map<string, Promise<boolean>>();
 
-/** Probe once per process: OpenSCAD 2021.01 has no --backend option. */
+/** Probe once per executable path: OpenSCAD 2021.01 has no --backend option. */
 async function nativeSupportsCsgBackend(signal?: AbortSignal): Promise<boolean> {
   signal?.throwIfAborted();
-  if (nativeCsgSupportValue !== null) return nativeCsgSupportValue;
-  if (!nativeCsgSupport) {
-    nativeCsgSupport = (async () => {
+  const bin = currentOpenScadBin();
+  const cached = nativeCsgSupportCache.get(bin);
+  if (cached !== undefined) return cached;
+  let pending = nativeCsgSupportPending.get(bin);
+  if (!pending) {
+    pending = (async () => {
       try {
         const env = await buildOpenScadExecEnv();
-        const { stdout, stderr } = await execFileAsync(OPENSCAD_BIN, ["--help"], {
+        const { stdout, stderr } = await execFileAsync(bin, ["--help"], {
           timeout: 5000,
           env,
           signal,
         });
-        nativeCsgSupportValue = `${stdout}\n${stderr}`.includes("--backend");
-        return nativeCsgSupportValue;
+        const supported = `${stdout}\n${stderr}`.includes("--backend");
+        nativeCsgSupportCache.set(bin, supported);
+        return supported;
       } catch (error) {
         if (signal?.aborted) {
           throw error;
         }
         const value = error as { stdout?: string; stderr?: string };
-        nativeCsgSupportValue = `${value.stdout ?? ""}\n${value.stderr ?? ""}`.includes("--backend");
-        return nativeCsgSupportValue;
+        const supported = `${value.stdout ?? ""}\n${value.stderr ?? ""}`.includes("--backend");
+        nativeCsgSupportCache.set(bin, supported);
+        return supported;
       } finally {
-        nativeCsgSupport = null;
+        nativeCsgSupportPending.delete(bin);
       }
     })();
+    nativeCsgSupportPending.set(bin, pending);
   }
-  const supported = await nativeCsgSupport;
+  const supported = await pending;
   signal?.throwIfAborted();
   return supported;
 }
