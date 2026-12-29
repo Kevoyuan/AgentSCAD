@@ -6,12 +6,16 @@ import {
   type AgentScadErrorCode, type ArtifactRef, type OperationContext, type OperationInput,
 } from "../contracts";
 import {
-  drawingGenerationSpecV1, drawingProjectionResult, type DrawingGenerateResult, type DrawingGenerationSpecV1,
+  defaultDrawingBranding, drawingGenerationSpec, drawingGenerationSpecV2, drawingProjectionResult,
+  type DrawingGenerateResult, type DrawingGenerationSpec,
 } from "../contracts/drawing-generate";
 import type { OperationOutcome } from "../handler";
 import { sha256Of } from "../workspace/files";
 import { isInside, resolveWorkspace, resolveWorkspacePath, workspaceRelative } from "../workspace/paths";
 import { runDrawingWorker } from "./cad-python";
+import { renderDrawingDxf } from "./drawing-dxf";
+import { renderDrawingPdf } from "./drawing-pdf";
+import { verifyDrawing, type DrawingHashes } from "./drawing-verify";
 import { buildDrawingEvidence, layoutViews, renderDrawingSvg, renderReviewPng } from "./drawing-sheet";
 
 function refuse(message: string, code: AgentScadErrorCode = "INVALID_INPUT"): never {
@@ -66,16 +70,16 @@ async function snapshot(ctx: OperationContext, input: string, kind: "step" | "js
   }
 }
 
-function parseSpec(bytes: Buffer): DrawingGenerationSpecV1 {
+function parseSpec(bytes: Buffer): DrawingGenerationSpec {
   try {
-    return drawingGenerationSpecV1.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+    return drawingGenerationSpec.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof TypeError) refuse("Expected UTF-8 drawing spec JSON.");
     throw error;
   }
 }
 
-function validateProjection(raw: unknown, spec: DrawingGenerationSpecV1) {
+function validateProjection(raw: unknown, spec: DrawingGenerationSpec) {
   if (raw && typeof raw === "object" && "error" in raw && "stage" in raw && typeof raw.error === "string") {
     refuse(raw.error.slice(0, 1000), raw.stage === "input" ? "INVALID_INPUT" : "GEOMETRY_VALIDATION_FAILED");
   }
@@ -86,6 +90,31 @@ function validateProjection(raw: unknown, spec: DrawingGenerationSpecV1) {
       || (!spec.allowDiscretizedFallback && v.projectionMethod !== "exact_hlr")
       || (!spec.includeHiddenLines && v.primitives.some(p => p.layer === "hidden")))) {
     refuse("Invalid or mismatched drawing worker result.", "CHECKER_FAILED");
+  }
+  const { dimensions, centers, features, section } = parsed.data;
+  const v2 = spec.schemaVersion === "drawing-spec/2" ? spec : undefined;
+  const enabled = !!v2 && v2.dimensioning.mode !== "none";
+  const cut = v2?.sectionView;
+  const ids = new Map(features?.map(f => [f.id, f]));
+  const datum = v2?.dimensioning.datumOriginMm;
+  if (!!dimensions !== enabled || !!features !== enabled || !!centers !== enabled
+    || ids.size !== (features?.length ?? 0)
+    || (dimensions && v2 && (dimensions.length > v2.dimensioning.maxDimensions
+      || new Set(dimensions.map(d => d.id)).size !== dimensions.length
+      || dimensions.some(d => {
+        const f = ids.get(d.anchor.featureId);
+        return d.anchor.sourceSha256 !== spec.sourceSha256 || !f
+          || f.kind !== (d.kind === "location" ? "bore" : d.kind)
+          || (d.kind !== "location" && d.kind !== "step" && d.nominalValue !== f.nominalValue)
+          || d.anchor.datumMode !== (datum ? "declared" : "part-min-corner")
+          || d.anchor.datumOriginMm.some((n, i) => n !== (datum ?? parsed.data.modelBoundsMm.min)[i])
+          || !spec.requestedViews.includes(d.preferredView) || v2.dimensioning.excludeIds?.includes(d.id);
+      })))
+    || centers?.some(c => !ids.has(c.featureId) || !spec.requestedViews.includes(c.view))
+    || !!cut !== !!section || (cut && section && (cut.label !== section.label
+      || cut.keepSide !== section.keepSide || cut.planeAxis !== section.planeAxis
+      || cut.positionMm !== section.positionMm || cut.parentView !== section.parentView))) {
+    refuse("Invalid or mismatched drawing measurements or section.", "CHECKER_FAILED");
   }
   return parsed.data;
 }
@@ -99,11 +128,14 @@ async function sameDirectory(ctx: OperationContext, dir: string, original: Stats
 async function publish(ctx: OperationContext, stage: string, output: string, files: Map<string, Buffer>) {
   const artifacts: ArtifactRef[] = [];
   for (const [name, bytes] of files) {
-    await fs.writeFile(path.join(stage, name), bytes, { flag: "wx" });
+    const staged = path.join(stage, name);
+    if (name === "evidence.json") await fs.writeFile(staged, bytes, { flag: "wx" });
+    else if (!(await fs.readFile(staged)).equals(bytes)) refuse("Drawing artifact changed.", "CONFLICT");
     artifacts.push({
       type: name, path: await workspaceRelative(ctx, path.join(output, name)),
       bytes: bytes.length, sha256: sha256Of(bytes),
-      contentType: name.endsWith(".json") ? "application/json" : name.endsWith(".svg") ? "image/svg+xml" : "image/png",
+      contentType: name.endsWith(".json") ? "application/json" : name.endsWith(".svg") ? "image/svg+xml"
+        : name.endsWith(".pdf") ? "application/pdf" : name.endsWith(".dxf") ? "image/vnd.dxf" : "image/png",
     });
   }
   throwIfAborted(ctx);
@@ -133,7 +165,8 @@ async function publish(ctx: OperationContext, stage: string, output: string, fil
 export async function drawingGenerateHandler(
   input: OperationInput<"drawing.generate">, ctx: OperationContext,
 ): Promise<OperationOutcome<DrawingGenerateResult | null>> {
-  let phase: "input" | "projection" | "layout" | "output" = "input";
+  let phase: "input" | "projection" | "dimensions" | "layout" | "output"
+    | "geometry-dimensions" | "export-pdf" | "export-dxf" = "input";
   let stage: string | undefined;
   let stageStat: Stats | undefined;
   try {
@@ -141,7 +174,31 @@ export async function drawingGenerateHandler(
     const output = await checkedPath(ctx, input.outputDirectory, true);
     const source = await snapshot(ctx, input.path, "step");
     const specFile = input.specPath ? await snapshot(ctx, input.specPath, "json") : undefined;
-    const spec = specFile ? parseSpec(specFile.data) : drawingGenerationSpecV1.parse(input.spec);
+    const autoOptions = input.autoOptions;
+    const spec = specFile
+      ? parseSpec(specFile.data)
+      : input.auto === true
+        ? drawingGenerationSpecV2.parse({
+          schemaVersion: "drawing-spec/2",
+          sourceSha256: source.hash,
+          unit: "mm",
+          sheet: {
+            size: autoOptions?.sheetSize ?? "auto",
+            orientation: autoOptions?.sheetOrientation ?? "landscape",
+          },
+          projectionConvention: autoOptions?.projectionConvention ?? "third-angle",
+          frontViewDirection: [0, -1, 0],
+          upDirection: [0, 0, 1],
+          requestedViews: ["front", "top", "right", "iso"],
+          scale: "auto",
+          dimensioning: { mode: "auto" },
+          branding: {
+            enabled: autoOptions?.brandingEnabled ?? true,
+            text: defaultDrawingBranding.text,
+          },
+          formats: autoOptions?.formats ?? ["svg"],
+        })
+        : drawingGenerationSpec.parse(input.spec);
     const json = JSON.stringify(spec);
     const specSha256 = specFile?.hash ?? sha256Of(json);
     if (spec.sourceSha256 !== source.hash) refuse("Spec sourceSha256 does not match the input STEP SHA-256.");
@@ -157,6 +214,7 @@ export async function drawingGenerateHandler(
     phase = "projection";
     const raw = await runDrawingWorker([stepPath, specPath], ctx);
     if (raw && typeof raw === "object" && "stage" in raw && raw.stage === "input") phase = "input";
+    if (raw && typeof raw === "object" && "stage" in raw && raw.stage === "dimensions") phase = "dimensions";
     const projection = validateProjection(raw, spec);
     phase = "layout";
     const sheet = layoutViews(spec, projection, specSha256);
@@ -166,10 +224,29 @@ export async function drawingGenerateHandler(
     const files = new Map<string, Buffer>([["sheet.svg", Buffer.from(svg)], ["sheet.json", Buffer.from(sheetJson)]]);
     const png = input.previewPng || spec.formats.includes("png") ? await renderReviewPng(svg) : undefined;
     if (png) files.set("sheet.png", png);
-    const report = buildDrawingEvidence(sheet, projection, {
+    const hashes: DrawingHashes = {
       sheetSvgSha256: sha256Of(svg), sheetJsonSha256: sha256Of(sheetJson),
       ...(png ? { sheetPngSha256: sha256Of(png) } : {}),
-    });
+    };
+    const v2 = spec.schemaVersion === "drawing-spec/2";
+    if (v2 && spec.formats.includes("pdf")) {
+      phase = "export-pdf";
+      const pdf = renderDrawingPdf(sheet);
+      files.set("sheet.pdf", pdf);
+      hashes.sheetPdfSha256 = sha256Of(pdf);
+    }
+    if (v2 && spec.formats.includes("dxf")) {
+      phase = "export-dxf";
+      const dxf = renderDrawingDxf(sheet);
+      files.set("sheet.dxf", dxf);
+      hashes.sheetDxfSha256 = sha256Of(dxf);
+    }
+    phase = "output";
+    for (const [name, bytes] of files) await fs.writeFile(path.join(stage, name), bytes, { flag: "wx" });
+    phase = "geometry-dimensions";
+    const readback = v2 ? await verifyDrawing(stage, hashes, ctx) : undefined;
+    const report = buildDrawingEvidence(sheet, projection, hashes, readback);
+    if (input.auto === true) files.set("spec.json", Buffer.from(json));
     files.set("evidence.json", Buffer.from(JSON.stringify(report, null, 2) + "\n"));
     phase = "input";
     const unchanged = (a: typeof source, b: typeof source) =>
@@ -194,7 +271,7 @@ export async function drawingGenerateHandler(
     if (["MISSING_DEPENDENCY", "TIMEOUT", "CANCELLED"].includes(failure.code)) throw failure;
     return {
       result: null, errors: [failure.toShape()], llmCalls: 0,
-      evidence: [{ id: "drawing:" + phase, status: failure.code === "CHECKER_FAILED" ? "ERROR" : "FAIL",
+      evidence: [{ id: "drawing:" + (failure.details?.drawingCheck ?? phase), status: failure.code === "CHECKER_FAILED" ? "ERROR" : "FAIL",
         scope: failure.message }],
     };
   } finally {

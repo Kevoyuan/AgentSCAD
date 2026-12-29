@@ -35,7 +35,7 @@ model context. The tool counts below were measured through a real MCP client.
 | `verification` | 18 | core + inspect, validate, export, drawing inspect, drawing extrude + the eight assembly tools |
 | `agent` | 28 | core + knowledge (skill, case, memory) + job, version and evidence tools |
 | `full` | 52 | All shared tools |
-| `cad-import` (local stdio only) | 13 | Core, drawing inspection and extrusion, image interpretation and build, STEP inspection, comparison, verification and editing |
+| `cad-import` (local stdio only) | 14 | Core, drawing inspection and extrusion, image interpretation and build, drawing generation, STEP inspection, comparison, verification and editing |
 
 Shared profiles live in `src/mcp/tools.ts` (`PROFILES`). The `full` list is
 `Object.keys(TOOL_NAMES)`. `job.edit`, `job.process`, `version.get`, `outcome.accept` and
@@ -53,6 +53,7 @@ bun src/mcp/server.ts --workspace "$PWD" --profile cad-import
 |---|---|---|
 | Read dimensions with vision | `cad_drawing_interpret` | `{"path":"plate.png","hint":"Dimensions in mm"}` |
 | Build from a trusted image | `cad_drawing_build` | `{"path":"plate.png","sourcePath":"plate.scad","constraints":{"size":[50,30,5]},"outputDirectory":"plate-build"}` |
+| Generate an engineering drawing offline | `cad_drawing_generate` | `{"path":"plate.step","auto":true,"autoOptions":{"formats":["svg","png","pdf","dxf"]},"outputDirectory":"plate-drawing"}` |
 | Inspect a STEP solid offline | `cad_step_inspect` | `{"path":"part.step"}` |
 | Compare two STEP files read-only | `cad_step_compare` | `{"sourcePath":"input.step","candidatePath":"candidate.step"}` |
 | Verify a candidate STEP against confirmed requirements | `cad_step_verify` | `{"sourcePath":"input.step","candidatePath":"candidate.step","specPath":"requirements.json"}` |
@@ -62,7 +63,7 @@ bun src/mcp/server.ts --workspace "$PWD" --profile cad-import
 Pass `spec` or `specPath` to interpret locally. Supply `source` or `sourcePath` to build locally. Without these inputs the image may be sent to a provider. Build executes OpenSCAD.
 STEP editing is offline by default. Use a source-bound typed plan. For declarative one-bore selection, see [the selector protocol](../../bench/cadgenbench/README.md#declarative-source-bound-bore-selector); pass the same plan to inspect first, then edit. For multiple distinct targets pass `composeStraightThroughBoreEdits` with an exact count per action; [compound protocol](../../bench/cadgenbench/README.md#atomic-compound-bore-editing). For axis-aligned single-wire planar caps and mixed independent plane/bore actions, use `selectPlanarFace` or `composeStepEdits` ([protocol](../../bench/cadgenbench/README.md#declarative-planar-caps-and-mixed-atomic-edits)). For isolated straight capsule through-slots, use `selectThroughSlot` ([protocol](../../bench/cadgenbench/README.md#measured-straight-through-slot-resizing)). Certified slot actions (family=slot, expectedCount=1) can also join a disjoint mixed plan; unresolved non-slot walls still require clarification. Confirm ambiguous measured matches rather than guessing. Set `vision:true` only to allow sending views and dimensions.
 Use fresh output directories and inspect `summary.json` and the exported `model.step` before relying on dimensions.
-The six import/verification tools are exclusive to this local profile (`cad-import` and `cad-import-thin`). Neither `full` nor remote MCP exposes them. `cad_step_compare` and `cad_step_verify` are read-only, idempotent, zero-LLM, and never execute arbitrary scripts.
+The seven import/verification/drawing-generation tools are exclusive to this local profile (`cad-import` and `cad-import-thin`). Neither `full` nor remote MCP exposes them. `cad_step_compare` and `cad_step_verify` are read-only, idempotent, zero-LLM, and never execute arbitrary scripts. `cad_drawing_generate` outputs SVG and optional PNG/PDF/DXF plus `sheet.json`, `evidence.json`, and `spec.json` (when `auto: true`). DXF exports AC1015 mm editable vector entities (`LINE`/`CIRCLE`/`ARC`/`LWPOLYLINE`/`TEXT`, `ezdxf` audit 0); associative `DIMENSION` entities and native `DWG` are not supported. Standards compliance remains `NOT_RUN`.
 
 ## Tools
 

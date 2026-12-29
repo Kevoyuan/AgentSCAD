@@ -17,10 +17,15 @@ export function resolveStepRuntimeScript(name: string) {
 }
 
 export async function runDrawingWorker(args: string[], ctx: Pick<OperationContext, "signal" | "timeoutMs" | "env">): Promise<unknown> {
+  return runDrawingScript("drawing_generate.py", args, ctx);
+}
+
+export async function runDrawingScript(name: "drawing_generate.py" | "drawing_verify.py",
+  args: string[], ctx: Pick<OperationContext, "signal" | "timeoutMs" | "env">): Promise<unknown> {
   const env = { ...process.env, ...ctx.env };
-  const script = resolveStepRuntimeScript("drawing_generate.py");
+  const script = resolveStepRuntimeScript(name);
   await access(script).catch(cause => {
-    throw new AgentScadError({ code: "MISSING_DEPENDENCY", stage: "runtime", message: "Missing drawing_generate.py.", cause });
+    throw new AgentScadError({ code: "MISSING_DEPENDENCY", stage: "runtime", message: "Missing " + name + ".", cause });
   });
   const timeout = Math.min(ctx.timeoutMs ?? 120_000, 120_000);
   let stdout: string;
@@ -33,7 +38,7 @@ export async function runDrawingWorker(args: string[], ctx: Pick<OperationContex
     const e = cause as NodeJS.ErrnoException & { stderr?: string; killed?: boolean };
     if (["ENOENT", "EACCES"].includes(e.code ?? "") || /ImportError|ModuleNotFoundError/.test(e.stderr ?? "")) {
       throw new AgentScadError({ code: "MISSING_DEPENDENCY", stage: "runtime", recoverable: true, cause,
-        message: "Drawing requires CAD Python with build123d and OCP.HLRBRep. Check AGENTSCAD_CAD_PYTHON." });
+        message: "Drawing requires CAD Python with build123d and OCP.HLRBRep, plus ezdxf for DXF. Check AGENTSCAD_CAD_PYTHON." });
     }
     const expired = e.killed && e.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
     throw new AgentScadError({ code: expired ? "TIMEOUT" : "CHECKER_FAILED", stage: "drawing", cause,

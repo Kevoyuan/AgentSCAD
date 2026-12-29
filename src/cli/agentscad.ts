@@ -36,6 +36,8 @@ const BOOLEAN_FLAGS = new Set([
   "no-repair",
   "no-preview",
   "preview-png",
+  "auto",
+  "no-branding",
   "no-hidden",
   "material-self-check",
   "circular-transitions",
@@ -458,13 +460,52 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
       const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude | diff | generate)");
       if (sub === "generate") {
         if (has(args, "overwrite")) throw new UsageError("drawing generate refuses --overwrite. Choose a new directory.");
-        if (args.positionals.length !== 3 || flagList(args, "spec").length !== 1 || flagList(args, "out").length !== 1) {
-          throw new UsageError("Use drawing generate <file.step> --spec <drawing.json> --out <new-dir>.");
+        const specCount = flagList(args, "spec").length;
+        const isAuto = has(args, "auto");
+        if (args.positionals.length !== 3 || flagList(args, "out").length !== 1
+          || Number(specCount === 1) + Number(isAuto) !== 1 || specCount > 1) {
+          throw new UsageError("Use drawing generate <file.step> (--spec <drawing.json> | --auto) --out <new-dir>.");
+        }
+        const formatsRaw = flag(args, "formats");
+        const convention = flag(args, "convention");
+        const sheet = flag(args, "sheet");
+        const noBranding = has(args, "no-branding");
+        if (!isAuto && (formatsRaw !== undefined || convention !== undefined || sheet !== undefined || noBranding)) {
+          throw new UsageError("Options --formats, --convention, --sheet and --no-branding require --auto.");
+        }
+        const autoOptions: Record<string, unknown> = {};
+        if (isAuto) {
+          if (formatsRaw !== undefined) {
+            const formats = formatsRaw.split(",").map(f => f.trim()).filter(Boolean);
+            if (!formats.length || formats.some(f => !["svg", "png", "pdf", "dxf"].includes(f))) {
+              throw new UsageError("--formats expects a comma-separated list of svg, png, pdf, dxf.");
+            }
+            autoOptions.formats = formats;
+          }
+          if (convention !== undefined) {
+            if (convention !== "first-angle" && convention !== "third-angle") {
+              throw new UsageError("--convention expects first-angle or third-angle.");
+            }
+            autoOptions.projectionConvention = convention;
+          }
+          if (sheet !== undefined) {
+            if (sheet !== "A4" && sheet !== "A3" && sheet !== "auto") {
+              throw new UsageError("--sheet expects A4, A3 or auto.");
+            }
+            autoOptions.sheetSize = sheet;
+          }
+          if (noBranding) autoOptions.brandingEnabled = false;
         }
         return {
           operation: "drawing.generate",
-          input: { path: args.positionals[2], specPath: flag(args, "spec"), outputDirectory: flag(args, "out"),
-            ...(has(args, "preview-png") ? { previewPng: true } : {}) },
+          input: {
+            path: args.positionals[2],
+            ...(isAuto
+              ? { auto: true, ...(Object.keys(autoOptions).length ? { autoOptions } : {}) }
+              : { specPath: flag(args, "spec") }),
+            outputDirectory: flag(args, "out"),
+            ...(has(args, "preview-png") ? { previewPng: true } : {}),
+          },
         };
       }
       if (sub === "diff") {

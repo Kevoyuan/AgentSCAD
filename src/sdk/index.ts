@@ -7,6 +7,12 @@ import {
   type OperationInput,
   type OperationName,
 } from "@/lib/core/contracts";
+import type {
+  DrawingGenerateResult,
+  DrawingGenerationSpec,
+  DrawingGenerationSpecV1,
+  DrawingGenerationSpecV2,
+} from "@/lib/core/contracts/drawing-generate";
 import { runOperation, type RunOperationOptions } from "@/lib/core/run-operation";
 // Result types are imported as types only: the SDK must not pull the assembly
 // checkers, the knowledge corpus or the renderer into its import graph.
@@ -170,6 +176,7 @@ export interface AgentSCAD {
   ): Promise<AgentScadResponse<AssemblyToolAccessResult>>;
 
   buildDrawing(input: OperationInput<"drawing.build">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
+  generateDrawing(input: OperationInput<"drawing.generate">, options?: CallOptions): Promise<AgentScadResponse<DrawingGenerateResult>>;
   inspectStep(input: OperationInput<"step.inspect">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
   compareStep(input: OperationInput<"step.compare">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
   verifyStep(input: OperationInput<"step.verify">, options?: CallOptions): Promise<AgentScadResponse<Record<string, unknown>>>;
@@ -302,6 +309,7 @@ export function createAgentSCAD(options: AgentSCADOptions = {}): AgentSCAD {
     checkToolAccess: (input, callOptions) => call<AssemblyToolAccessResult>("assembly.toolAccess", input, callOptions),
 
     buildDrawing: (input, callOptions) => call<Record<string, unknown>>("drawing.build", input, callOptions),
+    generateDrawing: (input, callOptions) => call<DrawingGenerateResult>("drawing.generate", input, callOptions),
     inspectStep: (input, callOptions) => call<Record<string, unknown>>("step.inspect", input, callOptions),
     compareStep: (input, callOptions) => call<Record<string, unknown>>("step.compare", input, callOptions),
     verifyStep: (input, callOptions) => call<Record<string, unknown>>("step.verify", input, callOptions),
@@ -366,6 +374,10 @@ export type {
   CompileResult,
   DrawingDiffResult,
   DrawingExtrudeResult,
+  DrawingGenerateResult,
+  DrawingGenerationSpec,
+  DrawingGenerationSpecV1,
+  DrawingGenerationSpecV2,
   DrawingInspectResult,
   DrawingInterpretResult,
   ExportResult,

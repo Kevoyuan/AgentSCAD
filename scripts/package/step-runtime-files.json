@@ -12,6 +12,7 @@
   "defeature_extend.py",
   "drawing_dimensions.py",
   "drawing_generate.py",
+  "drawing_verify.py",
   "edit.py",
   "extreme_graft.py",
   "fill_through_bore.py",
