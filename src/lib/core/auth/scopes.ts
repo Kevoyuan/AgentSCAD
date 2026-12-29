@@ -51,6 +51,9 @@ export const OPERATION_SCOPES: Record<OperationName, readonly Scope[]> = {
   "parameters.extract": ["cad:read"],
   "parameters.update": ["cad:write"],
   "rebuild": ["cad:render", "cad:write"],
+  "model.eval": ["cad:render", "cad:validate", "cad:write"],
+  "model.evidence": ["cad:read"],
+  "model.rollback": ["cad:write"],
   "export": ["cad:export"],
 
   "assembly.inspect": ["cad:read"],

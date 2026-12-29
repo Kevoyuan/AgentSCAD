@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { drawingGenerateInput } from "./drawing-generate";
+import { modelEvalInput, modelEvidenceInput, modelRollbackInput } from "./model-eval";
 import { AgentScadError } from "./errors";
 import type { CapabilityGroup, CapabilityInterfaces } from "./capabilities";
 
@@ -698,6 +699,9 @@ const schemas = {
     overwrite: z.boolean().optional().describe("Replace existing artifacts with the same name."),
     timeoutMs: timeoutMs.optional(),
   }),
+  "model.eval": modelEvalInput,
+  "model.evidence": modelEvidenceInput,
+  "model.rollback": modelRollbackInput,
   "export": withSource({
     formats: z.array(exportFormats).min(1).max(6),
     outputDirectory: filePath,
@@ -1044,6 +1048,22 @@ const meta: Record<OperationName, Meta> = {
     group: "direct",
     summary: "Apply parameters and render the result.",
     limitations: ["An artifact that already exists is never replaced unless overwrite is true."],
+  },
+  "model.eval": {
+    group: "direct",
+    summary: "One-call edit, render, inspect, validate, export, delta and conditional commit (model-eval/1).",
+    limitations: [
+      "Promotes accepted workspace state only when all required checks PASS.",
+      "Does not prove manufacturability or analytic B-rep equivalence; use step.verify for STEP.",
+    ],
+  },
+  "model.evidence": {
+    group: "direct",
+    summary: "Read the full immutable evidence manifest for an accepted or specified model revision.",
+  },
+  "model.rollback": {
+    group: "direct",
+    summary: "Atomically restore a prior committed model revision (metadata and geometry).",
   },
   "export": {
     group: "direct",

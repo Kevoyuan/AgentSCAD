@@ -59,6 +59,12 @@ const BOOLEAN_FLAGS = new Set([
   "once",
   "open",
   "no-bridge",
+  "no-commit",
+  "no-cache",
+  "no-strict",
+  "include-source",
+  "require-watertight",
+  "allow-open",
 ]);
 
 class UsageError extends Error {}
@@ -392,6 +398,93 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           ...(has(args, "overwrite") ? { overwrite: true } : {}),
         },
       };
+    case "model": {
+      const sub = requirePositional(args, 1, "a subcommand (eval | evidence | rollback)");
+      if (sub === "evidence") {
+        return {
+          operation: "model.evidence",
+          input: {
+            ...(args.positionals[2] ? { revisionId: args.positionals[2] } : {}),
+            ...(has(args, "include-source") ? { includeSource: true } : {}),
+          },
+        };
+      }
+      if (sub === "rollback") {
+        const revisionId = requirePositional(args, 2, "a revision id");
+        return {
+          operation: "model.rollback",
+          input: {
+            revisionId,
+            ...(flag(args, "expected-current") !== undefined
+              ? { expectedCurrentRevision: flag(args, "expected-current") === "null" ? null : flag(args, "expected-current") }
+              : {}),
+          },
+        };
+      }
+      if (sub === "eval") {
+        const source = sourceInput(args, 2);
+        const outputs = flagList(args, "out-format")
+          .flatMap((entry) => entry.split(","))
+          .map((item) => item.trim())
+          .filter(Boolean);
+        const constraints: Record<string, unknown> = {};
+        const bbox = numberList(flag(args, "bbox"), "--bbox");
+        if (bbox) constraints.expectedBbox = bbox;
+        const bboxTol = numberFlag(args, "bbox-tol");
+        if (bboxTol !== undefined) constraints.bboxToleranceMm = bboxTol;
+        const holes = numberFlag(args, "holes");
+        if (holes !== undefined) constraints.expectedThroughHoles = holes;
+        const components = numberFlag(args, "components");
+        if (components !== undefined) constraints.expectedComponentCount = components;
+        if (has(args, "allow-multiple")) constraints.allowMultipleComponents = true;
+        if (has(args, "allow-open")) constraints.requireWatertight = false;
+        if (has(args, "require-watertight")) constraints.requireWatertight = true;
+        const volume = numberFlag(args, "volume");
+        const volumeTol = numberFlag(args, "volume-tol");
+        if (volume !== undefined || volumeTol !== undefined) {
+          if (volume === undefined || volumeTol === undefined) {
+            throw new UsageError("--volume and --volume-tol must be provided together.");
+          }
+          constraints.expectedVolumeMm3 = { value: volume, toleranceMm3: volumeTol };
+        }
+        const minWall = numberFlag(args, "min-wall");
+        if (minWall !== undefined) constraints.minWallThicknessMm = minWall;
+        const maxDim = numberFlag(args, "max-dim");
+        if (maxDim !== undefined) constraints.maxDimensionMm = maxDim;
+        const expectedParent = flag(args, "expected-parent");
+        const closed = flag(args, "step-closed-solids");
+        const detail = flag(args, "detail");
+        if (detail !== undefined && detail !== "compact" && detail !== "full") {
+          throw new UsageError("--detail must be compact or full.");
+        }
+        const units = flag(args, "units") ?? "mm";
+        const evalBackend = flag(args, "backend") ?? "auto";
+        return {
+          operation: "model.eval",
+          input: {
+            ...source,
+            units,
+            ...(flagList(args, "set").length > 0 ? { values: keyValues(flagList(args, "set"), "--set") } : {}),
+            ...(Object.keys(constraints).length > 0 ? { constraints } : {}),
+            ...(outputs.length > 0 ? { outputs } : {}),
+            backend: evalBackend,
+            strict: !has(args, "no-strict") || has(args, "strict"),
+            ...(has(args, "no-commit") ? { commit: false } : {}),
+            ...(has(args, "no-cache") ? { reuseCache: false } : {}),
+            ...(expectedParent !== undefined
+              ? { expectedParentRevision: expectedParent === "null" ? null : expectedParent }
+              : {}),
+            ...(detail ? { detail } : {}),
+            ...(flag(args, "name") ? { basename: flag(args, "name") } : {}),
+            ...(flag(args, "step-schema") ? { stepSchema: flag(args, "step-schema") } : {}),
+            ...(closed === undefined ? {} : { stepClosedSolids: closed === "any" ? closed : numberFlag(args, "step-closed-solids") }),
+            ...(flag(args, "product-name") ? { productName: flag(args, "product-name") } : {}),
+            ...(numberFlag(args, "timeout") === undefined ? {} : { timeoutMs: numberFlag(args, "timeout") }),
+          },
+        };
+      }
+      throw new UsageError("Unknown subcommand: model " + sub + ". Choose eval, evidence or rollback.");
+    }
     case "step": {
       const sub = args.positionals[1];
       if (sub === "compare") {

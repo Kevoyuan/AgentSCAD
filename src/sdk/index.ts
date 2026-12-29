@@ -4,6 +4,9 @@ import {
   type AgentScadResponse,
   type CapabilitiesReport,
   type ExitCode,
+  type ModelEvalResult,
+  type ModelEvidenceResult,
+  type ModelRollbackResult,
   type OperationInput,
   type OperationName,
 } from "@/lib/core/contracts";
@@ -139,6 +142,9 @@ export interface AgentSCAD {
     options?: CallOptions,
   ): Promise<AgentScadResponse<UpdateParametersResult>>;
   rebuild(input: OperationInput<"rebuild">, options?: CallOptions): Promise<AgentScadResponse<RebuildResult>>;
+  evalModel(input: OperationInput<"model.eval">, options?: CallOptions): Promise<AgentScadResponse<ModelEvalResult>>;
+  getModelEvidence(input?: OperationInput<"model.evidence">, options?: CallOptions): Promise<AgentScadResponse<ModelEvidenceResult>>;
+  rollbackModel(input: OperationInput<"model.rollback">, options?: CallOptions): Promise<AgentScadResponse<ModelRollbackResult>>;
   exportArtifacts(input: OperationInput<"export">, options?: CallOptions): Promise<AgentScadResponse<ExportResult>>;
 
   // Assembly: deterministic checkers over supplied STL meshes
@@ -299,6 +305,9 @@ export function createAgentSCAD(options: AgentSCADOptions = {}): AgentSCAD {
     extractParameters: (input, callOptions) => call<ExtractParametersResult>("parameters.extract", input, callOptions),
     updateParameters: (input, callOptions) => call<UpdateParametersResult>("parameters.update", input, callOptions),
     rebuild: (input, callOptions) => call<RebuildResult>("rebuild", input, callOptions),
+    evalModel: (input, callOptions) => call<ModelEvalResult>("model.eval", input, callOptions),
+    getModelEvidence: (input, callOptions) => call<ModelEvidenceResult>("model.evidence", input ?? {}, callOptions),
+    rollbackModel: (input, callOptions) => call<ModelRollbackResult>("model.rollback", input, callOptions),
     exportArtifacts: (input, callOptions) => call<ExportResult>("export", input, callOptions),
 
     inspectAssembly: (input, callOptions) => call<AssemblyInspectResult>("assembly.inspect", input, callOptions),
@@ -390,6 +399,9 @@ export type {
   MemoryExportResult,
   MemoryImportResult,
   MemoryListResult,
+  ModelEvalResult,
+  ModelEvidenceResult,
+  ModelRollbackResult,
   PreviewResult,
   RebuildResult,
   RenderResult,
