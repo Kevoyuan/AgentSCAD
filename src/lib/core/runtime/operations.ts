@@ -13,6 +13,7 @@ import {
 import type { OperationOutcome } from "@/lib/core/handler";
 import { STEP_WRITER_VERSION } from "@/lib/core/step";
 import { buildCapabilityReport, openscadAvailable } from "@/lib/core/capability-report";
+import { resolveCadPython } from "@/lib/core/direct/cad-python";
 import { probeRuntime } from "./probe";
 
 /**
@@ -57,8 +58,16 @@ export async function doctorHandler(
   _input: OperationInput<"doctor">,
   ctx: OperationContext,
 ): Promise<OperationOutcome<DoctorResult>> {
-  const runtime = await probeRuntime(probeEnv(ctx));
+  const env = probeEnv(ctx);
+  const runtime = await probeRuntime(env);
+  const cadPythonPath = resolveCadPython(env);
+  const cadPythonPresent = await fs.access(cadPythonPath).then(() => true, () => false);
   const checks: DoctorCheck[] = [
+    check(
+      "direct-stl-tx",
+      true,
+      "Offline STL inspect/validate, model.evidence, and model.rollback require no OpenSCAD, Python/OCCT, DB, or provider.",
+    ),
     check(
       "openscad-backend",
       openscadAvailable(runtime),
@@ -67,7 +76,19 @@ export async function doctorHandler(
         (runtime.selectedBackend === "native"
           ? " (" + (runtime.nativeOpenSCAD.version ?? "unknown version") + ")"
           : ""),
-      openscadAvailable(runtime) ? undefined : "Install OpenSCAD, or set OPENSCAD_BIN, or install the WASM runtime.",
+      openscadAvailable(runtime)
+        ? undefined
+        : "Required for compile/render/rebuild/export/model.eval. Install OpenSCAD, set OPENSCAD_BIN, or install the WASM runtime.",
+    ),
+    check(
+      "cad-python-occt",
+      cadPythonPresent,
+      cadPythonPresent
+        ? "CAD Python interpreter found at " + cadPythonPath + " (optional; set AGENTSCAD_PROBE_DRAWING=1 to verify OCCT HLR)."
+        : "CAD Python interpreter missing at " + cadPythonPath + ".",
+      cadPythonPresent
+        ? undefined
+        : "Optional for STEP inspect/compare/verify/edit and drawing.generate; basic direct STL and OpenSCAD ops do not need it.",
     ),
     check(
       "native-openscad",
