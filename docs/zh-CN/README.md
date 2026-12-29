@@ -246,6 +246,8 @@ agentscad step inspect modified/model.step --json
 | 用图纸和可选源码建模 | `agentscad drawing build --help` |
 | 拉伸 DXF 或 SVG 轮廓 | `agentscad drawing extrude --help` |
 | 离线测量 STEP 实体 | `agentscad step inspect --help` |
+| 以只读方式比较两个 STEP 文件 | `agentscad step compare --help` |
+| 按已确认的要求验证候选 STEP 文件 | `agentscad step verify --help` |
 | 用英文指令编辑 STEP 实体 | `agentscad step edit --help` |
 | 修改 OpenSCAD 参数 | `agentscad edit --help` |
 | 从 OpenSCAD 生成 STL 和 PNG | `agentscad render --help` |

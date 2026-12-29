@@ -74,6 +74,111 @@ const stepDirection = z.union([z.literal(-1), z.literal(1)]);
 const stepLength = length.max(100000);
 const stepVector = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
 const stepBox = z.tuple([stepVector, stepVector]);
+const stepSha256 = z.string().regex(/^[a-f0-9]{64}$/);
+const stepRequirementBase = {
+  id: z.string().trim().min(1).max(128),
+  description: z.string().trim().min(1).max(400).optional(),
+};
+const stepBoreRequirement = z.object({
+  ...stepRequirementBase,
+  kind: z.literal("bore"),
+  selector: z.lazy(() => straightBoreSelector),
+  sourceSelector: z.lazy(() => straightBoreSelector).optional(),
+  candidateOnly: z.boolean().optional(),
+  expectedDiameterMm: stepLength,
+  expectedStartMm: z.number().finite().optional(),
+  expectedEndMm: z.number().finite().optional(),
+  toleranceMm: length.max(10).optional(),
+}).strict();
+const stepPlanarBoundaryRequirement = z.object({
+  ...stepRequirementBase,
+  kind: z.literal("planarBoundary"),
+  selector: z.lazy(() => planarCapSelector),
+  sourceSelector: z.lazy(() => planarCapSelector).optional(),
+  candidateOnly: z.boolean().optional(),
+  expectedPositionMm: z.number().finite(),
+  expectedAreaMm2: length.max(1e10).optional(),
+  toleranceMm: length.max(10).optional(),
+}).strict();
+const stepProtectedRegionRequirement = z.object({
+  ...stepRequirementBase,
+  kind: z.literal("protectedRegion"),
+  regionBoxMm: stepBox.refine(
+    ([lo, hi]) => lo.every((value, i) => value < hi[i]),
+    "Protected region max bounds must strictly exceed min bounds on every axis.",
+  ),
+  requireExactExterior: z.boolean().optional(),
+  volumeToleranceMm3: length.max(100).optional(),
+}).strict();
+const stepProtectedFeatureRequirement = z.object({
+  ...stepRequirementBase,
+  kind: z.literal("protectedFeature"),
+  featureType: z.enum(["bore", "planarBoundary"]),
+  selector: z.union([z.lazy(() => straightBoreSelector), z.lazy(() => planarCapSelector)]),
+  toleranceMm: length.max(10).optional(),
+}).strict();
+const stepUnsupportedRequirement = z.object({
+  ...stepRequirementBase,
+  kind: z.literal("unsupported"),
+  description: z.string().trim().min(1).max(400),
+}).strict();
+export const stepVerificationRequirement = z.discriminatedUnion("kind", [
+  stepBoreRequirement,
+  stepPlanarBoundaryRequirement,
+  stepProtectedRegionRequirement,
+  stepProtectedFeatureRequirement,
+  stepUnsupportedRequirement,
+]);
+const stepPermittedBox = stepBox.refine(
+  ([lo, hi]) => lo.every((value, i) => value < hi[i]),
+  "Permitted change box max bounds must strictly exceed min bounds on every axis.",
+);
+export const stepVerificationSpec = z.object({
+  version: z.literal(1),
+  specId: z.string().trim().min(1).max(128).optional(),
+  sourceSha256: stepSha256,
+  candidateSha256: stepSha256.optional(),
+  units: z.enum(["mm", "in"]).default("mm"),
+  frame: z.enum(["native"]).default("native"),
+  changeRequired: z.boolean().default(true),
+  acceptUnchanged: z.boolean().optional(),
+  expectedSolidCount: z.number().int().min(1).max(128).optional(),
+  permittedChangeBoxesMm: z.array(stepPermittedBox).min(1).max(16).optional(),
+  permittedChangeDirection: z.enum(["add", "remove", "both"]).optional(),
+  tolerances: z.object({
+    linearMm: length.max(10).default(1e-4),
+    volumeMm3: length.max(100).default(0.001),
+    areaMm2: length.max(100).default(0.01),
+  }).strict().optional(),
+  requirements: z.array(stepVerificationRequirement).min(1).max(64),
+}).strict().superRefine((spec, ctx) => {
+  const ids = new Set<string>();
+  for (const [index, req] of spec.requirements.entries()) {
+    if (ids.has(req.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["requirements", index, "id"],
+        message: `Duplicate requirement id: ${req.id}`,
+      });
+    }
+    ids.add(req.id);
+    if (req.kind === "bore" && req.expectedStartMm !== undefined && req.expectedEndMm !== undefined
+        && req.expectedEndMm <= req.expectedStartMm) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["requirements", index, "expectedEndMm"],
+        message: "expectedEndMm must be greater than expectedStartMm.",
+      });
+    }
+  }
+});
+export const stepRetryContext = z.object({
+  attempt: z.number().int().min(1).max(100),
+  maxAttempts: z.number().int().min(1).max(100),
+  previousCandidateSha256s: z.array(stepSha256).max(100).optional(),
+  confirmedSpecSha256: stepSha256.optional(),
+  parentCandidateSha256: stepSha256.optional(),
+}).strict();
 const featureRef = {
   featureId: z.number().int().nonnegative(),
   axis: stepAxis,
@@ -760,6 +865,20 @@ const schemas = {
     (timeoutMs === undefined || compoundReview !== undefined) &&
     [instruction,plan,planPath,materialSelfCheck,circularTransitions,compoundReview].filter(Boolean).length <= 1,
     "Choose one inspection mode. timeoutMs only applies to compoundReview."),
+  "step.compare": z.object({
+    sourcePath: filePath.describe("Original STEP file inside the workspace."),
+    candidatePath: filePath.describe("Candidate STEP file inside the workspace."),
+    timeoutMs: timeoutMs.optional(),
+  }).strict(),
+  "step.verify": z.object({
+    sourcePath: filePath.describe("Original STEP file inside the workspace."),
+    candidatePath: filePath.describe("Candidate STEP file inside the workspace."),
+    spec: stepVerificationSpec.optional().describe("Inline immutable confirmed requirements."),
+    specPath: filePath.optional().describe("Workspace JSON file containing confirmed requirements."),
+    retryContext: stepRetryContext.optional().describe("Optional retry lineage guard metadata."),
+    timeoutMs: timeoutMs.optional(),
+  }).strict().refine(({ spec, specPath }) => Number(spec !== undefined) + Number(specPath !== undefined) === 1,
+    "Provide exactly one of spec or specPath."),
   "step.edit": z.object({...importFields, instruction:z.string().trim().min(1).max(4000).optional(),
     plan: stepEditPlan.optional(), planPath: filePath.optional(),
     preview:z.boolean().optional().describe("Whether to also export a tessellated STL preview; STEP verification is unchanged."),
@@ -1064,6 +1183,26 @@ const meta: Record<OperationName, Meta> = {
     modelWhen: "neither source nor sourcePath is supplied",
     group: "drawing", interfaces: LOCAL_MCP, summary: "Build from source or sourcePath offline, or use a vision provider for generation."},
   "step.inspect": {group:"drawing",interfaces:LOCAL_MCP,summary:"Inspect STEP solids, source digest, analytic features and optional native circular-transition supports offline."},
+  "step.compare": {
+    group: "drawing",
+    interfaces: LOCAL_MCP,
+    summary: "Compare two STEP files read-only and report structural, dimensional, feature, and two-way material observations.",
+    limitations: [
+      "Observations only: step.compare does not issue semantic acceptance verdicts.",
+      "Two-way Boolean differences may report inconclusive on tangent or complex B-reps; never treat inconclusive as zero change.",
+      "Zero model calls and no arbitrary script execution.",
+    ],
+  },
+  "step.verify": {
+    group: "drawing",
+    interfaces: LOCAL_MCP,
+    summary: "Verify a candidate STEP against an immutable source STEP and explicit confirmed requirements offline.",
+    limitations: [
+      "Only explicit confirmed requirements are evaluated; unsupported obligations remain NOT_RUN, never PASS.",
+      "Localized material differences are necessary but not sufficient to prove arbitrary semantic correctness.",
+      "Zero model calls and no arbitrary script execution.",
+    ],
+  },
   "step.edit": {
     modelWhen: "vision=true and local matching is ambiguous",
     group: "drawing", interfaces: LOCAL_MCP, summary: "Apply a verified typed STEP edit plan or parse an English instruction.", limitations:["Typed plans are offline. For English only, vision=true permits sending views on ambiguous matches."]},

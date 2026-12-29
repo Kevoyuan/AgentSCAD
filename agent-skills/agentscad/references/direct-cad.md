@@ -8,6 +8,18 @@
 - For isolated straight capsule through-slots on ordinary flat plates, inspect `throughSlotCandidates` and use `selectThroughSlot` to change absolute overall length or width at fixed center. Filter by native axis, measured transverse coordinates, width/length or rank. Only execution proves the original unobstructed passage, surrounding material, and readback. For disjoint mixed edits, use a family=slot action (expectedCount=1); the engine certifies both original slot end walls and surrounding material before circular-bore ranking, then checks the final bore and slot inventories.
 - Choose a fresh output directory. Read `summary.json`, check `reviewRequired` and inspect the resulting STEP. Report uncertain dimensions and stop for clarification when targets are ambiguous.
 
+### Standalone STEP comparison and verification (native or external candidates)
+
+Both native `step edit` outputs and externally authored STEP candidates (for example from a local `build123d` or OCP script run in the host agent's own sandbox) can be checked by the same deterministic read-only verifier. AgentSCAD never executes arbitrary Python from CLI, MCP, SDK, or web.
+
+- Observe differences without semantic acceptance:
+  `agentscad step compare input.step candidate.step --json`
+- Verify against immutable confirmed requirements:
+  `agentscad step verify input.step candidate.step --spec requirements.json --json [--strict]`
+- Bind every revision to the exact original `sourceSha256` and the same confirmed requirements hash. Never silently relax, drop, or invent acceptance criteria during repair retries.
+- Unsupported obligations stay `NOT_RUN` (never `PASS`); pass `--strict` to exit `6` when any required row is `NOT_RUN`.
+- On failure, inspect `evidence[].details` (`failureStage`, `expected`, `observed`, `unit`, `tolerance`, `witness`, `guidance`, `retryAllowed`). Stop and ask for clarification on `CLARIFICATION_REQUIRED` (`exit 10`), and avoid re-submitting identical failing candidate hashes.
+
 ### Optional local MCP discovery
 
 The default setup is unchanged. For smaller initial tool descriptions use the local stdio server with `--profile cad-import-thin` instead of `cad-import`. Inspect the part first. When you select an operation kind, call `agentscad_step_plan_schema({kind})` once for its full plan shape; cache by server version/session. Use `planPath` if you share the workspace, otherwise pass that same plan inline. The server validates both strictly. This profile does not expose STEP editing over remote HTTP, and does not require the optional semantic review or a second model. If your client needs every variant up front, use `cad-import`.

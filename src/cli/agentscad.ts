@@ -386,6 +386,27 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
         },
       };
     case "step": {
+      const sub = args.positionals[1];
+      if (sub === "compare") {
+        const sourceFile = requirePositional(args, 2, "an input STEP file");
+        const candidateFile = requirePositional(args, 3, "a candidate STEP file");
+        if (args.positionals[4]) throw new UsageError("Use: step compare <input.step> <candidate.step>.");
+        return {
+          operation: "step.compare",
+          input: { sourcePath: sourceFile, candidatePath: candidateFile },
+        };
+      }
+      if (sub === "verify") {
+        const sourceFile = requirePositional(args, 2, "an input STEP file");
+        const candidateFile = requirePositional(args, 3, "a candidate STEP file");
+        const specPath = flag(args, "spec");
+        if (!specPath?.trim()) throw new UsageError("step verify needs --spec <requirements.json>.");
+        if (args.positionals[4]) throw new UsageError("Use: step verify <input.step> <candidate.step> --spec <requirements.json>.");
+        return {
+          operation: "step.verify",
+          input: { sourcePath: sourceFile, candidatePath: candidateFile, specPath },
+        };
+      }
       const file = requirePositional(args, 2, "a STEP file");
       if (has(args, "vision") && has(args, "no-vision")) throw new UsageError("Choose --vision or --no-vision.");
       if (has(args, "features") && !/^\d+(,\d+)?$/.test(flag(args, "features") ?? "")) throw new UsageError("Use one or two comma-separated feature IDs.");
