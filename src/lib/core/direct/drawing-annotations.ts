@@ -28,9 +28,9 @@ export function withTolerances(projection: DrawingProjectionResult, intent?: Dra
 type Point = [number, number];
 export type Box = { minX: number; minY: number; maxX: number; maxY: number };
 type View = DrawingProjectionResult["views"][number] | (SectionProjection & { name: "section" });
-type Line = { a: Point; b: Point; style: "thin" | "center" | "cut" | "heavy" };
-type Label = { text: string; center: Point; vertical: boolean; box: Box; id?: string };
-type Arrow = { tip: Point; base: Point; offset: Point };
+type Line = { dimensionId?: string; a: Point; b: Point; style: "thin" | "center" | "cut" | "heavy" };
+type Label = { dimensionId?: string; text: string; center: Point; vertical: boolean; box: Box; id?: string };
+type Arrow = { dimensionId?: string; tip: Point; base: Point; offset: Point };
 
 function disjoint(a: Box, b: Box) {
   return Math.max(b.minX - a.maxX, a.minX - b.maxX, b.minY - a.maxY, a.minY - b.maxY) > 0.4;
@@ -57,7 +57,7 @@ function label(text: string, center: Point, vertical = false, id?: string): Labe
   // Conservative ink envelope for the 3.2 mm numeric and uppercase alphabet.
   const length = 1 + [...text.replaceAll("↧", "DEPTH ")].reduce((n, c) => n + (/[0-9. ]/.test(c) ? 2 : 2.85), 0);
   const w = vertical ? 4.4 : length, h = vertical ? length : 4.4;
-  return { text, center, vertical, id, box: { minX: center[0] - w/2, maxX: center[0] + w/2,
+  return { text, center, vertical, id, dimensionId: id, box: { minX: center[0] - w/2, maxX: center[0] + w/2,
     minY: center[1] - h/2, maxY: center[1] + h/2 } };
 }
 
@@ -82,17 +82,18 @@ export function annotate(view: View, bounds: Box, s: number, projection: Drawing
     extent.maxX = Math.max(extent.maxX, x);
     extent.maxY = Math.max(extent.maxY, y);
   }
+  let dimensionId: string | undefined;
   function line(a: Point, b: Point, style: Line["style"] = "thin") {
     include(a);
     include(b);
-    lines.push({ a, b, style });
+    lines.push({ dimensionId, a, b, style });
   }
   function arrow(tip: Point, direction: Point, size = 2.7) {
     const base = move(tip, direction, size);
     const offset: Point = [-direction[1]*size/6, direction[0]*size/6];
     include(move(base, offset, 1));
     include(move(base, offset, -1));
-    arrows.push({ tip, base, offset });
+    arrows.push({ dimensionId, tip, base, offset });
   }
   function fits(l: Label, newLines: Line[]) {
     return disjoint(geometry, l.box) && !lines.some(seg => crosses(seg, l.box))
@@ -140,6 +141,7 @@ export function annotate(view: View, bounds: Box, s: number, projection: Drawing
   const tiers = new Map<string, number>();
   const linear = dimensions.filter(d => ["step", "location", "overall"].includes(d.kind));
   for (const d of linear.sort((a, b) => a.nominalValue - b.nominalValue)) {
+    dimensionId = d.id;
     const vertical = Math.abs(dot(d.anchor.axis, view.basis.yAxis)) > 0.999999;
     const [a, b] = d.anchor.pointsMm.map(project);
     const along = vertical ? 1 : 0, across = 1-along;
@@ -178,6 +180,7 @@ export function annotate(view: View, bounds: Box, s: number, projection: Drawing
   }
 
   for (const d of dimensions.filter(item => !linear.includes(item))) {
+    dimensionId = d.id;
     const center = project(d.anchor.centerMm);
     const radius = (d.anchor.radiusMm ?? 0)*s;
     const rim = d.anchor.rimPointMm && project(d.anchor.rimPointMm);

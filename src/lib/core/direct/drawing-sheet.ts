@@ -335,7 +335,7 @@ export function buildDrawingEvidence(sheet: Sheet, projection: DrawingProjection
       scope: "PDF 1.4 vector strokes, physical MediaBox, searchable WinAnsi text, no raster images and SHA-256 readback." });
     if (hashes.sheetDxfSha256) evidence.push({ id: "drawing:export-dxf", details: readback?.dxf,
       status: verified && readback?.dxfSha256 === hashes.sheetDxfSha256 ? "PASS" : "NOT_RUN",
-      scope: "R2000 mm DXF, ezdxf audit, entity and layer counts, readable text and SHA-256 readback. "
+      scope: "R2000 mm DXF, ezdxf audit, entity and layer counts, native dimensions checked against STEP, readable text and SHA-256 readback. associativeDimensions: false, autocadValidated: false. "
         + (sheet.branding.enabled ? "Attribution text (" + sheet.branding.text + ") on layer BRANDING." : "Branding disabled.") });
   }
   return { schemaVersion: v2 ? "drawing-evidence/2" : "drawing-evidence/1", checkerVersion: v2 ? "drawing-generate/d3-v1" : "drawing-generate/d1-v1",
