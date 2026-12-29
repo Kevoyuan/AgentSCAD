@@ -35,7 +35,7 @@ model context. The tool counts below were measured through a real MCP client.
 | `verification` | 18 | core + inspect, validate, export, drawing inspect, drawing extrude + the eight assembly tools |
 | `agent` | 28 | core + knowledge (skill, case, memory) + job, version and evidence tools |
 | `full` | 52 | All shared tools |
-| `cad-import` (local stdio only) | 14 | Core, drawing inspection and extrusion, image interpretation and build, drawing generation, STEP inspection, comparison, verification and editing |
+| `cad-import` (local stdio only) | 16 | Core, drawing inspection and extrusion, image interpretation and build, drawing generation and revision comparison, STEP inspection, comparison, verification, verify-accept and editing |
 
 Shared profiles live in `src/mcp/tools.ts` (`PROFILES`). The `full` list is
 `Object.keys(TOOL_NAMES)`. `job.edit`, `job.process`, `version.get`, `outcome.accept` and
@@ -53,17 +53,19 @@ bun src/mcp/server.ts --workspace "$PWD" --profile cad-import
 |---|---|---|
 | Read dimensions with vision | `cad_drawing_interpret` | `{"path":"plate.png","hint":"Dimensions in mm"}` |
 | Build from a trusted image | `cad_drawing_build` | `{"path":"plate.png","sourcePath":"plate.scad","constraints":{"size":[50,30,5]},"outputDirectory":"plate-build"}` |
-| Generate an engineering drawing offline | `cad_drawing_generate` | `{"path":"plate.step","auto":true,"autoOptions":{"formats":["svg","png","pdf","dxf"]},"outputDirectory":"plate-drawing"}` |
+| Generate an engineering drawing offline | `cad_drawing_generate` | `{"path":"plate.step","auto":true,"autoOptions":{"formats":["svg","png","pdf","dxf"],"autoOrientation":true,"autoViews":true,"autoSection":true},"outputDirectory":"plate-drawing"}` |
+| Compare two drawing sheet revisions offline | `cad_drawing_compare_revisions` | `{"oldSheetPath":"old/sheet.json","newSheetPath":"new/sheet.json"}` |
 | Inspect a STEP solid offline | `cad_step_inspect` | `{"path":"part.step"}` |
 | Compare two STEP files read-only | `cad_step_compare` | `{"sourcePath":"input.step","candidatePath":"candidate.step"}` |
 | Verify a candidate STEP against confirmed requirements | `cad_step_verify` | `{"sourcePath":"input.step","candidatePath":"candidate.step","specPath":"requirements.json"}` |
+| Freeze constraints, verify candidates, and promote only on PASS | `cad_step_verify_accept` | `{"sourcePath":"input.step","candidatePaths":["c1.step","c2.step"],"promoteTo":"accepted.step","specPath":"requirements.json"}` |
 | Compare original circular transitions before drafting a plan | `cad_step_inspect` | `{"path":"part.step","circularTransitions":true}` |
 | Edit a bore offline | `cad_step_edit` | `{"path":"part.step","instruction":"Shrink the diameter of the largest bore by 5mm.","vision":false,"outputDirectory":"modified"}` |
 
 Pass `spec` or `specPath` to interpret locally. Supply `source` or `sourcePath` to build locally. Without these inputs the image may be sent to a provider. Build executes OpenSCAD.
 STEP editing is offline by default. Use a source-bound typed plan. For declarative one-bore selection, see [the selector protocol](../../bench/cadgenbench/README.md#declarative-source-bound-bore-selector); pass the same plan to inspect first, then edit. For multiple distinct targets pass `composeStraightThroughBoreEdits` with an exact count per action; [compound protocol](../../bench/cadgenbench/README.md#atomic-compound-bore-editing). For axis-aligned single-wire planar caps and mixed independent plane/bore actions, use `selectPlanarFace` or `composeStepEdits` ([protocol](../../bench/cadgenbench/README.md#declarative-planar-caps-and-mixed-atomic-edits)). For isolated straight capsule through-slots, use `selectThroughSlot` ([protocol](../../bench/cadgenbench/README.md#measured-straight-through-slot-resizing)). Certified slot actions (family=slot, expectedCount=1) can also join a disjoint mixed plan; unresolved non-slot walls still require clarification. Confirm ambiguous measured matches rather than guessing. Set `vision:true` only to allow sending views and dimensions.
 Use fresh output directories and inspect `summary.json` and the exported `model.step` before relying on dimensions.
-The seven import/verification/drawing-generation tools are exclusive to this local profile (`cad-import` and `cad-import-thin`). Neither `full` nor remote MCP exposes them. `cad_step_compare` and `cad_step_verify` are read-only, idempotent, zero-LLM, and never execute arbitrary scripts. `cad_drawing_generate` outputs SVG and optional PNG/PDF/DXF plus `sheet.json`, `evidence.json`, and `spec.json` (when `auto: true`). DXF exports AC1015 mm editable vector entities (`LINE`/`CIRCLE`/`ARC`/`LWPOLYLINE`/`TEXT`, `ezdxf` audit 0); associative `DIMENSION` entities and native `DWG` are not supported. Standards compliance remains `NOT_RUN`.
+The nine import/verification/drawing-generation tools are exclusive to this local profile (`cad-import` and `cad-import-thin`). Neither `full` nor remote MCP exposes them. `cad_step_compare`, `cad_step_verify`, and `cad_drawing_compare_revisions` are read-only, idempotent, zero-LLM, and never execute arbitrary scripts. `cad_step_verify_accept` freezes confirmed edit constraints, verifies ordered candidates without model trust, and atomically promotes only when all required checks PASS (preserving the original otherwise). `cad_drawing_generate` outputs SVG and optional PNG/PDF/DXF plus `sheet.json`, `evidence.json`, and `spec.json` (when `auto: true`). DXF exports AC1015 mm editable entities including native `DIMENSION` entities (linear/aligned/diameter/radius, `ezdxf` audit 0); `associativeDimensions: false`, `autocadValidated: false`, and native `DWG` is out of scope. Standards compliance remains `NOT_RUN`.
 
 ## Tools
 
@@ -163,3 +165,22 @@ client at the installed launcher:
 The launcher accepts the same `--workspace` and `--profile` options as
 `src/mcp/server.ts`. The package is built for Node.js and unpublished; managed job tools
 return `CAPABILITY_UNAVAILABLE` there because no Prisma client is generated.
+
+## Drawing profiles
+
+New `drawing generate --auto` drawings accept `--standard din-iso|third-angle|custom` (MCP and SDK `autoOptions.standard`). The default `din-iso` uses first-angle projection and mm. The `third-angle` profile uses third-angle and mm. The `custom` profile defaults to first-angle and permits either convention. Explicit `--convention` wins. A conflicting prescription produces `REVIEW_REQUIRED` and records both values. Choose `custom` for an intentional override. Saved specs without a profile retain their explicit convention. Only v2 accepts a `standard` field and emits `standardsProfile` and `standardsReport` in sheet and evidence JSON.
+
+The report checks selected drafting conventions. Formal ISO/DIN compliance and tolerance-zone interpretation remain `NOT_RUN`. No certification, ASME conformity, native DWG support or AutoCAD validation is claimed. Manufacturing intent must come from the user.
+
+Official references for the drafting checks
+
+- [ISO 128-1](https://www.iso.org/standard/65296.html)
+- [ISO 128-2](https://www.iso.org/standard/83355.html)
+- [ISO 128-3](https://www.iso.org/standard/83356.html)
+- [ISO 129-1](https://www.iso.org/standard/64007.html)
+- [DIN EN ISO 129-1](https://www.dinmedia.de/de/norm/din-en-iso-129-1/333197796)
+- [ISO 5455](https://www.iso.org/standard/11500.html)
+- [ISO 5456-2](https://www.iso.org/obp/ui?_escaped_fragment_=iso%3Astd%3Aiso%3A5456%3A-2%3Aed-1%3Av1%3Aen)
+- [ISO 5457](https://www.iso.org/standard/29017.html)
+- [ISO 7200](https://www.iso.org/standard/35446.html)
+- [DIN EN ISO 1101](https://www.dinmedia.de/de/norm/din-en-iso-1101/258479779)

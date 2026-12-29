@@ -124,8 +124,7 @@ class ReadbackTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, f"feature anchor: expected one match, found {count}"):
                 verify_geometry(self.path, sheet)
 
-    def test_real_dxf_roundtrip(self):
-        sheet = self.sheet(bored_bracket(), SECTION)
+    def export_dxf(self, sheet):
         script = """
 import {layoutViews} from "./src/lib/core/direct/drawing-sheet";
 import {renderDrawingDxf} from "./src/lib/core/direct/drawing-dxf";
@@ -142,16 +141,79 @@ await Bun.write(dir+"/sheet.dxf",renderDrawingDxf(s));
                        cwd=Path(__file__).resolve().parents[2], timeout=30)
         layout = json.loads((self.root/"sheet.json").read_text(encoding="utf8"))
         path = self.root/"sheet.dxf"
-        result = verify_dxf(path, layout)
+        measured = {}
+        verify_geometry(self.path, layout, measured)
+        return path, layout, measured
+
+    def test_real_dxf_roundtrip(self):
+        path, layout, measured = self.export_dxf(self.sheet(bored_bracket(), SECTION))
+        result = verify_dxf(path, layout, measured)
+        self.assertGreater(result["nativeDimensions"]["byKind"]["radius"], 0)
         doc = ezdxf.readfile(path)
+        self.assertTrue(any(e.dxf.text == "R6" and e.dimtype == 4 for e in doc.modelspace().query("DIMENSION")))
         self.assertEqual(result["total"], len(doc.modelspace()))
         self.assertEqual(result["layers"]["HATCH"], len(layout["section"]["hatch"]))
-        self.assertEqual(set(result["entities"]), {"LINE", "CIRCLE", "ARC", "LWPOLYLINE", "TEXT"})
+        self.assertEqual(set(result["entities"]), {"LINE", "CIRCLE", "ARC", "LWPOLYLINE", "TEXT", "DIMENSION"})
         self.assertEqual(result["layers"]["BRANDING"], 1)
         doc.modelspace().delete_entity(doc.modelspace().query("ARC")[0])
         doc.saveas(path)
         with self.assertRaisesRegex(ValueError, "layer counts"):
-            verify_dxf(path, layout)
+            verify_dxf(path, layout, measured)
+
+    def test_native_plate(self):
+        path, layout, measured = self.export_dxf(self.sheet(mounting_plate()))
+        result = verify_dxf(path, layout, measured)
+        doc = ezdxf.readfile(path)
+        audit = doc.audit()
+        self.assertFalse(audit.errors or audit.fixes)
+        self.assertEqual(result["nativeDimensions"]["count"], 9)
+        self.assertEqual(result["nativeDimensions"]["byKind"],
+                         dict(overall=3, step=3, location=2, bore=1))
+        style, = result["dimstyles"]
+        self.assertAlmostEqual(doc.dimstyles.get(style).dxf.dimlfac,
+                               layout["scale"]["denominator"]/layout["scale"]["numerator"])
+        self.assertEqual(len(result["dimensionBlocks"]), 9)
+        for name in result["dimensionBlocks"]:
+            self.assertTrue(name.startswith("*D") and len(doc.blocks[name]))
+        self.assertFalse(any(t.dxf.text == "80" for t in doc.modelspace().query("TEXT")))
+
+    def test_native_cylinder_and_blind_depth(self):
+        result = verify_dxf(*self.export_dxf(self.sheet(bushing())))
+        self.assertGreater(result["nativeDimensions"]["byKind"]["cylinder"], 0)
+        blind = Box(50, 36, 20) - Pos(0, 0, 7)*Cylinder(5, 10) - Pos(22, 0, 9)*Box(10, 40, 8)
+        args = self.export_dxf(self.sheet(blind))
+        self.assertEqual(verify_dxf(*args)["nativeDimensions"]["byKind"]["bore"], 1)
+
+    def test_angle_fallback(self):
+        box = Box(30, 20, 12)
+        edge, = [e for e in box.edges() if e.center().X > 14 and e.center().Z > 5]
+        args = self.export_dxf(self.sheet(chamfer(edge, 3)))
+        angle, = verify_dxf(*args)["unsupportedDimensions"]
+        self.assertEqual(angle["kind"], "angle")
+
+    def test_corrupt_native_entities(self):
+        path, layout, measured = self.export_dxf(self.sheet(mounting_plate()))
+        for mutation in ("scale", "point", "text", "block", "duplicate", "type"):
+            with self.subTest(mutation=mutation):
+                doc = ezdxf.readfile(path)
+                model = doc.modelspace()
+                dim = model.query("DIMENSION")[0].dxf
+                if mutation == "scale":
+                    doc.dimstyles.get(dim.dimstyle).dxf.dimlfac *= 2
+                elif mutation == "point":
+                    dim.defpoint += (1, 0, 0)
+                elif mutation == "text":
+                    dim.text = "wrong"
+                elif mutation == "block":
+                    doc.blocks.delete_block(dim.geometry, safe=False)
+                elif mutation == "duplicate":
+                    model.add_text(dim.text, dxfattribs={"layer": "TEXT"})
+                else:
+                    dim.dimtype = 33
+                bad = self.root/"bad.dxf"
+                doc.saveas(bad)
+                with self.assertRaises(ValueError):
+                    verify_dxf(bad, layout, measured)
 
 
 if __name__ == "__main__":

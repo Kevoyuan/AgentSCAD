@@ -55,6 +55,7 @@ Help runs locally without reading the input or starting a model call.
 | Measure a STEP solid offline | `agentscad step inspect --help` |
 | Compare two STEP files read-only | `agentscad step compare --help` |
 | Verify a candidate STEP against confirmed requirements | `agentscad step verify --help` |
+| Freeze constraints and promote only verified STEP edits | `agentscad step verify-accept --help` |
 | Edit a STEP solid in English | `agentscad step edit --help` |
 | Change an OpenSCAD parameter | `agentscad edit --help` |
 | Render OpenSCAD to STL and PNG | `agentscad render --help` |
@@ -98,7 +99,7 @@ The user installer includes the Python runtime. For development from source, ins
 
 #### Nominal STEP drafts
 
-Run `agentscad drawing generate part.step --spec drawing.json --out draft --preview-png --json` with a new output directory. Set `sourceSha256` to the lowercase SHA-256 digest of the input file. This example assumes that the material crosses Y = 16 mm.
+Run `agentscad drawing generate part.step --spec drawing.json --out draft --preview-png --json` with a new output directory. Or use `--auto --formats svg,png,pdf,dxf` with optional `--auto-orientation`, `--auto-views`, `--auto-section`, and `--sheet-orientation landscape|portrait|auto`. DXF exports AC1015 mm editable entities including native `DIMENSION` entities (linear/aligned/diameter/radius, `ezdxf` audit 0); `associativeDimensions: false`, `autocadValidated: false`, and native `DWG` is out of scope. Compare two generated sheets with `agentscad drawing compare-revisions old/sheet.json new/sheet.json --out revision.json --json`. Set `sourceSha256` to the lowercase SHA-256 digest of the input file. This example assumes that the material crosses Y = 16 mm.
 
 ```json
 {
@@ -362,3 +363,22 @@ The supplied fixture is `examples/verify/two-part-hinge/` (`verify.json`, `base.
 - Scratch files: `<workspace>/.agentscad/tmp`.
 - `render` and `rebuild` replace files with the same name in the output directory.
   `export`, `preview` and `edit --out` refuse an existing target without `--overwrite`.
+
+## Drawing profiles
+
+New `drawing generate --auto` drawings accept `--standard din-iso|third-angle|custom` (MCP and SDK `autoOptions.standard`). The default `din-iso` uses first-angle projection and mm. The `third-angle` profile uses third-angle and mm. The `custom` profile defaults to first-angle and permits either convention. Explicit `--convention` wins. A conflicting prescription produces `REVIEW_REQUIRED` and records both values. Choose `custom` for an intentional override. Saved specs without a profile retain their explicit convention. Only v2 accepts a `standard` field and emits `standardsProfile` and `standardsReport` in sheet and evidence JSON.
+
+The report checks selected drafting conventions. Formal ISO/DIN compliance and tolerance-zone interpretation remain `NOT_RUN`. No certification, ASME conformity, native DWG support or AutoCAD validation is claimed. Manufacturing intent must come from the user.
+
+Official references for the drafting checks
+
+- [ISO 128-1](https://www.iso.org/standard/65296.html)
+- [ISO 128-2](https://www.iso.org/standard/83355.html)
+- [ISO 128-3](https://www.iso.org/standard/83356.html)
+- [ISO 129-1](https://www.iso.org/standard/64007.html)
+- [DIN EN ISO 129-1](https://www.dinmedia.de/de/norm/din-en-iso-129-1/333197796)
+- [ISO 5455](https://www.iso.org/standard/11500.html)
+- [ISO 5456-2](https://www.iso.org/obp/ui?_escaped_fragment_=iso%3Astd%3Aiso%3A5456%3A-2%3Aed-1%3Av1%3Aen)
+- [ISO 5457](https://www.iso.org/standard/29017.html)
+- [ISO 7200](https://www.iso.org/standard/35446.html)
+- [DIN EN ISO 1101](https://www.dinmedia.de/de/norm/din-en-iso-1101/258479779)

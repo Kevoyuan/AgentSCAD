@@ -126,16 +126,20 @@ const importTools = {
   "drawing.interpret": "cad_drawing_interpret",
   "drawing.build": "cad_drawing_build",
   "drawing.generate": "cad_drawing_generate",
+  "drawing.compareRevisions": "cad_drawing_compare_revisions",
   "step.inspect": "cad_step_inspect",
   "step.compare": "cad_step_compare",
   "step.verify": "cad_step_verify",
+  "step.verifyAccept": "cad_step_verify_accept",
   "step.edit": "cad_step_edit",
 } as const satisfies Partial<Record<OperationName, string>>;
 
 const importHints: Partial<Record<OperationName, string>> = {
   "drawing.interpret": "Pass spec or specPath to validate your own observations offline. Without either, the image goes to a vision provider. Use cad_drawing_build for geometry.",
   "drawing.build": "Pass your OpenSCAD as source or sourcePath, plus optional constraints, to build offline. Without source the image goes to a model. Choose a new outputDirectory and check summary.json and model.step.",
-  "drawing.generate": "Generate a local engineering drawing offline from one millimetre STEP solid. Supply exactly one of spec, specPath, or auto: true (with optional autoOptions). Outputs SVG and optional PNG/PDF/DXF plus sheet.json, evidence.json, and spec.json (when auto is true) into a new outputDirectory. DXF exports AC1015 mm editable vector entities (LINE/CIRCLE/ARC/LWPOLYLINE/TEXT, ezdxf audit 0); associative DIMENSION entities and native DWG are not supported. Standards compliance remains NOT_RUN.",
+  "drawing.generate": "Generate a local engineering drawing offline from one millimetre STEP solid. Supply exactly one of spec, specPath, or auto: true (with optional autoOptions including standard: din-iso (default, first-angle) | third-angle | custom, autoOrientation, autoViews, autoSection, sheetOrientation). Outputs SVG and optional PNG/PDF/DXF plus sheet.json, evidence.json (with standardsProfile/standardsReport), and spec.json (when auto is true) into a new outputDirectory. DXF exports AC1015 mm editable entities including native DIMENSION entities (linear/aligned/diameter/radius, ezdxf audit 0); associativeDimensions: false, autocadValidated: false, and native DWG is out of scope. Formal ISO/DIN compliance and ASME conformity remain NOT_RUN / NOT_CLAIMED.",
+  "drawing.compareRevisions": "Read-only comparison of two drawing sheet.json snapshots for stable feature correspondence, matched nominal dimensions, deleted/ambiguous feature reporting, and preserved explicit manufacturing intent. Zero model calls. Standards compliance remains NOT_RUN; native DWG is out of scope.",
+  "step.verifyAccept": "Freeze confirmed STEP edit constraints and permitted change envelope before evaluating ordered candidate STEP files through standalone step.verify/step.compare. Atomically promotes to promoteTo ONLY when all required checks PASS; NOT_RUN evidence gaps, ambiguity, FAIL, or ERROR preserve the original and set reviewRequired: true. Nominal geometry checks never certify manufacturing or physical function. Zero model calls.",
   "step.inspect": "Read STEP geometry offline. Pass a source-bound typed plan to preflight without editing. A selectStraightThroughBore plan compiles measured predicate/rank selection to an exact native plan. composeStraightThroughBoreEdits and composeStepEdits preflight all original targets and disjoint regions before mutation. selectPlanarFace binds a single-wire axial planar cap by normal, measured coordinates, area or rank. selectThroughSlot binds paired native capsule openings by measured dimensions, axis, coordinates or rank; eligibility is advisory. Set circularTransitions:true to measure original circular supports and trim legs. Optional compoundReview compares separate reader and planner records against the original request and shape; no model, edit or approval.",
   "step.compare": "Read-only comparison of two workspace STEP files (sourcePath and candidatePath). Reports structural validity, solid count, extents, volume, bores, planar faces, and two-way Boolean material differences as observations only (not semantic acceptance). Zero model calls; never executes scripts.",
   "step.verify": "Read-only verification of candidatePath against immutable sourcePath and explicit confirmed requirements (spec or specPath). Binds source/candidate/spec SHA-256 digests, checks structural validity, units/frame, no-op refusal, target bores/planar boundaries, and protected regions/features. Unsupported requirements stay NOT_RUN, never PASS. Zero model calls; never executes scripts.",
@@ -317,7 +321,7 @@ export async function createAgentScadMcpServer(options: McpServerOptions): Promi
     const toolName = localImport ? importTools[operation as keyof typeof importTools] : TOOL_NAMES[operation];
     if (!toolName) continue;
     const definition = OPERATIONS[operation];
-    const readOnly = READ_ONLY.has(operation) || operation === "step.inspect" || operation === "step.compare" || operation === "step.verify" || operation === "drawing.interpret";
+    const readOnly = READ_ONLY.has(operation) || operation === "step.inspect" || operation === "step.compare" || operation === "step.verify" || operation === "drawing.compareRevisions" || operation === "drawing.interpret";
     const writesOnRequest = WRITES_ON_REQUEST.has(operation);
     const description = compact
       ? (COMPACT_HINTS[operation] ?? definition.summary)

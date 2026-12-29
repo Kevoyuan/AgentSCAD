@@ -162,6 +162,12 @@ export function guidanceForReason(reasonCode: string | undefined): { guidance: s
       retryAllowed: false,
     };
   }
+  if (upper.includes("PRESERVATION_COVERAGE") || upper.includes("COVERAGE_INCOMPLETE")) {
+    return {
+      guidance: "Declare explicit permittedChangeBoxesMm (and optionally permittedChangeDirection) before regenerating; a missing envelope cannot be fixed by retrying the candidate alone.",
+      retryAllowed: false,
+    };
+  }
   if (upper.includes("INCONCLUSIVE")) {
     return {
       guidance: "The exact Boolean material comparison did not complete cleanly; inspect the geometry directly and keep this check NOT_RUN.",

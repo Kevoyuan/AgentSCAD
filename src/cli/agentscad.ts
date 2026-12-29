@@ -37,6 +37,11 @@ const BOOLEAN_FLAGS = new Set([
   "no-preview",
   "preview-png",
   "auto",
+  "auto-orientation",
+  "auto-views",
+  "auto-section",
+  "overwrite-target",
+  "no-compare",
   "no-branding",
   "no-hidden",
   "material-self-check",
@@ -502,6 +507,28 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           input: { sourcePath: sourceFile, candidatePath: candidateFile, specPath },
         };
       }
+      if (sub === "verify-accept") {
+        const sourceFile = requirePositional(args, 2, "an accepted original STEP file");
+        const specPath = flag(args, "spec");
+        const promoteTo = flag(args, "promote-to");
+        const candidates = flagList(args, "candidate");
+        if (!specPath?.trim()) throw new UsageError("step verify-accept needs --spec <requirements.json>.");
+        if (!promoteTo?.trim()) throw new UsageError("step verify-accept needs --promote-to <accepted.step>.");
+        if (!candidates.length) throw new UsageError("step verify-accept needs at least one --candidate <file.step>.");
+        return {
+          operation: "step.verifyAccept",
+          input: {
+            sourcePath: sourceFile,
+            specPath,
+            candidatePaths: candidates,
+            promoteTo,
+            ...(flag(args, "backup") ? { backupTargetPath: flag(args, "backup") } : {}),
+            ...(has(args, "overwrite-target") ? { overwriteTarget: true } : {}),
+            ...(numberFlag(args, "max-attempts") === undefined ? {} : { maxAttempts: numberFlag(args, "max-attempts") }),
+            ...(has(args, "no-compare") ? { includeCompare: false } : {}),
+          },
+        };
+      }
       const file = requirePositional(args, 2, "a STEP file");
       if (has(args, "vision") && has(args, "no-vision")) throw new UsageError("Choose --vision or --no-vision.");
       if (has(args, "features") && !/^\d+(,\d+)?$/.test(flag(args, "features") ?? "")) throw new UsageError("Use one or two comma-separated feature IDs.");
@@ -550,7 +577,19 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           repair:!has(args,"no-repair"),
         }};
       }
-      const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude | diff | generate)");
+      const sub = requirePositional(args, 1, "a subcommand (inspect | interpret | build | extrude | diff | generate | compare-revisions)");
+      if (sub === "compare-revisions") {
+        const oldSheetPath = requirePositional(args, 2, "the previous sheet.json");
+        const newSheetPath = requirePositional(args, 3, "the regenerated sheet.json");
+        return {
+          operation: "drawing.compareRevisions",
+          input: {
+            oldSheetPath,
+            newSheetPath,
+            ...(flag(args, "out") ? { outputPath: flag(args, "out") } : {}),
+          },
+        };
+      }
       if (sub === "generate") {
         if (has(args, "overwrite")) throw new UsageError("drawing generate refuses --overwrite. Choose a new directory.");
         const specCount = flagList(args, "spec").length;
@@ -560,14 +599,21 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
           throw new UsageError("Use drawing generate <file.step> (--spec <drawing.json> | --auto) --out <new-dir>.");
         }
         const formatsRaw = flag(args, "formats");
+        const standard = flag(args, "standard");
+        if (has(args, "standard") && (!isAuto || !standard || !["din-iso", "third-angle", "custom"].includes(standard))) {
+          throw new UsageError("--standard requires --auto and expects din-iso, third-angle or custom.");
+        }
         const convention = flag(args, "convention");
         const sheet = flag(args, "sheet");
+        const sheetOrientation = flag(args, "sheet-orientation");
         const noBranding = has(args, "no-branding");
-        if (!isAuto && (formatsRaw !== undefined || convention !== undefined || sheet !== undefined || noBranding)) {
-          throw new UsageError("Options --formats, --convention, --sheet and --no-branding require --auto.");
+        const autoLayoutFlags = has(args, "auto-orientation") || has(args, "auto-views") || has(args, "auto-section");
+        if (!isAuto && (formatsRaw !== undefined || convention !== undefined || sheet !== undefined || sheetOrientation !== undefined || noBranding || autoLayoutFlags)) {
+          throw new UsageError("Options --formats, --convention, --sheet, --sheet-orientation, --auto-orientation, --auto-views, --auto-section and --no-branding require --auto.");
         }
         const autoOptions: Record<string, unknown> = {};
         if (isAuto) {
+          if (standard) autoOptions.standard = standard;
           if (formatsRaw !== undefined) {
             const formats = formatsRaw.split(",").map(f => f.trim()).filter(Boolean);
             if (!formats.length || formats.some(f => !["svg", "png", "pdf", "dxf"].includes(f))) {
@@ -587,6 +633,15 @@ async function buildInput(command: string, args: Args): Promise<{ operation: str
             }
             autoOptions.sheetSize = sheet;
           }
+          if (sheetOrientation !== undefined) {
+            if (sheetOrientation !== "landscape" && sheetOrientation !== "portrait" && sheetOrientation !== "auto") {
+              throw new UsageError("--sheet-orientation expects landscape, portrait or auto.");
+            }
+            autoOptions.sheetOrientation = sheetOrientation;
+          }
+          if (has(args, "auto-orientation")) autoOptions.autoOrientation = true;
+          if (has(args, "auto-views")) autoOptions.autoViews = true;
+          if (has(args, "auto-section")) autoOptions.autoSection = true;
           if (noBranding) autoOptions.brandingEnabled = false;
         }
         return {
