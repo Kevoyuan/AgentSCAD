@@ -64,6 +64,8 @@ export const OPERATION_SCOPES: Record<OperationName, readonly Scope[]> = {
 
   "drawing.build": ["cad:render","cad:write"],
   "step.inspect": ["cad:read"],
+  "step.compare": ["cad:read"],
+  "step.verify": ["cad:validate"],
   "step.edit": ["cad:write"],
   "drawing.inspect": ["cad:read"],
   "drawing.interpret": ["cad:read"],

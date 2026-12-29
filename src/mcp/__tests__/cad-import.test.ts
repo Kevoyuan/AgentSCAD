@@ -8,13 +8,13 @@ test("CAD import is opt-in and excluded from every shared remote profile", () =>
   expect(() => profileOperations("cad-import")).toThrow();
   for (const [profile, ops] of Object.entries(PROFILES)) {
     expect(stdioOperations(profile)).toEqual(ops);
-    for (const name of ["drawing.interpret", "drawing.build", "step.inspect", "step.edit"]) {
+    for (const name of ["drawing.interpret", "drawing.build", "step.inspect", "step.compare", "step.verify", "step.edit"]) {
       expect(ops as string[]).not.toContain(name);
     }
   }
 });
 
-test("local CAD import advertises the four tools and enforces the workspace", async () => {
+test("local CAD import advertises the six tools and enforces the workspace", async () => {
   const client = new Client({ name: "test-import", version: "1" });
   try {
     await client.connect(new StdioClientTransport({
@@ -27,6 +27,13 @@ test("local CAD import advertises the four tools and enforces the workspace", as
     for (const name of ["cad_step_inspect", "cad_step_edit", "cad_drawing_interpret", "cad_drawing_build"]) {
       expect(byName.get(name)?.inputSchema.properties).toHaveProperty("path");
       expect(byName.get(name)?.annotations?.openWorldHint).toBe(name !== "cad_step_inspect");
+    }
+    for (const name of ["cad_step_compare", "cad_step_verify"]) {
+      expect(byName.get(name)?.inputSchema.properties).toHaveProperty("sourcePath");
+      expect(byName.get(name)?.inputSchema.properties).toHaveProperty("candidatePath");
+      expect(byName.get(name)?.annotations?.readOnlyHint).toBe(true);
+      expect(byName.get(name)?.annotations?.idempotentHint).toBe(true);
+      expect(byName.get(name)?.annotations?.openWorldHint).toBe(false);
     }
     expect(byName.get("cad_step_edit")?.description).toContain("Offline by default");
     expect(byName.get("cad_step_edit")?.inputSchema.properties).toHaveProperty("plan");
