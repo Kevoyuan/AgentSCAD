@@ -5,6 +5,7 @@ export { validateHandler } from "./validate";
 export { previewHandler } from "./preview";
 export { extractParametersHandler, updateParametersHandler } from "./parameters";
 export { exportHandler } from "./export";
+export { modelEvalHandler, modelEvidenceHandler, modelRollbackHandler } from "./model-eval";
 export { drawingInterpretHandler, type DrawingInterpretResult } from "./interpret";
 export { drawingGenerateHandler } from "./drawing-generate";
 export { drawingDiffHandler, drawingExtrudeHandler, drawingInspectHandler, detectDrawingKind } from "./drawing";

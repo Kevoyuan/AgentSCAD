@@ -44,6 +44,9 @@ const DIRECT_STAGE: Partial<Record<OperationName, AgentScadStage>> = {
   "parameters.extract": "parameters",
   "parameters.update": "parameters",
   "rebuild": "render",
+  "model.eval": "render",
+  "model.evidence": "evidence",
+  "model.rollback": "version",
   "export": "export",
 };
 
