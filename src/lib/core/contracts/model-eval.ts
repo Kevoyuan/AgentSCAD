@@ -176,6 +176,29 @@ export interface ModelCheckCounts {
   warn: number;
 }
 
+export interface ModelDependencyDigest {
+  path: string;
+  sha256: string;
+}
+
+export interface ModelRuntimeIdentity {
+  backend: "native" | "wasm" | "daemon";
+  csgBackend: string;
+  engine: {
+    kind: "native" | "wasm" | "daemon";
+    path: string | null;
+    fingerprint: string | null;
+    version: string | null;
+  };
+  meshValidator: {
+    installed: boolean;
+    pythonPath: string | null;
+    scriptSha256: string | null;
+  };
+  cacheable: boolean;
+  uncacheableReasons: string[];
+}
+
 export interface ModelEvidenceManifest {
   schemaVersion: "1.0";
   contractVersion: typeof MODEL_EVAL_CONTRACT_VERSION;
@@ -185,6 +208,9 @@ export interface ModelEvidenceManifest {
   contentDigest: string;
   sourceSha256: string;
   effectiveSourceSha256: string;
+  dependencies?: ModelDependencyDigest[];
+  unresolvedDependencies?: string[];
+  runtimeIdentity?: ModelRuntimeIdentity;
   meshSha256: string | null;
   stepSha256: string | null;
   normalizedParams: Record<string, unknown>;

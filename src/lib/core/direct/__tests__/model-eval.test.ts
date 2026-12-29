@@ -248,13 +248,23 @@ describe("transactional workspace-tx and delta engine (pure)", () => {
       const buf1 = boxStl([0, 0, 0], [60, 40, 5]);
       await fs.writeFile(stl1, buf1);
 
+      const testRuntimeIdentity = {
+        backend: "native" as const,
+        csgBackend: "manifold",
+        engine: { kind: "native" as const, path: "/bin/openscad", fingerprint: "sha256:abc|ver:2025.01", version: "2025.01" },
+        meshValidator: { installed: false, pythonPath: null, scriptSha256: null },
+        cacheable: true,
+        uncacheableReasons: [],
+      };
       const digest1 = computeModelEvalDigest({
         schemaVersion: "1.0",
         contractVersion: MODEL_EVAL_CONTRACT_VERSION,
         sourceSha256: sha256Of(PLATE_SCAD),
         normalizedParams: { width: 60 },
         units: "mm",
-        backendIdentity: "native",
+        backendIdentity: testRuntimeIdentity.engine.fingerprint,
+        runtimeIdentity: testRuntimeIdentity,
+        dependencies: [],
         outputs: ["stl"],
         constraints: { expectedBbox: [60, 40, 5] },
         strict: true,
@@ -279,7 +289,9 @@ describe("transactional workspace-tx and delta engine (pure)", () => {
         sourceSha256: sha256Of(PLATE_SCAD),
         normalizedParams: { width: 60 },
         units: "mm",
-        backendIdentity: "native",
+        backendIdentity: testRuntimeIdentity.engine.fingerprint,
+        runtimeIdentity: testRuntimeIdentity,
+        dependencies: [],
         outputs: ["stl"],
         constraints: { expectedBbox: [80, 40, 5] },
         strict: true,
@@ -421,7 +433,8 @@ const rNotRun = await cad.evalModel({ sourcePath: "plate.scad", units: "mm", con
 
 // 6. Parameter edit width 60 -> 80 (rev2) with exact delta
 const r2 = await cad.evalModel({ sourcePath: "plate.scad", units: "mm", values: { width: 80 }, constraints: { expectedBbox: [80, 40, 5], expectedVolumeMm3: { value: 16000, toleranceMm3: 1 } }, outputs: ["stl", "step"], expectedParentRevision: rev1 });
-const rev2 = r2.result!.revisionId!;
+if (!r2.result) throw new Error("r2 failed: " + JSON.stringify(r2.errors));
+const rev2 = r2.result.revisionId!;
 
 // 7. Malformed SCAD fails explicitly, preserves rev2
 const rMalformed = await cad.evalModel({ sourcePath: "malformed.scad", units: "mm" });

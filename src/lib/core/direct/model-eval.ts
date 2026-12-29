@@ -44,6 +44,7 @@ import {
   sha256Of,
 } from "./common";
 import { computeModelDelta } from "./model-delta";
+import { resolveRuntimeIdentity, resolveScadDependencies } from "./model-eval-identity";
 import { analyzeStlBuffer } from "./mesh-data";
 import { exportWithOpenScad } from "./openscad-export";
 import { topLevelAssignments } from "./parameters";
@@ -134,8 +135,9 @@ function roleForFormat(format: string): ModelArtifactRecord["role"] {
   return "export";
 }
 
-function checkBackendMatch(requested: ModelEvalInput["backend"]): ReturnType<typeof currentBackend> {
-  const actual = currentBackend();
+function checkBackendMatch(requested: ModelEvalInput["backend"]): "native" | "wasm" | "daemon" {
+  const raw = currentBackend();
+  const actual: "native" | "wasm" | "daemon" = raw === "none" ? "native" : raw;
   if (requested === "auto") return actual;
   if (requested === "wasm" && actual !== "wasm") {
     throw new AgentScadError({
@@ -214,13 +216,29 @@ export async function modelEvalHandler(
   const basename = input.basename ?? defaultBasename(loaded.filePath);
   const compactStep = process.env.AGENTSCAD_COMPACT_STEP === "1";
   const constraints = input.constraints ?? {};
+  const deps = await resolveScadDependencies(effectiveSource, loaded.filePath, ctx.workspace);
+  const runtimeIdentity = await resolveRuntimeIdentity(backend, process.env);
+  const libraryEnvHash = sha256Of(
+    JSON.stringify({
+      OPENSCADPATH: process.env.OPENSCADPATH ?? "",
+      OPENSCAD_LIBRARY_PATHS: process.env.OPENSCAD_LIBRARY_PATHS ?? "",
+    }),
+  );
+  const cacheWarnings: string[] = [
+    ...deps.warnings,
+    ...runtimeIdentity.uncacheableReasons.map((reason) => `Cache disabled: ${reason}`),
+  ];
+  const cacheAllowed = runtimeIdentity.cacheable && deps.cacheable;
   const contentDigest = computeModelEvalDigest({
     schemaVersion: AGENTSCAD_SCHEMA_VERSION,
     contractVersion: MODEL_EVAL_CONTRACT_VERSION,
     sourceSha256: effectiveSourceSha256,
     normalizedParams,
     units: input.units,
-    backendIdentity: backend,
+    backendIdentity: runtimeIdentity.engine.fingerprint ?? backend,
+    runtimeIdentity,
+    dependencies: deps.dependencies,
+    libraryEnvHash,
     outputs,
     constraints,
     strict: input.strict,
@@ -251,8 +269,9 @@ export async function modelEvalHandler(
     });
   }
 
-  // Verified content-addressed cache lookup (fails closed on mismatch/corruption).
-  if (input.reuseCache) {
+  // Verified content-addressed cache lookup (fails closed on mismatch/corruption,
+  // and disabled whenever runtime identity or SCAD dependencies cannot be verified).
+  if (input.reuseCache && cacheAllowed) {
     const cached = await lookupVerifiedCache(ctx.workspace, contentDigest);
     if (cached && (!input.commit || head?.revisionId === cached.manifest.revisionId)) {
       const m = cached.manifest;
@@ -306,7 +325,7 @@ export async function modelEvalHandler(
   const staging = await createStagingDir(ctx.workspace);
   const stagedScad = path.join(staging.dir, `${basename}.scad`);
   const stagedStl = path.join(staging.dir, `${basename}.stl`);
-  const warnings: string[] = [];
+  const warnings: string[] = [...cacheWarnings];
   const checks: ModelEvalCheckSummary[] = [];
   const stagedArtifacts: StagedArtifactInput[] = [];
   const errors: AgentScadErrorShape[] = [];
@@ -652,6 +671,9 @@ export async function modelEvalHandler(
           contentDigest,
           sourceSha256: loaded.sha256,
           effectiveSourceSha256,
+          dependencies: deps.dependencies,
+          unresolvedDependencies: deps.unresolvedDependencies,
+          runtimeIdentity,
           meshSha256,
           stepSha256,
           normalizedParams,
@@ -671,7 +693,7 @@ export async function modelEvalHandler(
         },
         sourceText: effectiveSource,
         stagedArtifacts,
-        cacheDigest: contentDigest,
+        ...(cacheAllowed ? { cacheDigest: contentDigest } : {}),
       });
       committed = true;
       revisionId = committedState.manifest.revisionId;

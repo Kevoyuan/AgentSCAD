@@ -5,7 +5,9 @@ import { AgentScadError } from "@/lib/core/contracts";
 import {
   MODEL_EVAL_CONTRACT_VERSION,
   type ModelArtifactRecord,
+  type ModelDependencyDigest,
   type ModelEvidenceManifest,
+  type ModelRuntimeIdentity,
   type ModelStateHead,
 } from "@/lib/core/contracts/model-eval";
 import { sha256Of } from "@/lib/core/workspace/files";
@@ -40,6 +42,9 @@ export interface DigestParts {
   productName?: string;
   basename?: string;
   compactStep?: boolean;
+  runtimeIdentity: ModelRuntimeIdentity;
+  dependencies: ModelDependencyDigest[];
+  libraryEnvHash?: string;
 }
 
 function assertValidRevisionId(revisionId: string): void {
