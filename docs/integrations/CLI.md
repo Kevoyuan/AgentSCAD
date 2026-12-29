@@ -55,6 +55,7 @@ Help runs locally without reading the input or starting a model call.
 | Measure a STEP solid offline | `agentscad step inspect --help` |
 | Compare two STEP files read-only | `agentscad step compare --help` |
 | Verify a candidate STEP against confirmed requirements | `agentscad step verify --help` |
+| Freeze constraints and promote only verified STEP edits | `agentscad step verify-accept --help` |
 | Edit a STEP solid in English | `agentscad step edit --help` |
 | Change an OpenSCAD parameter | `agentscad edit --help` |
 | Render OpenSCAD to STL and PNG | `agentscad render --help` |
@@ -98,7 +99,7 @@ The user installer includes the Python runtime. For development from source, ins
 
 #### Nominal STEP drafts
 
-Run `agentscad drawing generate part.step --spec drawing.json --out draft --preview-png --json` with a new output directory. Set `sourceSha256` to the lowercase SHA-256 digest of the input file. This example assumes that the material crosses Y = 16 mm.
+Run `agentscad drawing generate part.step --spec drawing.json --out draft --preview-png --json` with a new output directory. Or use `--auto --formats svg,png,pdf,dxf` with optional `--auto-orientation`, `--auto-views`, `--auto-section`, and `--sheet-orientation landscape|portrait|auto`. DXF exports AC1015 mm editable entities including native `DIMENSION` entities (linear/aligned/diameter/radius, `ezdxf` audit 0); `associativeDimensions: false`, `autocadValidated: false`, and native `DWG` is out of scope. Compare two generated sheets with `agentscad drawing compare-revisions old/sheet.json new/sheet.json --out revision.json --json`. Set `sourceSha256` to the lowercase SHA-256 digest of the input file. This example assumes that the material crosses Y = 16 mm.
 
 ```json
 {

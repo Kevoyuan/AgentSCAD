@@ -497,3 +497,55 @@ test("STEP circular-transition inventory is explicit and read-only", () => {
   }
   expect(runCli(["step", "edit", "part.step", "resize", "--circular-transitions", "--dry-run"]).code).toBe(2);
 });
+
+test("drawing generate auto layout flags, compare-revisions, and step verify-accept wire cleanly", () => {
+  const auto = runCli([
+    "drawing", "generate", "plate.step", "--auto",
+    "--auto-orientation", "--auto-views", "--auto-section",
+    "--sheet-orientation", "auto", "--formats", "svg,pdf,dxf",
+    "--out", "auto-layout", "--dry-run", "--json",
+  ]);
+  expect(auto.code).toBe(0);
+  expect(jsonOf(auto)).toMatchObject({
+    operation: "drawing.generate",
+    execution: { dryRun: true, llmCalls: 0 },
+    result: {
+      input: {
+        auto: true,
+        autoOptions: {
+          autoOrientation: true,
+          autoViews: true,
+          autoSection: true,
+          sheetOrientation: "auto",
+          formats: ["svg", "pdf", "dxf"],
+        },
+      },
+    },
+  });
+
+  const rev = runCli(["drawing", "compare-revisions", "old/sheet.json", "new/sheet.json", "--out", "rev.json", "--dry-run", "--json"]);
+  expect(rev.code).toBe(0);
+  expect(jsonOf(rev)).toMatchObject({
+    operation: "drawing.compareRevisions",
+    result: { input: { oldSheetPath: "old/sheet.json", newSheetPath: "new/sheet.json", outputPath: "rev.json" } },
+  });
+
+  const acc = runCli([
+    "step", "verify-accept", "src.step",
+    "--spec", "req.json", "--candidate", "c1.step", "--candidate", "c2.step",
+    "--promote-to", "accepted.step", "--max-attempts", "2", "--dry-run", "--json",
+  ]);
+  expect(acc.code).toBe(0);
+  expect(jsonOf(acc)).toMatchObject({
+    operation: "step.verifyAccept",
+    result: {
+      input: {
+        sourcePath: "src.step",
+        specPath: "req.json",
+        candidatePaths: ["c1.step", "c2.step"],
+        promoteTo: "accepted.step",
+        maxAttempts: 2,
+      },
+    },
+  });
+});
